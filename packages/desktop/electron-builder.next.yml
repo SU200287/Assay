@@ -1,0 +1,6 @@
+extends: ./electron-builder.yml
+win:
+  # Preview builds on a machine without the symlink privilege cannot extract winCodeSign (it holds
+  # macOS dylibs with symlinks). Skip signing and exe editing here; a release build uses
+  # electron-builder.yml on a machine or CI that can sign.
+  signAndEditExecutable: false
