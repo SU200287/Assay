@@ -408,7 +408,7 @@ export function RealDock() {
 
         {tab === 'terminal' ? (
           <div className="panel real-terminal-panel" data-active="true">
-            <TerminalPanel cwd={conversation?.workspacePath ?? branches?.[0]?.path ?? ''} />
+            <TerminalPanel cwd={conversation?.workspacePath ?? branches?.[0]?.path ?? ''} conversationId={activeId ?? ''} />
           </div>
         ) : null}
 
