@@ -133,17 +133,17 @@ Playbook 不是提示词堆砌：它可以要求 Environment 提供 URL、要求
 - 终端也是共享的：Agent 跑的 dev server 在终端里可见，用户可以看日志、按 Ctrl+C。
 - Agent 的截图、console 错误、网络失败自动进入本轮时间线；用户不需要另开 DevTools。
 
-## 人的接管：登录、验证码与密码
+## 人的接管：任何需要人填写的步骤
 
-Agent 打开项目地址后遇到登录、注册、验证码、OTP、支付确认、隐私同意这类**只能由人完成**的步骤时，不能停下来干等，也不能向用户索要密码。接管必须是环境协议的一部分。
+登录只是例子。单据号、业务主键、手机验证码、图形验证码、支付确认、隐私同意、提交前的最终确认——凡是**只能由人提供或决定**的步骤，Agent 都不能猜、不能索要敏感值，也不能干等。接管必须是环境协议的一部分。
 
 ### 规则
 
 - Agent **永远不读取、不填写、不转述**密码、验证码、支付信息；这类字段在 snapshot、日志、轨迹里一律遮蔽。
-- Agent 调用 `browser_request_user` 交还控制权，说明原因和恢复条件；当前回合暂停。
-- 用户在同一标签页里直接输入，值不经过 Agent、不进入聊天记录、不进入 Trace。
-- 用户完成登录后，核心按恢复条件**自动交还控制权并继续 Agent 回合**；找不到条件时，用户点「完成，继续」。
-- 恢复时给 Agent 一份新的页面快照和一句「用户已完成登录」，不包含任何凭据。
+- 业务字段（如单据号）需要人填写时，Agent 调用 `browser_request_user` 交还控制权，说明「缺什么、在哪里填、填完怎么继续」；当前回合暂停。
+- 用户在同一标签页里直接输入。值默认不进入 Agent 上下文、聊天记录或 Trace；用户显式选择共享时才可传回。
+- 用户完成后，核心按恢复条件**自动交还控制权并继续 Agent 回合**；没有可检测条件时，用户点「完成，继续」。
+- 恢复时给 Agent 一份新的页面快照和一句「用户已完成填写」，默认不包含输入值。Agent 通常不需要知道值，只需要继续操作页面；确实需要时由用户显式共享。
 
 ### Handoff 对象
 
@@ -152,52 +152,66 @@ type BrowserHandoff = {
   id: string
   tabId: string
   state: 'requested' | 'user-driving' | 'detected' | 'resuming' | 'done' | 'cancelled'
-  reason: 'login' | 'signup' | 'otp' | 'captcha' | 'payment' | 'consent' | 'other'
+  reason:
+    | 'credentials'   // 用户名、密码
+    | 'otp'           // 短信/邮箱验证码、2FA
+    | 'captcha'
+    | 'input'         // 单据号、业务主键等普通输入
+    | 'confirmation'  // 提交前需要人确认
+    | 'payment'
+    | 'consent'
+    | 'other'
   message: string | null
+  // 可选：告诉用户要填哪个字段，便于高亮
+  target: { description: string; selector?: string } | null
   requestedAt: number
-  // 恢复条件；为空时等用户点「完成，继续」
+  // 恢复条件；为空时只等用户点「完成，继续」
   resumeWhen: {
+    fieldFilled?: string      // 这个字段非空，如 #doc-number
     urlIncludes?: string
-    selector?: string        // 登录后才会出现的元素，如 [data-testid=user-menu]
-    selectorGone?: string    // 登录表单消失，如 form[action*=login]
+    selector?: string         // 完成后才会出现的元素
+    selectorGone?: string     // 填写前才有的元素
+    text?: string             // 页面上出现的确认文字
     cookie?: string
   } | null
   resumedAt: number | null
 }
 ```
 
-`BrowserTab` 增加可选 `handoff`；旧核心不返回，客户端按没有处理。
+`BrowserTab` 增加可选 `handoff`；旧核心不返回，客户端按没有处理；新增能力用 feature flag `browser-handoff` 标记。
 
-### 流程
+### 流程（以单据号为例）
 
 ```text
-Agent: browser_navigate(项目地址)
-Agent: browser_snapshot → 发现登录表单 / 密码字段
-Agent: browser_request_user({ reason: 'login',
-          message: '请登录，完成后我会继续',
-          resumeWhen: { selector: '[data-testid=user-menu]' } })
-        ↓ 回合暂停，标签页标记「等你登录」
-用户: 在同一个标签页输入用户名密码/OTP，提交
-        ↓ 核心观察 URL、DOM、cookie
+Agent: browser_snapshot → 发现「单据号」输入框，自己无法得知
+Agent: browser_request_user({
+          reason: 'input',
+          message: '请填写单据号并提交，完成后我会继续查询',
+          target: { description: '单据号', selector: '#doc-number' },
+          resumeWhen: { fieldFilled: '#doc-number', urlIncludes: '/detail' }
+        })
+        ↓ 回合暂停，标签页标记「等你填写」
+用户: 在同一个标签页输入单据号并提交
+        ↓ 核心观察字段、URL、DOM
 核心: 条件满足 → state=detected → 自动 handBack
-        ↓ 新回合：快照 + 「用户已完成登录」
-Agent: 继续原来的操作（打开 bug 页面、点击、验证）
+        ↓ 新回合：新快照 + 「用户已完成填写」
+Agent: 继续查询、核对、下载、验证
 ```
 
 ### 恢复检测
 
-三种方式，优先级从高到低：
+优先级从高到低：
 
-1. Agent 指定的 `resumeWhen`（登录后元素出现、登录表单消失、URL 命中、cookie 出现）。
+1. Agent 指定的 `resumeWhen`：字段非空、URL 命中、完成后元素出现、填写前元素消失、确认文字出现、cookie 出现。
 2. 用户点击「完成，继续」——最可靠，必须有。
-3. 兜底启发式：URL 离开登录页且密码字段消失；只提示，不单独自动通过。
+3. 兜底启发式：页面发生导航且目标字段非空；只用于提前提示，不单独自动通过。
 
-自动恢复前留 2–3 秒可取消；恢复后如果 Agent 发现仍未登录，可以再次请求接管。
+自动恢复前留 2–3 秒可取消；恢复后如果 Agent 发现条件并未真正满足，可以再次请求接管。
 
 ### 安全
 
 - 密码/OTP 字段在 snapshot 中替换为 `[masked]`；用户操作期间 Agent 的截图请求被拒绝，避免截到输入中的凭据。
-- Trace 只记录「用户完成了 login handoff」，不记录输入内容。
+- Trace 默认只记录「用户完成了 input handoff」及字段名，不记录输入值；用户显式共享才记录值。
 - 站点仍需用户确认；第三方登录跳转同样按站点策略处理。
 - 用户接管期间 Agent 的其他浏览器调用返回 `browser-user-driving`，不排队、不偷偷重试。
 
@@ -250,7 +264,7 @@ Agent 每完成一小步就刷新/截图/读 console，而不是写完整套代�
 
 - 一个真实前端项目，不改任何命令，Agent 能自己启动、打开 localhost、复现一个 UI bug、修好并重新验证。
 - 整个过程中用户能在新壳里看到同一个浏览器页面、终端日志和截图，并能接管。
-- 遇到登录页：Agent 请求接管 → 用户输入密码/OTP → 登录后元素出现 → Agent **自动恢复**并继续操作；凭据不进入聊天、快照或 Trace。
+- 遇到需要人填写的步骤（登录、OTP、单据号）：Agent 请求接管 → 用户输入并提交 → 恢复条件满足 → Agent **自动恢复**并继续操作；凭据和业务值默认不进入聊天、快照或 Trace。
 - 不再需要用户手动启动 dev server 或把 URL 贴给 Agent。
 - 验收单/trace 是该过程的副产物，不是额外工作。
 
