@@ -768,3 +768,13 @@ kbd {
 .side-actions { padding: 10px 12px; }
 .search { background: var(--surface); }
 .new-chat { background: var(--surface); }
+
+.thread-empty { max-width: 560px; margin: 48px auto 20px; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; }
+.thread-empty-mark { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-bg); color: var(--accent); }
+.thread-empty h2 { margin: 4px 0 0; font-size: 20px; letter-spacing: -0.02em; font-weight: 600; }
+.thread-empty p { margin: 0 0 4px; color: var(--text-3); font-size: 11.5px; line-height: 1.65; }
+.thread-empty-actions { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.thread-empty-prompt { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-2); padding: 9px 11px; font-size: 11.5px; text-align: left; }
+.thread-empty-prompt:hover { border-color: var(--accent); color: var(--text); }
+.thread-empty-prompt span { flex: 1; min-width: 0; }
+.thread-empty-prompt svg { flex: none; transform: rotate(-90deg); color: var(--text-3); }

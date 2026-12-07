@@ -583,7 +583,23 @@ export function RealThread() {
           ) : null}
           {status === 'error' ? <div className="empty-thread">core 连接失败：请检查后端是否启动</div> : null}
           {status === 'connected' && items.length === 0 ? (
-            <div className="empty-thread">这条聊天还没有消息。输入第一句话开始。</div>
+            <div className="thread-empty">
+              <div className="thread-empty-mark"><Icon name="spark" size={16} /></div>
+              <h2>让 Agent 开始</h2>
+              <p>描述目标，或从下面的起步指令改一改。Agent 会在项目里读代码、跑命令，并在浏览器里验证。</p>
+              <div className="thread-empty-actions">
+                {[
+                  '先读取这个项目的结构，用三句话说明它是什么、怎么运行。',
+                  '启动项目，打开本地页面，确认首页能正常加载并截图。',
+                  '运行项目的测试和类型检查；有失败就定位并修复。'
+                ].map((prompt) => (
+                  <button key={prompt} type="button" className="thread-empty-prompt" onClick={() => setText(prompt)}>
+                    <span>{prompt}</span>
+                    <Icon name="chevron" size={11} />
+                  </button>
+                ))}
+              </div>
+            </div>
           ) : null}
           {renderItems(items)}
         </div>
