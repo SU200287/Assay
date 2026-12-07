@@ -17,7 +17,7 @@ import { z } from 'zod'
 import { AgentKind, agentDescriptor, connectRpc, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
-import { BROWSER_ARGUMENTS, BROWSER_TOOL_SPECS, browserToolsOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
+import { BROWSER_ARGUMENTS, BROWSER_HANDOFF_SPEC, BROWSER_TOOL_SPECS, browserToolsOverCore, handoffToolOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
 
@@ -97,6 +97,7 @@ export type McpTools = {
   videos?: ReturnType<typeof videoToolsOverCore>
   // Terminals of the conversation's own in the app's panel, there likewise.
   terminal?: TerminalTools
+  handoff?: (args: Record<string, unknown>) => Promise<ToolOutcome>
   // The user's conversations, tasks and group chats, read-only; there unless turned off.
   history?: HistoryTools
   teams?: ReturnType<typeof teamToolsOverCore>
@@ -142,7 +143,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, handoff, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: previewDirectory ? {
@@ -190,6 +191,7 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
       })
     }
   }
+  if (handoff) entries.push({ spec: BROWSER_HANDOFF_SPEC, run: async (args) => outcomeResult(await handoff(args)) })
   if (bookmarks) entries.push(...bookmarks)
   if (images && !planOnly) entries.push(...images)
   if (videos && !planOnly) entries.push(...videos)
@@ -396,6 +398,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       : { preview: storingPreview(attachments) }),
     ...(conversationId ? {
       browser: browserToolsOverCore(withCore, conversationId, attachments),
+      handoff: handoffToolOverCore(withCore, conversationId),
       bookmarks: bookmarkToolsOverCore(withCore),
       ...(drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
       ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),

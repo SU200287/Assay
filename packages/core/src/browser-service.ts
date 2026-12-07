@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   ALLOW_SITE_ALWAYS,
@@ -13,6 +14,9 @@ import {
   type BrowserPageContext,
   type BrowserNavigateTo,
   type BrowserNavigation,
+  type BrowserHandoff,
+  type BrowserHandoffReason,
+  type BrowserHandoffResume,
   type BrowserScreenshot,
   type BrowserStatus,
   type BrowserTab,
@@ -35,9 +39,17 @@ export type BrowserEvent =
   | { type: 'downloads'; downloads: BrowserDownload[] }
   | { type: 'status'; status: BrowserStatus }
   | { type: 'tabs'; conversationId: string | null; tabs: BrowserTab[] }
+  | { type: 'handoff'; conversationId: string | null; tab: BrowserTab; handoff: BrowserHandoff }
 
 // What a connection watching every tab puts in its browsing set.
 export const WATCH_ALL = '*'
+
+type HandoffInput = {
+  reason: BrowserHandoffReason
+  message?: string | null
+  target?: { description: string; selector?: string } | null
+  resumeWhen?: BrowserHandoffResume | null
+}
 
 function mayBrowse(connection: Connection, tab: Pick<BrowserTab, 'conversationId'>): boolean {
   return connection.browsing.has(WATCH_ALL) || (tab.conversationId !== null && connection.browsing.has(tab.conversationId))
@@ -87,6 +99,8 @@ export class BrowserService {
   // A user who took control explicitly holds it until they hand it back.
   private readonly held = new Set<string>()
   private readonly acting = new Set<string>()
+  private readonly handoffs = new Map<string, BrowserHandoff>()
+  private handoffDone: ((conversationId: string, handoff: BrowserHandoff) => void) | null = null
   private readonly userBusy = new Set<string>()
   private sites: SiteAllowance | null = null
   private served: ((conversationId: string) => void) | null = null
@@ -220,7 +234,17 @@ export class BrowserService {
     const touched = new Set([...this.tabs.values()].map((tab) => tab.conversationId))
     const gone = [...this.tabs.keys()].filter((id) => !tabs.some((tab) => tab.id === id))
     this.tabs = new Map(tabs.map((tab) => [tab.id, tab]))
-    for (const id of gone) this.stopDriving(id)
+    for (const id of gone) {
+      this.stopDriving(id)
+      this.handoffs.delete(id)
+    }
+    // A URL condition is cheap and reliable; other conditions wait for the user's button.
+    for (const tab of tabs) {
+      const handoff = this.handoffs.get(tab.id)
+      if (handoff && handoff.state !== 'done' && handoff.resumeWhen?.urlIncludes && tab.url.includes(handoff.resumeWhen.urlIncludes)) {
+        this.completeHandoff(tab)
+      }
+    }
     for (const tab of tabs) touched.add(tab.conversationId)
     for (const conversationId of touched) this.emitTabs(conversationId)
   }
@@ -348,6 +372,51 @@ export class BrowserService {
     this.held.add(tabId)
     this.markDriving(tabId)
     this.tabChanged(tabId)
+  }
+
+  // The agent gives the tab to the user for something only a person can do. The turn is meant to
+  // stop here; core tells it when the resume condition holds (or the user finishes).
+  onHandoffDone(callback: (conversationId: string, handoff: BrowserHandoff) => void): void {
+    this.handoffDone = callback
+  }
+
+  requestHandoff(connection: Connection, tabId: string, input: HandoffInput): BrowserTab {
+    const tab = this.checkWatching(connection, tabId)
+    const handoff: BrowserHandoff = {
+      id: randomUUID(),
+      tabId,
+      state: 'user-driving',
+      reason: input.reason,
+      message: input.message ?? null,
+      target: input.target ?? null,
+      requestedAt: this.now(),
+      resumeWhen: input.resumeWhen ?? null,
+      resumedAt: null
+    }
+    this.handoffs.set(tabId, handoff)
+    this.held.add(tabId)
+    this.markDriving(tabId)
+    this.tabChanged(tabId)
+    this.emit({ type: 'handoff', conversationId: tab.conversationId, tab: this.describe(tab), handoff })
+    return this.describe(tab)
+  }
+
+  finishHandoff(connection: Connection, tabId: string): BrowserTab {
+    const tab = this.checkWatching(connection, tabId)
+    return this.completeHandoff(tab)
+  }
+
+  private completeHandoff(tab: HostTab): BrowserTab {
+    const handoff = this.handoffs.get(tab.id)
+    if (!handoff) throw new Rejection('browser-no-handoff', '这个标签页没有等待用户填写')
+    const done: BrowserHandoff = { ...handoff, state: 'done', resumedAt: this.now() }
+    this.handoffs.set(tab.id, done)
+    this.held.delete(tab.id)
+    this.stopDriving(tab.id)
+    this.tabChanged(tab.id)
+    this.emit({ type: 'handoff', conversationId: tab.conversationId, tab: this.describe(tab), handoff: done })
+    if (tab.conversationId) this.handoffDone?.(tab.conversationId, done)
+    return this.describe(tab)
   }
 
   // The panel's size presets: the tab held at one, or following the panel again.
@@ -643,6 +712,11 @@ export class BrowserService {
   }
 
   private describe(tab: HostTab): BrowserTab {
-    return { ...tab, userDriving: this.isDriving(tab.id) || this.userBusy.has(tab.id), agentActing: this.acting.has(tab.id) }
+    return {
+      ...tab,
+      userDriving: this.isDriving(tab.id) || this.userBusy.has(tab.id),
+      agentActing: this.acting.has(tab.id),
+      handoff: this.handoffs.get(tab.id) ?? null
+    }
   }
 }

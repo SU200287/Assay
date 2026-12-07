@@ -448,3 +448,102 @@ export function browserToolsOverCore(
       withCore((rpc) => run(kind, args, rpc)).catch((error: unknown) => ({ text: failureText(error), isError: true }))
   }
 }
+
+// A standalone tool, outside the browser action kinds: asking the user to take the tab is not a
+// page action, and the turn should stop after it rather than continue against a tab it no longer drives.
+export const BROWSER_HANDOFF_SPEC = {
+  name: 'browser_request_user',
+  title: '请用户填写',
+  description:
+    '把一个只能由人完成的步骤交给用户：登录、验证码、密码、单据号等 Agent 不知道的值、支付或确认。' +
+    '用户会在同一个浏览器标签页里直接填写；填写完成后核心会自动把手交还并继续你的回合。' +
+    '只在你确实不知道这个值、或它是敏感信息时使用；你知道的普通值请自己用 browser_type 填入。调用后请结束当前回合，不要继续操作这个标签页。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      reason: {
+        type: 'string',
+        enum: ['credentials', 'otp', 'captcha', 'input', 'confirmation', 'payment', 'consent', 'other'],
+        description: '为什么需要用户：登录、验证码、普通输入、确认等'
+      },
+      message: { type: 'string', description: '给用户看的一句话，说明要填什么' },
+      target: {
+        type: 'object',
+        properties: {
+          description: { type: 'string', description: '要填的字段，如「单据号」' },
+          selector: { type: 'string', description: '可选：字段的 CSS selector，便于高亮' }
+        },
+        required: ['description'],
+        additionalProperties: false
+      },
+      resumeWhen: {
+        type: 'object',
+        properties: {
+          fieldFilled: { type: 'string', description: '这个 CSS selector 的字段非空时恢复' },
+          urlIncludes: { type: 'string', description: 'URL 包含这段文字时恢复' },
+          selector: { type: 'string', description: '完成后才会出现的元素' },
+          selectorGone: { type: 'string', description: '填写前才有的元素，消失后恢复' },
+          text: { type: 'string', description: '页面上出现这段确认文字时恢复' },
+          cookie: { type: 'string', description: '出现这个 cookie 时恢复' }
+        },
+        additionalProperties: false
+      },
+      tabId: { type: 'string', description: '标签页 id，可选；不给就用当前标签页' }
+    },
+    required: ['reason'],
+    additionalProperties: false
+  },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+} as const
+
+export const BROWSER_HANDOFF_ARGUMENTS = z.object({
+  reason: z.enum(['credentials', 'otp', 'captcha', 'input', 'confirmation', 'payment', 'consent', 'other']),
+  message: z.string().max(2000).optional(),
+  target: z.object({ description: z.string().min(1).max(500), selector: z.string().max(1000).optional() }).optional(),
+  resumeWhen: z
+    .object({
+      fieldFilled: z.string().min(1).max(1000).optional(),
+      urlIncludes: z.string().min(1).max(2000).optional(),
+      selector: z.string().min(1).max(1000).optional(),
+      selectorGone: z.string().min(1).max(1000).optional(),
+      text: z.string().min(1).max(500).optional(),
+      cookie: z.string().min(1).max(200).optional()
+    })
+    .optional(),
+  tabId: z.string().uuid().optional()
+})
+
+export function handoffToolOverCore(
+  withCore: <T>(work: (rpc: RpcConnection) => Promise<T>) => Promise<T>,
+  conversationId: string
+): (args: Record<string, unknown>) => Promise<ToolOutcome> {
+  let currentTab: string | null = null
+  return async (raw) => {
+    const parsed = BROWSER_HANDOFF_ARGUMENTS.safeParse(raw)
+    if (!parsed.success) {
+      return { text: `参数不对：${parsed.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}`, isError: true }
+    }
+    const args = parsed.data
+    const result = await withCore(async (rpc) => {
+      const tabs = await rpc.call('browser.tabs', { conversationId })
+      const tab =
+        (args.tabId && tabs.find((each) => each.id === args.tabId)) ||
+        (currentTab ? tabs.find((each) => each.id === currentTab) : undefined) ||
+        tabs.find((each) => each.active) ||
+        tabs.at(-1)
+      if (!tab) throw new RpcError('没有打开的标签页，先用 browser_navigate 打开页面', -32000, 'browser-no-tab')
+      currentTab = tab.id
+      await rpc.call('browser.requestHandoff', {
+        tabId: tab.id,
+        reason: args.reason,
+        message: args.message ?? null,
+        target: args.target ?? null,
+        resumeWhen: args.resumeWhen ?? null
+      })
+      return tab
+    })
+    return {
+      text: `已把标签页交给用户填写（${result.title || result.url}）。请结束当前回合，不要继续操作这个标签页；用户完成后会自动收到继续消息。`
+    }
+  }
+}

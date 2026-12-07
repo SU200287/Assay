@@ -150,6 +150,38 @@ describe('BrowserService', () => {
     await expect(service.userViewport(stranger, opened.tab.id, null)).rejects.toMatchObject({ reason: 'browser-not-watching' })
   })
 
+  it('hands a tab to the user and resumes when the url says they finished', async () => {
+    const connection = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(connection, CONV_A)
+    const done: string[] = []
+    service.onHandoffDone((_conversationId, handoff) => done.push(handoff.reason))
+    const handed = service.requestHandoff(connection, opened.tab.id, {
+      reason: 'input',
+      message: '请填写单据号',
+      target: { description: '单据号', selector: '#doc' },
+      resumeWhen: { fieldFilled: '#doc', urlIncludes: '/detail' }
+    })
+    expect(handed.handoff).toMatchObject({ state: 'user-driving', reason: 'input' })
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+    await expect(service.click(CONV_A, opened.tab.id, { ref: 'e1' })).rejects.toMatchObject({ reason: 'browser-user-driving' })
+    await service.userNavigate(connection, opened.tab.id, { url: 'http://localhost:5173/detail' })
+    await until(() => service.tabOf(opened.tab.id)?.handoff?.state === 'done')
+    expect(done).toEqual(['input'])
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+    await expect(service.click(CONV_A, opened.tab.id, { ref: 'e1' })).resolves.toBeDefined()
+  })
+
+  it('resumes a handoff when the user presses finish, even without a url condition', async () => {
+    const connection = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(connection, CONV_A)
+    service.requestHandoff(connection, opened.tab.id, { reason: 'credentials', message: '请登录' })
+    const finished = service.finishHandoff(connection, opened.tab.id)
+    expect(finished.handoff).toMatchObject({ state: 'done', reason: 'credentials' })
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
   it('gives the user a tab they click in, so a page it opens there needs no allowance', async () => {
     const opened = await service.open(CONV_A, 'http://localhost:5173/')
     host.emit({ event: 'userInput', tabId: opened.tab.id })

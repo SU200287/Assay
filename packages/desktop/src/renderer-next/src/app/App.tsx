@@ -252,6 +252,8 @@ export function App() {
   const coreStatus = useCore((state) => state.status)
   const coreConversations = useCore((state) => state.conversations)
   const coreActiveId = useCore((state) => state.activeId)
+  const handoff = useCore((state) => state.handoff)
+  const selectCore = useCore((state) => state.select)
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
   const live = Boolean(active)
   const title = active?.title ?? thread.title
@@ -333,6 +335,21 @@ export function App() {
         )}
       </main>
       {!draft ? live ? <RealDock /> : <Dock /> : null}
+      {handoff && handoff.handoff.state !== 'done' ? (
+        <div className="handoff-callout" role="status">
+          <strong>需要你填写</strong>
+          <span>{handoff.handoff.message ?? handoff.handoff.target?.description ?? '请在浏览器里完成这一步'}</span>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              if (handoff.conversationId) void selectCore(handoff.conversationId)
+            }}
+          >
+            打开
+          </button>
+        </div>
+      ) : null}
       {toast ? (
         <div className="toast" role="status">
           {toast}

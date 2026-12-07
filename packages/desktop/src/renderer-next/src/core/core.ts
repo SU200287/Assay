@@ -1,4 +1,4 @@
-import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
@@ -17,6 +17,7 @@ type CoreState = {
   recentProjects: string[]
   itemsByConversation: Record<string, ChatItem[]>
   activeId: string | null
+  handoff: { conversationId: string | null; tab: BrowserTab; handoff: BrowserHandoff } | null
   connect: () => Promise<void>
   create: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
   createTask: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
@@ -59,6 +60,7 @@ export const useCore = create<CoreState>((set, get) => ({
   recentProjects: [],
   itemsByConversation: {},
   activeId: null,
+  handoff: null,
 
   connect: async () => {
     if (get().rpc || get().status === 'connecting') return
@@ -90,6 +92,9 @@ export const useCore = create<CoreState>((set, get) => ({
           const kept = replaceStage ? current.filter((item) => item.stageId !== replaceStage) : current
           return { itemsByConversation: { ...state.itemsByConversation, [conversationId]: mergeItems(kept, items) } }
         })
+      })
+      rpc.on('browser.handoffChanged', (payload) => {
+        set({ handoff: payload })
       })
       rpc.on('conversations.chatDelta', ({ conversationId, itemId, append }) => {
         set((state) => {

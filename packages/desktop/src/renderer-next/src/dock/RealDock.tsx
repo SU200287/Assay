@@ -50,6 +50,7 @@ export function RealDock() {
   const activeId = useCore((state) => state.activeId)
   const conversations = useCore((state) => state.conversations)
   const items = useCore((state) => (state.activeId ? (state.itemsByConversation[state.activeId] ?? []) : []))
+  const handoff = useCore((state) => state.handoff)
   const [tab, setTab] = useState<Tab>('turn')
   const [changes, setChanges] = useState<ChangeFolder[] | null>(null)
   const [branches, setBranches] = useState<ProjectHead[] | null>(null)
@@ -60,6 +61,10 @@ export function RealDock() {
   const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
   const conversation = conversations.find((each) => each.id === activeId)
+
+  useEffect(() => {
+    if (handoff && handoff.handoff.state !== 'done' && handoff.conversationId === activeId) setTab('browser')
+  }, [handoff, activeId])
   const tabs: { id: Tab; label: string }[] = [
     { id: 'turn', label: '本轮' },
     { id: 'files', label: '文件' },

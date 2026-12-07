@@ -1070,6 +1070,9 @@ export function createRpcHandlers(
       browser.takeControl(connection, tabId)
       return OK
     },
+    'browser.requestHandoff': ({ tabId, reason, message, target, resumeWhen }, connection) =>
+      browser.requestHandoff(connection, tabId, { reason, message, target, resumeWhen }),
+    'browser.finishHandoff': ({ tabId }, connection) => browser.finishHandoff(connection, tabId),
     'browser.userScreenshot': ({ tabId }, connection) => browser.userScreenshot(connection, tabId),
     'browser.shareTab': ({ tabId, conversationId }, connection) => {
       if (conversationId) {

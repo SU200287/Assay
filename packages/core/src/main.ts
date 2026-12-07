@@ -318,6 +318,9 @@ const browser = new BrowserService(
     else if (event.type === 'downloads') {
       for (const connection of server?.connections ?? []) if (connection.browsing.has(WATCH_ALL)) connection.notify('browser.downloadsChanged', { downloads: event.downloads })
     }
+    else if (event.type === 'handoff') {
+      server?.broadcast('browser.handoffChanged', { conversationId: event.conversationId, tab: event.tab, handoff: event.handoff })
+    }
     else {
       const { conversationId, tabs } = event
       browserHistory.record(conversationId, tabs)
@@ -327,6 +330,14 @@ const browser = new BrowserService(
     }
   }
 )
+browser.onHandoffDone((conversationId, handoff) => {
+  const resume = '用户已完成填写，请继续之前的操作。'
+  void (async () => {
+    await conversations.continue(conversationId, false).catch(() => {})
+    await conversations.send(conversationId, resume, [], false)
+  })().catch((error) => console.error('[antumi-core] could not resume after browser handoff', error))
+  console.log('[antumi-core] browser handoff done', handoff.reason, conversationId)
+})
 browser.allowSitesFrom(browserSites)
 // The desktop app runs the browser; core follows its host file to connect, and connects now in
 // case the app is already up. Earlier versions kept a Chromium download and profile beside it.

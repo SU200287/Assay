@@ -543,3 +543,12 @@ kbd {
 .agent-dispatch select, .agent-dispatch textarea { width: 100%; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text); font: inherit; font-size: 11px; padding: 6px 8px; }
 .agent-dispatch textarea { resize: vertical; min-height: 52px; }
 .agent-dispatch .btn { align-self: flex-end; }
+
+/* Human handoff */
+.browser-handoff { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--accent); border-radius: 7px; background: var(--accent-bg); padding: 9px 10px; }
+.browser-handoff div { display: flex; align-items: baseline; gap: 4px; font-size: 12px; }
+.browser-handoff small { color: var(--text-2); font-size: 11px; }
+.browser-handoff .btn { align-self: flex-end; }
+.handoff-callout { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: flex; align-items: center; gap: 8px; max-width: 420px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); padding: 10px 12px; font-size: 12px; }
+.handoff-callout span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.handoff-callout .btn { flex: none; }

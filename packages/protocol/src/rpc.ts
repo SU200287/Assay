@@ -7,7 +7,7 @@ import { AutoInvestigationConfig, AutoInvestigationInfo, AutoInvestigationPage, 
 import { SourceCommentOptions, SourceCommentPage, SourceDeliveryInfo, SourceUpdateTarget, SourceUpdateSummary, SourceUpdates } from './source-comments'
 import { MAX_SOURCE_REPORT, MAX_WRITEBACK_COMMENT, SOURCE_REPORT_LIMIT, SourceOutcome, SourceTaskDraft, SourceTaskProposal, SourceTransitions, SourceWrite, SourceWriteback, SourceWritePlan } from './source-writeback'
 import { SourceWritebackConfig, WritebackLane, WritebackOptions, WritebackPerson } from './source-writeback-rules'
-import { BrowserDownload, BrowserDownloadAction, BrowserUploadOptions } from './browser'
+import { BrowserDownload, BrowserDownloadAction, BrowserHandoff, BrowserHandoffReason, BrowserHandoffResume, BrowserUploadOptions } from './browser'
 import { ChatReference } from './chat-reference'
 import { AgentProfile, AgentProfileFields, AgentCall, AgentCallResumeCheck, AgentCallScope, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
 import { AgentMemory, ConversationMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
@@ -865,6 +865,19 @@ export const rpcMethods = {
   'browser.closeTab': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   'browser.handBack': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   'browser.takeControl': { params: z.object({ tabId: BrowserTabId }), result: Ok },
+  // The agent gives the tab to the user for a step only a person can do (login, OTP, a document
+  // number), pausing until the resume condition holds or the user presses 完成，继续.
+  'browser.requestHandoff': {
+    params: z.object({
+      tabId: BrowserTabId,
+      reason: BrowserHandoffReason,
+      message: z.string().max(2000).nullable().optional(),
+      target: z.object({ description: z.string().max(500), selector: z.string().max(1000).optional() }).nullable().optional(),
+      resumeWhen: BrowserHandoffResume.nullable().optional()
+    }),
+    result: BrowserTab
+  },
+  'browser.finishHandoff': { params: z.object({ tabId: BrowserTabId }), result: BrowserTab },
   'browser.userScreenshot': { params: z.object({ tabId: BrowserTabId }), result: AttachmentInfo },
   'browser.shareTab': { params: z.object({ tabId: BrowserTabId, conversationId: z.string().uuid().nullable() }), result: BrowserTab },
   'browser.capture': { params: z.object({ tabId: BrowserTabId }).extend(BrowserCaptureOptions.shape), result: BrowserPageContext.nullable() },
@@ -1343,6 +1356,7 @@ export const rpcNotifications = {
   'browser.changed': z.object({ status: BrowserStatus }),
   'browser.showTab': z.object({ tabId: z.string() }),
   'browser.tabsChanged': z.object({ conversationId: z.string().nullable(), tabs: z.array(BrowserTab) }),
+  'browser.handoffChanged': z.object({ conversationId: z.string().uuid().nullable(), tab: BrowserTab, handoff: BrowserHandoff }),
   'browser.downloadsChanged': z.object({ downloads: z.array(BrowserDownload) }),
   // Worktrees were cleaned, or their sizes counted: list them again.
   'worktrees.changed': z.object({}),

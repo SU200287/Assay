@@ -13,6 +13,42 @@ export type BrowserViewport = z.infer<typeof BrowserViewport>
 
 export const BrowserTabId = z.string().uuid()
 
+// A step only the user can complete: a credential, a one-time code, a business identifier the
+// agent cannot know, a confirmation, payment or consent. The agent keeps the tab, pauses its turn
+// and gets it back when the resume condition holds (or the user presses 完成).
+export const BROWSER_HANDOFF_REASONS = ['credentials', 'otp', 'captcha', 'input', 'confirmation', 'payment', 'consent', 'other'] as const
+export const BrowserHandoffReason = z.enum(BROWSER_HANDOFF_REASONS)
+export type BrowserHandoffReason = z.infer<typeof BrowserHandoffReason>
+
+export const BrowserHandoffState = z.enum(['requested', 'user-driving', 'detected', 'resuming', 'done', 'cancelled'])
+export type BrowserHandoffState = z.infer<typeof BrowserHandoffState>
+
+// What makes the tab the agent's again. fieldFilled is a CSS selector whose value must be non-empty;
+// the others are matched against the page as it stands. Empty means only the user's 完成,继续 resumes.
+export const BrowserHandoffResume = z.object({
+  fieldFilled: z.string().trim().min(1).max(1000).optional(),
+  urlIncludes: z.string().trim().min(1).max(2000).optional(),
+  selector: z.string().trim().min(1).max(1000).optional(),
+  selectorGone: z.string().trim().min(1).max(1000).optional(),
+  text: z.string().trim().min(1).max(500).optional(),
+  cookie: z.string().trim().min(1).max(200).optional()
+})
+export type BrowserHandoffResume = z.infer<typeof BrowserHandoffResume>
+
+export const BrowserHandoff = z.object({
+  id: z.string().uuid(),
+  tabId: BrowserTabId,
+  state: BrowserHandoffState,
+  reason: BrowserHandoffReason,
+  message: z.string().max(2000).nullable(),
+  // What to fill, for the user; never the value itself.
+  target: z.object({ description: z.string().max(500), selector: z.string().max(1000).optional() }).nullable(),
+  requestedAt: z.number(),
+  resumeWhen: BrowserHandoffResume.nullable(),
+  resumedAt: z.number().nullable()
+})
+export type BrowserHandoff = z.infer<typeof BrowserHandoff>
+
 export const BrowserTab = z.object({
   id: BrowserTabId,
   // Whose tab it is: a conversation's, for its agent to drive, or null for one the user opened
@@ -32,6 +68,8 @@ export const BrowserTab = z.object({
   agentActing: z.boolean().default(false),
   // The size the tab is held at, or null while it follows the panel.
   viewport: BrowserViewport.nullable().default(null),
+  // Set while the agent waits for the user to fill or confirm something; older cores omit it.
+  handoff: BrowserHandoff.nullable().optional(),
   createdAt: z.number()
 })
 export type BrowserTab = z.infer<typeof BrowserTab>

@@ -5,6 +5,17 @@ import { Icon } from '../ui/Icon'
 
 const CHUNK = 512 * 1024
 
+const reasonLabel: Record<string, string> = {
+  credentials: '登录',
+  otp: '验证码',
+  captcha: '人机验证',
+  input: '填写',
+  confirmation: '确认',
+  payment: '支付',
+  consent: '同意',
+  other: '需要你操作'
+}
+
 async function readImage(rpc: RpcConnection, id: string): Promise<string> {
   const info = await rpc.call('attachments.stat', { id })
   const parts: string[] = []
@@ -34,6 +45,8 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
 
   const shot = async (tab: BrowserTab) => {
     if (!rpc || loading.current) return
+    // While the user drives, a screenshot is both useless and risky; the live view is the page.
+    if (tab.handoff && tab.handoff.state !== 'done') return
     loading.current = true
     setBusy(true)
     try {
@@ -118,6 +131,18 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
     }
   }
 
+  const finishHandoff = async () => {
+    if (!rpc || !current) return
+    setBusy(true)
+    try {
+      await rpc.call('browser.finishHandoff', { tabId: current.id })
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const go = async (to: { url: string } | { history: 'back' | 'forward' | 'reload' }) => {
     if (!rpc || !current) return
     setBusy(true)
@@ -176,6 +201,18 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         </div>
       ) : null}
 
+      {current?.handoff && current.handoff.state !== 'done' ? (
+        <div className="browser-handoff">
+          <div>
+            <strong>{reasonLabel[current.handoff.reason] ?? '需要你操作'}</strong>
+            {current.handoff.target?.description ? <span>：{current.handoff.target.description}</span> : null}
+          </div>
+          {current.handoff.message ? <small>{current.handoff.message}</small> : null}
+          <button type="button" className="btn primary" disabled={busy} onClick={() => void finishHandoff()}>
+            完成，继续
+          </button>
+        </div>
+      ) : null}
       {note ? <div className="note">{note}</div> : null}
       <div className="browser-frame" ref={frame}>
         {image ? (
