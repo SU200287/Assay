@@ -5,6 +5,7 @@ import { Icon } from '../ui/Icon'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { useShell } from '../app/store'
 import { RunConfigEditor } from './RunConfigEditor'
+import { ComposerImages, IMAGE_ACCEPT, imageFilesOf, uploadImages, useComposerImages } from './ComposerImages'
 
 const decisionLabel: Record<string, string> = {
   allow: '允许一次',
@@ -285,7 +286,6 @@ export function RealThread() {
   const loadEarlier = useCore((state) => state.loadEarlier)
   const activeId = useCore((state) => state.activeId)
   const conversations = useCore((state) => state.conversations)
-  const send = useCore((state) => state.send)
   const stop = useCore((state) => state.stop)
   const rpc = useCore((state) => state.rpc)
   const setOption = useCore((state) => state.setOption)
@@ -296,6 +296,12 @@ export function RealThread() {
   const [editingConfig, setEditingConfig] = useState(false)
   const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  // 与 sending 同步的同步闸门：连按 Enter 时在 re-render 前也能挡住第二次发送。
+  const sendingRef = useRef(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const { images, addFiles, remove: removeImage, clear: clearImages } = useComposerImages(notify)
   const scroll = useRef<HTMLDivElement>(null)
   const items = activeId ? (itemsByConversation[activeId] ?? []) : []
   const hasEarlier = Boolean(activeId && pages[activeId]?.before)
@@ -421,10 +427,34 @@ export function RealThread() {
 
   const toBottom = () => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
   const take = () => {
-    const body = text.trim()
-    if (!body) return
-    void send(body)
-    setText('')
+    if (sendingRef.current) return
+    const draft = text
+    const body = draft.trim()
+    // 只有图片也能发送；core 接受不带文字的图片消息。
+    if ((!body && !images.length) || !rpc || !activeId) return
+    const conversationId = activeId
+    sendingRef.current = true
+    setSending(true)
+    void (async () => {
+      try {
+        // 发送时才上传，上传期间发送按钮禁用；成功后附件 id 随消息一起提交。
+        const imageIds = images.length ? await uploadImages(rpc, images) : []
+        await rpc.call('conversations.send', {
+          id: conversationId,
+          text: body,
+          ...(imageIds.length ? { images: imageIds } : {})
+        })
+        // 上传期间用户可能已经输入了新草稿；只在内容未变时清空，避免误删新输入。
+        setText((current) => (current === draft ? '' : current))
+        clearImages()
+      } catch (error) {
+        // 失败时保留文字和图片供重试；已上传但未引用的附件由 core 定期清理。
+        notify(`发送失败：${error instanceof Error ? error.message : String(error)}`)
+      } finally {
+        sendingRef.current = false
+        setSending(false)
+      }
+    })()
   }
 
   return (
@@ -516,7 +546,32 @@ export function RealThread() {
       ) : null}
 
       <div className="composer-wrap">
-        <div className="composer">
+        <div
+          className={`composer${dragging ? ' dragging' : ''}`}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return
+            // 即使正在发送也要拦下默认行为，避免把文件拖进窗口后发生页面跳转。
+            event.preventDefault()
+            if (sending) return
+            event.dataTransfer.dropEffect = 'copy'
+            setDragging(true)
+          }}
+          onDragLeave={(event) => {
+            // 移到子元素上也会触发 dragleave；仍在 composer 内时保持高亮。
+            const next = event.relatedTarget
+            if (next instanceof Node && event.currentTarget.contains(next)) return
+            setDragging(false)
+          }}
+          onDrop={(event) => {
+            setDragging(false)
+            const files = [...(event.dataTransfer?.files ?? [])]
+            if (!files.length) return
+            event.preventDefault()
+            if (sending) return
+            addFiles(files)
+          }}
+        >
+          <ComposerImages images={images} disabled={sending} onRemove={removeImage} />
           <textarea
             rows={2}
             value={text}
@@ -526,6 +581,13 @@ export function RealThread() {
                 event.preventDefault()
                 take()
               }
+            }}
+            onPaste={(event) => {
+              if (sending) return
+              const files = imageFilesOf(event.clipboardData)
+              if (!files.length) return
+              event.preventDefault()
+              addFiles(files)
             }}
             placeholder="继续让 Agent 改，或输入 / 查看命令"
             aria-label="继续这个聊天"
@@ -537,6 +599,29 @@ export function RealThread() {
             <button type="button" className="tool-btn" onClick={() => setText((value) => `${value}/`)}>
               / 命令
             </button>
+            <button
+              type="button"
+              className="tool-btn"
+              title="添加图片"
+              onClick={() => fileInput.current?.click()}
+              disabled={sending}
+            >
+              <Icon name="plus" size={11} />
+              图片
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              hidden
+              multiple
+              accept={IMAGE_ACCEPT}
+              disabled={sending}
+              onChange={(event) => {
+                addFiles([...(event.target.files ?? [])])
+                // 清空 value，重复选择同一个文件时仍会触发 change。
+                event.target.value = ''
+              }}
+            />
             <span className="grow" />
             <span className="select-chip">{agentDescriptor(conversation?.agent ?? 'claude').label}</span>
             <label className="select-chip agent-select">
@@ -590,7 +675,13 @@ export function RealThread() {
                 <Icon name="stop" size={12} />
               </button>
             ) : (
-              <button type="button" className="send" aria-label="发送" onClick={take}>
+              <button
+                type="button"
+                className="send"
+                aria-label={sending ? '正在发送' : '发送'}
+                onClick={take}
+                disabled={sending || (!text.trim() && !images.length)}
+              >
                 <Icon name="send" size={14} />
               </button>
             )}

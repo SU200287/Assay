@@ -1,0 +1,70 @@
+/* 输入框上方的待发送图片预览，与 composer 自身的圆角和边框风格保持一致。 */
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 0 8px;
+}
+
+.composer-image {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--fill);
+}
+
+.composer-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 角标按钮用文本色与表面色反转，浅色和深色主题下都保持可读。 */
+.composer-image-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0.82;
+}
+
+.composer-image-remove:hover {
+  opacity: 1;
+}
+
+.composer-image-remove:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* 拖入图片时给 composer 一个明确的落点反馈。 */
+.composer.dragging {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.composer .send:disabled {
+  cursor: default;
+  filter: none;
+  opacity: 0.45;
+}
+
+.composer .tool-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
