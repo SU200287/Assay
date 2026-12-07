@@ -1018,9 +1018,9 @@ export function createRpcHandlers(
     'projects.branches': async ({ path }) => {
       return conversations.projectBranchOptions(path)
     },
-    'conversations.switchBranch': async ({ id, project, ref }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'switch', ref }); return conversations.get(id) },
-    'conversations.createBranch': async ({ id, project, name }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'create', name, ref: 'HEAD', checkout: true }); return conversations.get(id) },
-    'conversations.commitPush': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: true }); return { commit: result.commit ?? '', branch: result.branch ?? '', upstream: result.upstream ?? '' } },
+    'conversations.switchBranch': ({ id, project, ref }) => conversations.switchBranch(id, project, ref),
+    'conversations.createBranch': ({ id, project, name }) => conversations.createBranch(id, project, name),
+    'conversations.commitPush': ({ id, project, message }) => conversations.commitPush(id, project, message),
     'conversations.commit': ({ id, project, message }) => conversations.commit(id, project, message),
     'conversations.push': ({ id, project }) => conversations.push(id, project),
     'conversations.search': ({ query, includeTasks, includeDelegates }) => conversations.search(query, includeTasks, includeDelegates),
