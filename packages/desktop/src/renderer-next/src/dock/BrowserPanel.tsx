@@ -125,6 +125,25 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
     // The tab's URL changes with navigation; the id is what should re-open a preview.
   }, [current?.id])
 
+  const closeCurrent = async () => {
+    if (!rpc || !current) return
+    setBusy(true)
+    try {
+      if (current.conversationId) {
+        await rpc.call('browser.close', { conversationId: current.conversationId, tabId: current.id })
+      } else {
+        await rpc.call('browser.closeTab', { tabId: current.id })
+      }
+      setTabs((tabs) => tabs.filter((tab) => tab.id !== current.id))
+      setCurrentId(null)
+      setImage(null)
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const open = async () => {
     if (!rpc) return
     const target = /^[a-z]+:\/\//i.test(url) ? url : `https://${url}`
@@ -188,6 +207,9 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
           placeholder="输入网址，Enter 打开"
           aria-label="网址"
         />
+        <button type="button" className="icon-btn tiny" title="关闭标签" aria-label="关闭标签" disabled={!current || busy} onClick={() => void closeCurrent()}>
+          ×
+        </button>
         <button type="button" className="btn" disabled={busy} onClick={() => void open()}>
           打开
         </button>
