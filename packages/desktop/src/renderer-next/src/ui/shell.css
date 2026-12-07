@@ -552,3 +552,9 @@ kbd {
 .handoff-callout { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: flex; align-items: center; gap: 8px; max-width: 420px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-float); padding: 10px 12px; font-size: 12px; }
 .handoff-callout span { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .handoff-callout .btn { flex: none; }
+
+/* App environment bar */
+.env-bar { display: flex; align-items: center; gap: 6px; margin: 0 20px 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 11px; color: var(--text-2); }
+.env-bar .state-dot { margin-top: 0; }
+.env-bar .env-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 10.5px; }
+.env-bar .tool-btn:first-of-type { margin-left: auto; }

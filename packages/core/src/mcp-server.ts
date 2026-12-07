@@ -20,6 +20,7 @@ import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_HANDOFF_SPEC, BROWSER_TOOL_SPECS, browserToolsOverCore, handoffToolOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
+import { ENVIRONMENT_TOOL_SPECS, environmentToolsOverCore, type EnvironmentToolKind, type EnvironmentTools } from './mcp-environment-tools'
 
 // A tools-only MCP server over stdio, giving an agent Antumi's own tools: showing a file it wrote in
 // the chat, the browser Antumi hosts, terminals of its own in the app's panel, and, unless the user
@@ -98,6 +99,7 @@ export type McpTools = {
   // Terminals of the conversation's own in the app's panel, there likewise.
   terminal?: TerminalTools
   handoff?: (args: Record<string, unknown>) => Promise<ToolOutcome>
+  environment?: EnvironmentTools
   // The user's conversations, tasks and group chats, read-only; there unless turned off.
   history?: HistoryTools
   teams?: ReturnType<typeof teamToolsOverCore>
@@ -143,7 +145,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, handoff, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, handoff, environment, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: previewDirectory ? {
@@ -192,6 +194,12 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
     }
   }
   if (handoff) entries.push({ spec: BROWSER_HANDOFF_SPEC, run: async (args) => outcomeResult(await handoff(args)) })
+  if (environment) {
+    for (const tool of ENVIRONMENT_TOOL_SPECS) {
+      const kind = tool.name.replace('env_', '') as EnvironmentToolKind
+      entries.push({ spec: tool, run: async (args) => outcomeResult(await environment.call(kind, args)) })
+    }
+  }
   if (bookmarks) entries.push(...bookmarks)
   if (images && !planOnly) entries.push(...images)
   if (videos && !planOnly) entries.push(...videos)
@@ -399,6 +407,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId ? {
       browser: browserToolsOverCore(withCore, conversationId, attachments),
       handoff: handoffToolOverCore(withCore, conversationId),
+      environment: environmentToolsOverCore(withCore, conversationId),
       bookmarks: bookmarkToolsOverCore(withCore),
       ...(drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
       ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),

@@ -7,6 +7,7 @@ import { AutoInvestigationConfig, AutoInvestigationInfo, AutoInvestigationPage, 
 import { SourceCommentOptions, SourceCommentPage, SourceDeliveryInfo, SourceUpdateTarget, SourceUpdateSummary, SourceUpdates } from './source-comments'
 import { MAX_SOURCE_REPORT, MAX_WRITEBACK_COMMENT, SOURCE_REPORT_LIMIT, SourceOutcome, SourceTaskDraft, SourceTaskProposal, SourceTransitions, SourceWrite, SourceWriteback, SourceWritePlan } from './source-writeback'
 import { SourceWritebackConfig, WritebackLane, WritebackOptions, WritebackPerson } from './source-writeback-rules'
+import { AppEnvironment } from './app-environment'
 import { BrowserDownload, BrowserDownloadAction, BrowserHandoff, BrowserHandoffReason, BrowserHandoffResume, BrowserUploadOptions } from './browser'
 import { ChatReference } from './chat-reference'
 import { AgentProfile, AgentProfileFields, AgentCall, AgentCallResumeCheck, AgentCallScope, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
@@ -918,6 +919,10 @@ export const rpcMethods = {
   // Removes those, and pasted text kept for conversations that are gone.
   'attachments.sweep': { params: z.object({}), result: z.object({ files: z.number().int(), bytes: z.number() }) },
   // Shells in the app's own terminal panel; their output flows through sessions.*.
+  'environments.start': { params: ConversationRef.extend({ projectPath: z.string().trim().min(1).optional() }), result: AppEnvironment },
+  'environments.status': { params: ConversationRef, result: AppEnvironment.nullable() },
+  'environments.logs': { params: ConversationRef, result: z.string() },
+  'environments.stop': { params: ConversationRef, result: AppEnvironment },
   'ports.list': { params: z.object({}), result: PortList },
   'ports.stop': { params: PortRef, result: Ok },
   'terminals.list': { params: z.object({}), result: z.array(Terminal) },
@@ -1354,6 +1359,7 @@ export const rpcNotifications = {
   // The hosted browser: its status to every connection; a conversation's tabs to the connections
   // watching them (browser.watch).
   'browser.changed': z.object({ status: BrowserStatus }),
+  'environments.changed': z.object({ environment: AppEnvironment }),
   'browser.showTab': z.object({ tabId: z.string() }),
   'browser.tabsChanged': z.object({ conversationId: z.string().nullable(), tabs: z.array(BrowserTab) }),
   'browser.handoffChanged': z.object({ conversationId: z.string().uuid().nullable(), tab: BrowserTab, handoff: BrowserHandoff }),

@@ -19,7 +19,7 @@ export type TrustedSetup = ProjectSetup & { repoPath: string }
 
 // What the user trusts is the commands, so a change to them asks again; copy runs nothing.
 export function projectConfigHash(config: ProjectConfig): string {
-  return createHash('sha256').update(JSON.stringify({ setup: config.setup ?? null, check: config.check ?? null })).digest('hex')
+  return createHash('sha256').update(JSON.stringify({ setup: config.setup ?? null, check: config.check ?? null, dev: config.dev ?? null, ready: config.ready ?? null, env: config.env ?? null })).digest('hex')
 }
 
 // Reads `.workbench/project.json` from the project's checkout, falling back to the Antumi file

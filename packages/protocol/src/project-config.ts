@@ -18,6 +18,12 @@ export const ProjectConfig = z.object({
   copy: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
   setup: ProjectCommand.optional(),
   check: ProjectCommand.optional(),
+  // How the app runs for the agent and the user: the command, the page it serves, how to know it
+  // is ready, and extra environment. Optional so older project files keep working.
+  dev: ProjectCommand.optional(),
+  url: z.string().trim().min(1).max(2000).optional(),
+  ready: z.string().trim().min(1).max(500).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   pullRequest: ProjectPullRequestDefaults.optional()
 })
 export type ProjectConfig = z.infer<typeof ProjectConfig>
@@ -38,12 +44,25 @@ export function tidyProjectConfig(config: ProjectConfig): ProjectConfig {
   const copy = [...new Set((config.copy ?? []).map((entry) => entry.trim()).filter(Boolean))]
   const setup = config.setup?.trim()
   const check = config.check?.trim()
+  const dev = config.dev?.trim()
+  const url = config.url?.trim()
+  const ready = config.ready?.trim()
+  const env = config.env && Object.keys(config.env).length > 0 ? config.env : undefined
   const base = config.pullRequest?.base?.trim()
   const pullRequest = { ...(base ? { base } : {}), ...(config.pullRequest?.draft === undefined ? {} : { draft: config.pullRequest.draft }) }
-  return { ...(copy.length > 0 ? { copy } : {}), ...(setup ? { setup } : {}), ...(check ? { check } : {}), ...(Object.keys(pullRequest).length > 0 ? { pullRequest } : {}) }
+  return {
+    ...(copy.length > 0 ? { copy } : {}),
+    ...(setup ? { setup } : {}),
+    ...(check ? { check } : {}),
+    ...(dev ? { dev } : {}),
+    ...(url ? { url } : {}),
+    ...(ready ? { ready } : {}),
+    ...(env ? { env } : {}),
+    ...(Object.keys(pullRequest).length > 0 ? { pullRequest } : {})
+  }
 }
 
 // Whether the config runs anything, which is what the user has to trust; copying alone does not.
 export function projectRunsCommands(config: ProjectConfig): boolean {
-  return Boolean(config.setup || config.check)
+  return Boolean(config.setup || config.check || config.dev)
 }

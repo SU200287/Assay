@@ -56,6 +56,7 @@ import type { WorktreeService } from './worktree-service'
 import type { ComputerAwakeService } from './computer-awake-service'
 import type { ChatSettingsStore } from './chat-settings'
 import type { EnvironmentService } from './environment-check'
+import type { AppEnvironmentService } from './app-environment-service'
 import type { ScheduleService } from './schedule-service'
 import type { RoutineService } from './routine-service'
 import type { SquadService } from './squad-service'
@@ -155,8 +156,13 @@ export function createRpcHandlers(
   wechat?: WechatRemoteService,
   memories?: AgentMemoryService,
   danmakuCorpus?: DanmakuCorpusStore,
-  workbuddyPlugins?: WorkbuddyPlugins
+  workbuddyPlugins?: WorkbuddyPlugins,
+  appEnvironments?: AppEnvironmentService
 ): RpcHandlers {
+  const envService = (): AppEnvironmentService => {
+    if (!appEnvironments) throw new Rejection('environment-unavailable')
+    return appEnvironments
+  }
   const writer = (): SourceWriteback => {
     if (!writeback) throw new Rejection('source-writeback-unavailable')
     return writeback
@@ -1114,6 +1120,10 @@ export function createRpcHandlers(
       if (!attachments.sweeper) throw new Rejection('unsupported', 'this core does not sweep attachments')
       return attachments.sweeper.sweep(SWEEP_GRACE_MS)
     },
+    'environments.start': ({ id, projectPath }) => envService().start(id, projectPath ?? conversations.get(id).workspacePath),
+    'environments.status': ({ id }) => envService().get(id),
+    'environments.logs': ({ id }) => envService().logs(id),
+    'environments.stop': ({ id }) => envService().stop(id),
     'ports.list': () => ports.list(),
     'ports.stop': async (ref) => { await ports.stop(ref); return OK },
     'terminals.list': () => terminals.list(),

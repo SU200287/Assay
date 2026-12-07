@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { agentDescriptor, CHAT_PERMISSION_MODES, type ChatItem, type ChatModel } from '@antumi/protocol'
+import { agentDescriptor, CHAT_PERMISSION_MODES, type AppEnvironment, type ChatItem, type ChatModel } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
+import { useShell } from '../app/store'
 
 const decisionLabel: Record<string, string> = {
   allow: '允许一次',
@@ -279,6 +280,8 @@ export function RealThread() {
   const stop = useCore((state) => state.stop)
   const rpc = useCore((state) => state.rpc)
   const setOption = useCore((state) => state.setOption)
+  const notify = useShell((state) => state.notify)
+  const [environment, setEnvironment] = useState<AppEnvironment | null>(null)
   const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
@@ -299,6 +302,49 @@ export function RealThread() {
       disposed = true
     }
   }, [rpc, conversation?.agent])
+
+  useEffect(() => {
+    if (!rpc || !activeId) {
+      setEnvironment(null)
+      return
+    }
+    let disposed = false
+    void rpc.call('environments.status', { id: activeId }).then((next) => {
+      if (!disposed) setEnvironment(next)
+    }).catch(() => {})
+    const off = rpc.on('environments.changed', ({ environment: next }) => {
+      if (!disposed && next.conversationId === activeId) setEnvironment(next)
+    })
+    return () => {
+      disposed = true
+      off()
+    }
+  }, [rpc, activeId])
+
+  const startEnvironment = async () => {
+    if (!rpc || !activeId) return
+    try {
+      setEnvironment(await rpc.call('environments.start', { id: activeId }))
+    } catch (error) {
+      notify(`启动失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const stopEnvironment = async () => {
+    if (!rpc || !activeId) return
+    try {
+      setEnvironment(await rpc.call('environments.stop', { id: activeId }))
+    } catch (error) {
+      notify(`停止失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const openEnvironment = async () => {
+    if (!rpc || !activeId || !environment?.url) return
+    await rpc.call('browser.newTab', { conversationId: activeId, url: environment.url }).catch((error) =>
+      notify(`打开失败：${error instanceof Error ? error.message : String(error)}`)
+    )
+  }
 
   const busy =
     Boolean(conversation?.starting) ||
@@ -330,6 +376,44 @@ export function RealThread() {
         <Icon name="down" size={12} />
         回到最新
       </button>
+
+      <div className="env-bar">
+        <span
+          className={`state-dot ${
+            environment?.status === 'running'
+              ? 'ok'
+              : environment?.status === 'starting'
+                ? 'run'
+                : environment?.status === 'failed'
+                  ? 'bad'
+                  : ''
+          }`}
+          aria-hidden="true"
+        />
+        <span className="env-label">
+          {environment?.status === 'running'
+            ? (environment.url ?? `端口 ${environment.port ?? ''}`)
+            : environment?.status === 'starting'
+              ? '项目启动中…'
+              : environment?.status === 'failed'
+                ? `启动失败：${environment.lastError ?? '查看日志'}`
+                : '项目未运行'}
+        </span>
+        {environment?.status === 'running' ? (
+          <>
+            <button type="button" className="tool-btn" onClick={() => void openEnvironment()}>
+              打开
+            </button>
+            <button type="button" className="tool-btn" onClick={() => void stopEnvironment()}>
+              停止
+            </button>
+          </>
+        ) : environment?.status === 'starting' ? null : (
+          <button type="button" className="tool-btn" onClick={() => void startEnvironment()}>
+            启动项目
+          </button>
+        )}
+      </div>
 
       <div className="composer-wrap">
         <div className="composer">
