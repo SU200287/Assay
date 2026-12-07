@@ -268,7 +268,11 @@ export function createMcpHandler(tools: McpTools) {
         return reply({
           protocolVersion: requested.success ? requested.data.protocolVersion : FALLBACK_PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: 'antumi', version: '0.0.0' }
+          serverInfo: { name: 'antumi', version: '0.0.0' },
+          instructions:
+            '做前端或 UI 任务时不要只改代码：先用 env_start 启动项目，env_open 打开页面，' +
+            '再用 browser_snapshot / browser_click / browser_type / browser_screenshot 验证真实效果；' +
+            '失败就继续改并重新验证。遇到登录、验证码、单据号等你不知道或只能由人完成的值，调用 browser_request_user 交给用户，完成后会自动继续。'
         })
       }
       case 'ping':
