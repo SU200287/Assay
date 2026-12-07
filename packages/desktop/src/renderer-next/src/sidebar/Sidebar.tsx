@@ -229,6 +229,7 @@ export function Sidebar() {
         {shown.map((project) => (
           <section key={project.id} className="project">
             <div className="project-row">
+              <span className="p-color" style={{ background: project.color }} aria-hidden="true" />
               <Icon name="folder" size={13} className="p-ico" />
               <span className="p-name" style={{ color: 'var(--text-2)' }}>
                 {project.name}
@@ -300,7 +301,7 @@ export function Sidebar() {
           </section>
         ))}
         {real && shown.length === 0 ? (
-          <div className="side-empty">还没有项目。点右上角的 + 选择一个文件夹。</div>
+          <div className="side-empty">还没有项目。点 + 添加文件夹。</div>
         ) : null}
       </div>
 

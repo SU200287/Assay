@@ -742,3 +742,29 @@ kbd {
 .select-menu-option strong { font-weight: 500; font-size: 11.5px; }
 .select-menu-option small { color: var(--text-3); font-size: 9.5px; line-height: 1.4; }
 .select-menu-option svg { margin-left: auto; color: var(--accent); flex: none; }
+
+/* Right dock density: compact tabs, calmer panels */
+.dock-tabs { min-height: 38px; padding: 0 8px; gap: 0; }
+.dock-tab { padding: 8px 7px 7px; font-size: 11px; gap: 4px; }
+.dock-tab .badge { min-width: 14px; height: 14px; font-size: 9px; }
+.dock-head { padding: 9px 12px 7px; gap: 5px; }
+.dock-body { padding: 10px 12px 16px; }
+.panel { gap: 12px; }
+.real-stat-row { gap: 6px; }
+.real-stat { padding: 8px 9px; }
+.real-stat b { font-size: 16px; }
+.section-label { font-size: 10.5px; }
+
+/* Sidebar hierarchy */
+.sidebar { background: var(--bg); }
+.p-color { width: 3px; height: 14px; border-radius: 2px; flex: none; opacity: 0.9; }
+.project-row { gap: 7px; padding: 5px 6px; }
+.project-row .p-ico { color: var(--text-3); }
+.p-name { font-weight: 550; font-size: 11.5px; }
+.chat-item { border-radius: 6px; padding: 6px 7px; }
+.chat-item[aria-current='true'] { background: var(--surface); box-shadow: inset 2px 0 0 var(--accent), 0 1px 2px rgb(0 0 0 / 4%); }
+.chat-title { font-size: 11.5px; font-weight: 500; }
+.chat-meta { font-size: 10px; }
+.side-actions { padding: 10px 12px; }
+.search { background: var(--surface); }
+.new-chat { background: var(--surface); }
