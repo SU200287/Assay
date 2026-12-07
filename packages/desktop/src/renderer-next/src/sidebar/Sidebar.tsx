@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { projects } from '../app/demo'
+import { groupConversations, useCore } from '../core/core'
 import { useShell } from '../app/store'
 import { Icon } from '../ui/Icon'
 
@@ -10,9 +11,16 @@ export function Sidebar() {
   const openDraft = useShell((state) => state.openDraft)
   const notify = useShell((state) => state.notify)
   const [query, setQuery] = useState('')
+  const coreStatus = useCore((state) => state.status)
+  const coreConversations = useCore((state) => state.conversations)
+  const coreActiveId = useCore((state) => state.activeId)
+  const selectCore = useCore((state) => state.select)
+  const real = coreStatus === 'connected' && coreConversations.length > 0
+  const source = real ? groupConversations(coreConversations) : projects
+  const shownActiveId = real ? coreActiveId : activeChatId
 
   const needle = query.trim().toLowerCase()
-  const shown = projects
+  const shown = source
     .map((project) => ({
       ...project,
       chats: needle
@@ -101,8 +109,11 @@ export function Sidebar() {
                   key={chat.id}
                   type="button"
                   className="chat-item"
-                  aria-current={!draft && chat.id === activeChatId}
-                  onClick={() => openChat(chat.id)}
+                  aria-current={!draft && chat.id === shownActiveId}
+                  onClick={() => {
+                    openChat(chat.id)
+                    if (real) void selectCore(chat.id)
+                  }}
                 >
                   <span className={`state-dot ${chat.state === 'idle' ? '' : chat.state}`} aria-hidden="true" />
                   <span className="chat-text">
@@ -120,10 +131,8 @@ export function Sidebar() {
       </div>
 
       <div className="side-foot">
-        <span className="state-dot ok" aria-hidden="true" /> 3 个 Agent 就绪
-        <span className="side-who">
-          <span className="state-dot run" aria-hidden="true" /> 1 个在跑
-        </span>
+        <span className={`state-dot ${coreStatus === 'connected' ? 'ok' : ''}`} aria-hidden="true" />
+        {coreStatus === 'connected' ? `已连接 core · ${coreConversations.length} 个聊天` : '示例数据 · 未连接 core'}
       </div>
     </aside>
   )

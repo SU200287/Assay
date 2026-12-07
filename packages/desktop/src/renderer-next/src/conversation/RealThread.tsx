@@ -1,0 +1,282 @@
+import { useRef, useState } from 'react'
+import type { ChatItem } from '@antumi/protocol'
+import { useCore } from '../core/core'
+import { Icon } from '../ui/Icon'
+
+const decisionLabel: Record<string, string> = {
+  allow: '允许一次',
+  allowForSession: '本会话允许',
+  deny: '拒绝'
+}
+
+type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
+type QuestionItem = Extract<ChatItem, { kind: 'question' }>
+
+function ApprovalCard({ item }: { item: ApprovalItem }) {
+  const respond = useCore((state) => state.respond)
+  if (item.resolution !== null) {
+    return (
+      <div className="real-line">
+        <span className="status neutral">已处理</span>
+        <span className="real-text">{item.title}</span>
+      </div>
+    )
+  }
+  return (
+    <div className="ask-card">
+      <div className="ask-head">
+        <span className="ask-badge">需要你批准</span>
+        <span className="ask-from mono">{item.tool}</span>
+      </div>
+      <p className="ask-q">{item.title}</p>
+      {item.detail ? <div className="real-detail">{item.detail}</div> : null}
+      <div className="ask-options">
+        {item.decisions.map((decision) => (
+          <button
+            key={decision}
+            type="button"
+            className="ask-option"
+            onClick={() => void respond(item.requestId, decision)}
+          >
+            <Icon name={decision === 'deny' ? 'stop' : 'check'} size={12} />
+            <span>
+              <strong>{decisionLabel[decision] ?? decision}</strong>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function QuestionCards({ item }: { item: QuestionItem }) {
+  const respond = useCore((state) => state.respond)
+  const [picked, setPicked] = useState<Record<string, string[]>>({})
+  const [typed, setTyped] = useState<Record<string, string>>({})
+
+  if (item.resolution !== null) {
+    return (
+      <div className="real-line">
+        <span className="status ok">已回答</span>
+        <span className="real-text">{item.questions[0]?.question ?? ''}</span>
+      </div>
+    )
+  }
+
+  const answerOf = (question: (typeof item.questions)[number]): string[] => {
+    const selected = picked[question.id] ?? []
+    const text = typed[question.id]?.trim()
+    if (question.freeTextField && text) {
+      return selected.length ? [...selected, text] : [text]
+    }
+    return text ? [...selected, text] : selected
+  }
+  const answered = (question: (typeof item.questions)[number]) => answerOf(question).length > 0
+  const allAnswered = item.questions.every(answered)
+
+  const submit = () => {
+    const answers = Object.fromEntries(
+      item.questions.map((question) => {
+        const text = typed[question.id]?.trim()
+        const selected = picked[question.id] ?? []
+        if (typeof question.freeTextField === 'string' && text) {
+          return [question.freeTextField, selected.length ? [...selected, text] : [text]]
+        }
+        return [question.id, answerOf(question)]
+      })
+    )
+    void respond(item.requestId, 'allow', { answers })
+  }
+
+  return (
+    <div className="ask-flow">
+      {item.questions.map((question, index) => {
+        const selected = picked[question.id] ?? []
+        const last = index === item.questions.length - 1
+        return (
+          <div key={question.id} className={`ask-card ask-step${index === 0 ? ' ask-first' : ''}`}>
+            <div className="ask-head">
+              <span className="ask-step-num">{index + 1}</span>
+              <span className="ask-q-title">{question.header}</span>
+            </div>
+            <p className="ask-q">{question.question}</p>
+            <div className="ask-options" role="group" aria-label={question.header}>
+              {question.options.map((option) => {
+                const value = option.id ?? option.label
+                const chosen = selected.includes(value)
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role={question.multiSelect ? 'checkbox' : 'radio'}
+                    className="ask-option"
+                    aria-checked={chosen}
+                    onClick={() =>
+                      setPicked((current) => {
+                        const had = current[question.id] ?? []
+                        const next = question.multiSelect
+                          ? had.includes(value)
+                            ? had.filter((each) => each !== value)
+                            : [...had, value]
+                          : [value]
+                        return { ...current, [question.id]: next }
+                      })
+                    }
+                  >
+                    <span className="opt-key">{question.options.indexOf(option) + 1}</span>
+                    <span>
+                      <strong>{option.label}</strong>
+                      {option.description ? <small>{option.description}</small> : null}
+                    </span>
+                    <span className="opt-check">
+                      <Icon name="check" size={11} />
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+            {question.freeTextField !== false ? (
+              <div className="ask-other">
+                <input
+                  value={typed[question.id] ?? ''}
+                  onChange={(event) => setTyped((current) => ({ ...current, [question.id]: event.target.value }))}
+                  aria-label={`${question.header}的自定义回答`}
+                  placeholder="或者自己写一个回答…"
+                />
+              </div>
+            ) : null}
+            {last ? (
+              <div className="ask-submit">
+                <span className="ask-submit-hint">{allAnswered ? '全部已回答，可以提交' : '还有问题未回答'}</span>
+                <button type="button" className="btn primary" disabled={!allAnswered} onClick={submit}>
+                  提交回答
+                </button>
+              </div>
+            ) : null}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ItemView({ item }: { item: ChatItem }) {
+  if (item.kind === 'user') return <div className="msg-user">{item.text}</div>
+  if (item.kind === 'assistant') return <div className="reply real-reply">{item.text}</div>
+  if (item.kind === 'reasoning') {
+    return (
+      <div className="real-line">
+        <span className="mono dim">思考</span>
+        <span className="real-text">{item.text.slice(0, 200)}</span>
+      </div>
+    )
+  }
+  if (item.kind === 'tool') {
+    return (
+      <div className="real-tool">
+        <span className="mono">{item.name}</span>
+        <span className="real-text">{item.title}</span>
+        <span className={`status ${item.status === 'failed' ? 'bad' : item.status === 'running' ? 'warn' : 'ok'}`}>
+          {item.status}
+        </span>
+      </div>
+    )
+  }
+  if (item.kind === 'approval') return <ApprovalCard item={item} />
+  if (item.kind === 'question') return <QuestionCards item={item} />
+  if (item.kind === 'turn') {
+    return (
+      <div className="real-turn">
+        <span className="mono">{item.state}</span>
+      </div>
+    )
+  }
+  return null
+}
+
+export function RealThread() {
+  const status = useCore((state) => state.status)
+  const itemsByConversation = useCore((state) => state.itemsByConversation)
+  const activeId = useCore((state) => state.activeId)
+  const conversations = useCore((state) => state.conversations)
+  const send = useCore((state) => state.send)
+  const stop = useCore((state) => state.stop)
+  const [text, setText] = useState('')
+  const scroll = useRef<HTMLDivElement>(null)
+  const items = activeId ? (itemsByConversation[activeId] ?? []) : []
+  const conversation = conversations.find((each) => each.id === activeId)
+  const busy =
+    Boolean(conversation?.starting) ||
+    items.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
+
+  const toBottom = () => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
+  const take = () => {
+    const body = text.trim()
+    if (!body) return
+    void send(body)
+    setText('')
+  }
+
+  return (
+    <>
+      <div className="thread-scroll" ref={scroll}>
+        <div className="column">
+          {status === 'error' ? <div className="empty-thread">core 连接失败：请检查后端是否启动</div> : null}
+          {status === 'connected' && items.length === 0 ? (
+            <div className="empty-thread">这条聊天还没有消息。输入第一句话开始。</div>
+          ) : null}
+          {items.map((item) => (
+            <ItemView key={`${item.stageId}:${item.id}:${item.revision}`} item={item} />
+          ))}
+        </div>
+      </div>
+
+      <button type="button" className="back-to-latest" onClick={toBottom}>
+        <Icon name="down" size={12} />
+        回到最新
+      </button>
+
+      <div className="composer-wrap">
+        <div className="composer">
+          <textarea
+            rows={2}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                take()
+              }
+            }}
+            placeholder="继续让 Agent 改，或输入 / 查看命令"
+            aria-label="继续这个聊天"
+          />
+          <div className="composer-bar">
+            <button type="button" className="tool-btn" onClick={() => setText((value) => `${value}@`)}>
+              @ 提及
+            </button>
+            <button type="button" className="tool-btn" onClick={() => setText((value) => `${value}/`)}>
+              / 命令
+            </button>
+            <span className="grow" />
+            <button type="button" className="select-chip">
+              {conversation?.agent ?? 'Claude'} <Icon name="chevron" size={10} />
+            </button>
+            <button type="button" className="select-chip">
+              按项目权限 <Icon name="chevron" size={10} />
+            </button>
+            {busy ? (
+              <button type="button" className="send stop" aria-label="停止" onClick={() => void stop()}>
+                <Icon name="stop" size={12} />
+              </button>
+            ) : (
+              <button type="button" className="send" aria-label="发送" onClick={take}>
+                <Icon name="send" size={14} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

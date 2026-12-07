@@ -1,0 +1,171 @@
+import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { create } from 'zustand'
+
+export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
+
+type CoreState = {
+  status: CoreStatus
+  error: string | null
+  rpc: RpcConnection | null
+  conversations: Conversation[]
+  itemsByConversation: Record<string, ChatItem[]>
+  activeId: string | null
+  connect: () => Promise<void>
+  select: (id: string) => Promise<void>
+  send: (text: string) => Promise<void>
+  stop: () => Promise<void>
+  respond: (
+    requestId: string,
+    decision: 'allow' | 'allowForSession' | 'deny',
+    extra?: { choice?: string; message?: string; answers?: Record<string, string[]> }
+  ) => Promise<void>
+}
+
+// Mirrors the old renderer's endpoint resolution: the preload bridge inside Electron, and
+// ?port=&token= when the shell is opened in a plain browser.
+async function resolveEndpoint(): Promise<CoreEndpoint | null> {
+  const bridge = window.antumi
+  if (bridge?.getCoreEndpoint) {
+    const parsed = CoreEndpoint.nullable().safeParse(await bridge.getCoreEndpoint())
+    return parsed.success ? parsed.data : null
+  }
+  const query = new URLSearchParams(window.location.search)
+  const port = Number(query.get('port'))
+  const token = query.get('token')
+  return port && token ? { port, token, pid: 0, protocolVersion: PROTOCOL_VERSION } : null
+}
+
+function mergeItems(current: ChatItem[], incoming: ChatItem[]): ChatItem[] {
+  const byId = new Map(current.map((item) => [item.id, item]))
+  for (const item of incoming) byId.set(item.id, item)
+  return [...byId.values()]
+}
+
+export const useCore = create<CoreState>((set, get) => ({
+  status: 'demo',
+  error: null,
+  rpc: null,
+  conversations: [],
+  itemsByConversation: {},
+  activeId: null,
+
+  connect: async () => {
+    const existing = get().rpc
+    if (existing) return
+    set({ status: 'connecting', error: null })
+    try {
+      const endpoint = await resolveEndpoint()
+      if (!endpoint) {
+        set({ status: 'demo' })
+        return
+      }
+      const rpc = await connectRpc(coreUrl(endpoint))
+
+      rpc.on('conversations.changed', ({ conversation }) => {
+        set((state) => {
+          const index = state.conversations.findIndex((each) => each.id === conversation.id)
+          const conversations = [...state.conversations]
+          if (index === -1) conversations.unshift(conversation)
+          else conversations[index] = conversation
+          return { conversations }
+        })
+      })
+      rpc.on('conversations.deleted', ({ id }) => {
+        set((state) => ({ conversations: state.conversations.filter((each) => each.id !== id) }))
+      })
+      rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
+        set((state) => {
+          const current = state.itemsByConversation[conversationId] ?? []
+          const kept = replaceStage ? current.filter((item) => item.stageId !== replaceStage) : current
+          return { itemsByConversation: { ...state.itemsByConversation, [conversationId]: mergeItems(kept, items) } }
+        })
+      })
+      rpc.on('conversations.chatDelta', ({ conversationId, itemId, append }) => {
+        set((state) => {
+          const items = state.itemsByConversation[conversationId]
+          if (!items) return state
+          return {
+            itemsByConversation: {
+              ...state.itemsByConversation,
+              [conversationId]: items.map((item) =>
+                item.id === itemId && (item.kind === 'assistant' || item.kind === 'reasoning')
+                  ? { ...item, text: item.text + append }
+                  : item
+              )
+            }
+          }
+        })
+      })
+
+      const conversations = await rpc.call('conversations.list', { includeTasks: true, includeDelegates: false })
+      set({ status: 'connected', rpc, conversations, activeId: null })
+      const first = conversations[0]
+      if (first) await get().select(first.id)
+    } catch (error) {
+      set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+    }
+  },
+
+  select: async (id) => {
+    const { rpc, activeId } = get()
+    if (!rpc) return
+    if (activeId && activeId !== id) await rpc.call('conversations.unwatchChat', { id: activeId }).catch(() => {})
+    const page = await rpc.call('conversations.watchChat', { id, limit: 200 })
+    set((state) => ({ activeId: id, itemsByConversation: { ...state.itemsByConversation, [id]: page.items } }))
+  },
+
+  send: async (text) => {
+    const { rpc, activeId } = get()
+    if (!rpc || !activeId || !text.trim()) return
+    await rpc.call('conversations.send', { id: activeId, text })
+  },
+
+  stop: async () => {
+    const { rpc, activeId } = get()
+    if (!rpc || !activeId) return
+    await rpc.call('conversations.stop', { id: activeId })
+  },
+
+  respond: async (requestId, decision, extra) => {
+    const { rpc, activeId } = get()
+    if (!rpc || !activeId) return
+    await rpc.call('conversations.respond', { id: activeId, requestId, decision, ...extra })
+  }
+}))
+
+export type ProjectGroup = { id: string; name: string; color: string; chats: RealChat[] }
+export type RealChat = {
+  id: string
+  title: string
+  projectId: string
+  agent: string
+  branch?: string
+  state: 'ok' | 'run' | 'wait' | 'idle'
+  meta: string
+}
+
+const colors = ['var(--accent)', 'var(--project-blue, #2878d4)', 'var(--project-green, #208654)']
+
+export function groupConversations(conversations: Conversation[]): ProjectGroup[] {
+  const groups = new Map<string, ProjectGroup>()
+  for (const conversation of conversations) {
+    const path = conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
+    const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? '草稿'
+    const group = groups.get(path) ?? {
+      id: path,
+      name,
+      color: colors[groups.size % colors.length] ?? 'var(--accent)',
+      chats: []
+    }
+    group.chats.push({
+      id: conversation.id,
+      title: conversation.title,
+      projectId: path,
+      agent: agentDescriptor(conversation.agent).label,
+      state: conversation.starting ? 'run' : conversation.lastTurn?.state === 'completed' ? 'ok' : conversation.lastTurn ? 'wait' : 'idle',
+      meta: conversation.taskId ? '任务' : '聊天'
+    })
+    groups.set(path, group)
+  }
+  return [...groups.values()]
+}

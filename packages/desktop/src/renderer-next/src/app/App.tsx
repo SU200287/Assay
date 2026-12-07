@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
+import { agentDescriptor } from '@antumi/protocol'
 import { thread } from './demo'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
 import { Sidebar } from '../sidebar/Sidebar'
 import { Thread } from '../conversation/Thread'
+import { RealThread } from '../conversation/RealThread'
+import { useCore } from '../core/core'
 import { Dock } from '../dock/Dock'
 
 const chapters = [
@@ -123,9 +126,32 @@ export function App() {
   const theme = useShell((state) => state.theme)
   const toast = useShell((state) => state.toast)
   const clearToast = useShell((state) => state.clearToast)
-  const setView = useShell((state) => state.setView)
   const notify = useShell((state) => state.notify)
   const [dockHidden, setDockHidden] = useState(false)
+  const coreStatus = useCore((state) => state.status)
+  const coreConversations = useCore((state) => state.conversations)
+  const coreActiveId = useCore((state) => state.activeId)
+  const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
+  const live = Boolean(active)
+  const title = active?.title ?? thread.title
+  const agent = active ? agentDescriptor(active.agent).label : thread.agent
+  const stateText = active
+    ? active.starting
+      ? '运行中'
+      : active.lastTurn?.state === 'failed'
+        ? '需要处理'
+        : active.lastTurn
+          ? '已完成'
+          : '空闲'
+    : thread.status
+  const statusOk = active ? active.lastTurn?.state === 'completed' : true
+  const projectName = active
+    ? ((active.projectGroupPath ?? active.projectPaths[0] ?? active.workspacePath).split(/[\\/]/).filter(Boolean).at(-1) ?? '项目')
+    : '报表服务'
+
+  useEffect(() => {
+    void useCore.getState().connect()
+  }, [])
 
   useEffect(() => {
     const root = document.documentElement
@@ -139,25 +165,29 @@ export function App() {
     return () => clearTimeout(timer)
   }, [toast, clearToast])
 
-  const className = ['frame', draft ? 'drafting' : '', dockHidden ? 'dock-hidden' : ''].filter(Boolean).join(' ')
+  const className = ['frame', live ? 'live-core' : '', draft ? 'drafting' : '', dockHidden ? 'dock-hidden' : '']
+    .filter(Boolean)
+    .join(' ')
 
   return (
-    <div className={className} data-view={view}>
+    <div className={className} data-view={live ? 'thread' : view}>
       <Sidebar />
       <main className="main" aria-label="聊天">
         {!draft ? (
           <>
             <header className="thread-head">
-              <span className="crumb">报表服务 /</span>
-              <h1>{thread.title}</h1>
-              <span className="chip accent">
-                <Icon name="branch" size={11} />
-                <span className="mono">{thread.branch}</span>
-              </span>
-              <span className="chip">{thread.agent}</span>
-              <span className="chip ok">
-                <Icon name="check" size={11} />
-                {thread.status}
+              <span className="crumb">{projectName} /</span>
+              <h1>{title}</h1>
+              {live ? null : (
+                <span className="chip accent">
+                  <Icon name="branch" size={11} />
+                  <span className="mono">{thread.branch}</span>
+                </span>
+              )}
+              <span className="chip">{agent}</span>
+              <span className={`chip${statusOk ? ' ok' : ''}`}>
+                <Icon name={statusOk ? 'check' : 'dots'} size={11} />
+                {stateText}
               </span>
               <div className="head-right">
                 <button type="button" className="icon-btn" title="聊天操作" aria-label="聊天操作" onClick={() => notify('聊天操作（下一步接入）')}>
@@ -174,14 +204,14 @@ export function App() {
                 </button>
               </div>
             </header>
-            <ChapterBar />
-            <Thread />
+            {live ? null : <ChapterBar />}
+            {live ? <RealThread /> : <Thread />}
           </>
         ) : (
           <Draft />
         )}
       </main>
-      {!draft ? <Dock /> : null}
+      {!draft && !live ? <Dock /> : null}
       {toast ? (
         <div className="toast" role="status">
           {toast}
