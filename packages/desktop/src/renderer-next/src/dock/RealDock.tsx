@@ -5,9 +5,10 @@ import { TerminalPanel } from './TerminalPanel'
 import { BrowserPanel } from './BrowserPanel'
 import { AgentPanel } from './AgentPanel'
 import { TracePanel } from './TracePanel'
+import { ExplorerPanel } from './ExplorerPanel'
 import { Icon } from '../ui/Icon'
 
-type Tab = 'turn' | 'trace' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents' | 'accept'
+type Tab = 'turn' | 'trace' | 'explorer' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents' | 'accept'
 
 type ChangeFolder = { path: string; branch: string | null; commits: Commit[]; files: ChangedFile[] }
 
@@ -59,6 +60,9 @@ export function RealDock() {
   const [task, setTask] = useState<Task | null>(null)
   const [redoReason, setRedoReason] = useState('')
   const [actionError, setActionError] = useState<string | null>(null)
+  const [commitMessage, setCommitMessage] = useState('')
+  const [gitBusy, setGitBusy] = useState(false)
+  const [gitError, setGitError] = useState<string | null>(null)
   const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
   const conversation = conversations.find((each) => each.id === activeId)
@@ -69,6 +73,7 @@ export function RealDock() {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'turn', label: '本轮' },
     { id: 'trace', label: '过程' },
+    { id: 'explorer', label: '文件树' },
     { id: 'files', label: '文件' },
     { id: 'git', label: 'Git' },
     { id: 'check', label: '检查' },
@@ -110,6 +115,8 @@ export function RealDock() {
     setDiff(null)
     setActionError(null)
     setRedoReason('')
+    setCommitMessage('')
+    setGitError(null)
     void reload()
   }, [reload])
 
@@ -150,6 +157,37 @@ export function RealDock() {
       setTask(next)
       setRedoReason('')
       await reload()
+    }
+  }
+
+  const gitPath = branches?.[0]?.path ?? changes?.[0]?.path ?? conversation?.workspacePath ?? ''
+
+  const commitChanges = async () => {
+    if (!rpc || !activeId || !gitPath || !commitMessage.trim()) return
+    setGitBusy(true)
+    setGitError(null)
+    try {
+      await rpc.call('conversations.commit', { id: activeId, project: gitPath, message: commitMessage.trim() })
+      setCommitMessage('')
+      await reload()
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setGitBusy(false)
+    }
+  }
+
+  const pushChanges = async () => {
+    if (!rpc || !activeId || !gitPath) return
+    setGitBusy(true)
+    setGitError(null)
+    try {
+      await rpc.call('conversations.push', { id: activeId, project: gitPath })
+      await reload()
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setGitBusy(false)
     }
   }
 
@@ -271,6 +309,15 @@ export function RealDock() {
           </div>
         ) : null}
 
+        {tab === 'explorer' && activeId ? (
+          <div className="panel" data-active="true">
+            <ExplorerPanel
+              conversationId={activeId}
+              root={conversation?.workspacePath ?? branches?.[0]?.path ?? ''}
+            />
+          </div>
+        ) : null}
+
         {tab === 'files' ? (
           <div className="panel" data-active="true">
             {diff ? (
@@ -351,6 +398,31 @@ export function RealDock() {
             ) : (
               <div className="note">{loading ? '正在读取分支…' : '没有 Git 信息。'}</div>
             )}
+            <div>
+              <div className="section-label">提交与推送</div>
+              <input
+                className="real-input"
+                value={commitMessage}
+                onChange={(event) => setCommitMessage(event.target.value)}
+                placeholder={gitPath ? `提交信息：${gitPath.split(/[\\/]/).filter(Boolean).at(-1) ?? ''}` : '提交信息'}
+                aria-label="提交信息"
+                disabled={!gitPath || gitBusy}
+              />
+              <div className="plan-actions" style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={!gitPath || !commitMessage.trim() || gitBusy}
+                  onClick={() => void commitChanges()}
+                >
+                  提交
+                </button>
+                <button type="button" className="btn" disabled={!gitPath || gitBusy} onClick={() => void pushChanges()}>
+                  推送
+                </button>
+              </div>
+              {gitError ? <div className="note real-error">{gitError}</div> : null}
+            </div>
             <div>
               <div className="section-label">本轮提交</div>
               {commits.length ? (
