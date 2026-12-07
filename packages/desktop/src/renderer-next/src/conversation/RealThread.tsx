@@ -282,6 +282,7 @@ export function RealThread() {
   const setOption = useCore((state) => state.setOption)
   const notify = useShell((state) => state.notify)
   const [environment, setEnvironment] = useState<AppEnvironment | null>(null)
+  const [trustHash, setTrustHash] = useState<string | null>(null)
   const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
@@ -325,8 +326,25 @@ export function RealThread() {
     if (!rpc || !activeId) return
     try {
       setEnvironment(await rpc.call('environments.start', { id: activeId }))
+      setTrustHash(null)
     } catch (error) {
-      notify(`启动失败：${error instanceof Error ? error.message : String(error)}`)
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('信任') && conversation) {
+        const info = await rpc.call('projects.config', { path: conversation.workspacePath }).catch(() => null)
+        if (info?.hash) setTrustHash(info.hash)
+      }
+      notify(`启动失败：${message}`)
+    }
+  }
+
+  const trustAndStart = async () => {
+    if (!rpc || !conversation || !trustHash) return
+    try {
+      await rpc.call('projects.trustConfig', { path: conversation.workspacePath, hash: trustHash })
+      setTrustHash(null)
+      await startEnvironment()
+    } catch (error) {
+      notify(`信任失败：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -408,7 +426,11 @@ export function RealThread() {
               停止
             </button>
           </>
-        ) : environment?.status === 'starting' ? null : (
+        ) : environment?.status === 'starting' ? null : trustHash ? (
+          <button type="button" className="tool-btn" onClick={() => void trustAndStart()}>
+            信任并启动
+          </button>
+        ) : (
           <button type="button" className="tool-btn" onClick={() => void startEnvironment()}>
             启动项目
           </button>
