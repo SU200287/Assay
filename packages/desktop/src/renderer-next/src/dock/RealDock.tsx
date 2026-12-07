@@ -4,9 +4,10 @@ import { useCore } from '../core/core'
 import { TerminalPanel } from './TerminalPanel'
 import { BrowserPanel } from './BrowserPanel'
 import { AgentPanel } from './AgentPanel'
+import { TracePanel } from './TracePanel'
 import { Icon } from '../ui/Icon'
 
-type Tab = 'turn' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents' | 'accept'
+type Tab = 'turn' | 'trace' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents' | 'accept'
 
 type ChangeFolder = { path: string; branch: string | null; commits: Commit[]; files: ChangedFile[] }
 
@@ -67,6 +68,7 @@ export function RealDock() {
   }, [handoff, activeId])
   const tabs: { id: Tab; label: string }[] = [
     { id: 'turn', label: '本轮' },
+    { id: 'trace', label: '过程' },
     { id: 'files', label: '文件' },
     { id: 'git', label: 'Git' },
     { id: 'check', label: '检查' },
@@ -260,6 +262,12 @@ export function RealDock() {
                 <div className="note">没有改动。</div>
               )}
             </div>
+          </div>
+        ) : null}
+
+        {tab === 'trace' ? (
+          <div className="panel" data-active="true">
+            <TracePanel items={items} />
           </div>
         ) : null}
 
