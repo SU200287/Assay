@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react'
-import { AGENT_KINDS, agentDescriptor, type AgentKind } from '@antumi/protocol'
+import {
+  AGENT_KINDS,
+  agentDescriptor,
+  CHAT_PERMISSION_MODES,
+  type AgentKind,
+  type ChatModel,
+  type ChatPermissionMode
+} from '@antumi/protocol'
 import { thread } from './demo'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
@@ -59,6 +66,7 @@ function Draft() {
   const recentProjects = useCore((state) => state.recentProjects)
   const create = useCore((state) => state.create)
   const createTask = useCore((state) => state.createTask)
+  const rpc = useCore((state) => state.rpc)
   const live = coreStatus === 'connected'
   const choices = live
     ? recentProjects.map((path) => ({ id: path, name: shortProjectName(path), sub: path }))
@@ -71,7 +79,32 @@ function Draft() {
   const [text, setText] = useState('')
   const [mode, setMode] = useState<'chat' | 'task'>('chat')
   const [agent, setAgent] = useState<AgentKind>('claude')
+  const [model, setModel] = useState('')
+  const [permissionMode, setPermissionMode] = useState<ChatPermissionMode>('ask')
+  const [models, setModels] = useState<ChatModel[]>([])
   const [creating, setCreating] = useState(false)
+
+  useEffect(() => {
+    setModel('')
+    const descriptor = agentDescriptor(agent)
+    setPermissionMode(descriptor.defaultStartMode ?? descriptor.startModes[0] ?? 'ask')
+    if (!rpc) {
+      setModels([])
+      return
+    }
+    let disposed = false
+    void rpc
+      .call('conversations.chatCatalog', { agent })
+      .then((catalog) => {
+        if (!disposed) setModels(catalog?.models ?? [])
+      })
+      .catch(() => {
+        if (!disposed) setModels([])
+      })
+    return () => {
+      disposed = true
+    }
+  }, [rpc, agent])
 
   // A real project can disappear from recent (or the shell can connect after the draft opened):
   // keep the selection on one that exists.
@@ -98,7 +131,9 @@ function Draft() {
     setCreating(true)
     try {
       const id =
-        mode === 'task' ? await createTask([project], body, agent) : await create([project], body, agent)
+        mode === 'task'
+          ? await createTask([project], body, { agent, model: model || undefined, permissionMode })
+          : await create([project], body, { agent, model: model || undefined, permissionMode })
       openChat(id)
     } catch (error) {
       notify(`创建失败：${error instanceof Error ? error.message : String(error)}`)
@@ -171,9 +206,31 @@ function Draft() {
               </select>
               <Icon name="chevron" size={10} />
             </label>
-            <button type="button" className="select-chip">
-              按项目权限 <Icon name="chevron" size={10} />
-            </button>
+            <label className="select-chip agent-select">
+              <select value={model} onChange={(event) => setModel(event.target.value)} aria-label="选择模型">
+                <option value="">默认模型</option>
+                {models.map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron" size={10} />
+            </label>
+            <label className="select-chip agent-select">
+              <select
+                value={permissionMode}
+                onChange={(event) => setPermissionMode(CHAT_PERMISSION_MODES.find((mode) => mode === event.target.value) ?? permissionMode)}
+                aria-label="选择权限模式"
+              >
+                {CHAT_PERMISSION_MODES.filter((mode) => agentDescriptor(agent).modes[mode]).map((mode) => (
+                  <option key={mode} value={mode}>
+                    {agentDescriptor(agent).modes[mode]?.label ?? mode}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron" size={10} />
+            </label>
             <button type="button" className="send" aria-label="发送" onClick={() => void send()} disabled={creating}>
               <Icon name="send" size={14} />
             </button>

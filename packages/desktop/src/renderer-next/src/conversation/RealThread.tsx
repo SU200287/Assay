@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import type { ChatItem } from '@antumi/protocol'
+import { useEffect, useRef, useState } from 'react'
+import { agentDescriptor, CHAT_PERMISSION_MODES, type ChatItem, type ChatModel } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 
@@ -277,10 +277,29 @@ export function RealThread() {
   const conversations = useCore((state) => state.conversations)
   const send = useCore((state) => state.send)
   const stop = useCore((state) => state.stop)
+  const rpc = useCore((state) => state.rpc)
+  const setOption = useCore((state) => state.setOption)
+  const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
   const items = activeId ? (itemsByConversation[activeId] ?? []) : []
   const conversation = conversations.find((each) => each.id === activeId)
+  useEffect(() => {
+    if (!rpc || !conversation) return
+    let disposed = false
+    void rpc
+      .call('conversations.chatCatalog', { agent: conversation.agent })
+      .then((catalog) => {
+        if (!disposed) setModels(catalog?.models ?? [])
+      })
+      .catch(() => {
+        if (!disposed) setModels([])
+      })
+    return () => {
+      disposed = true
+    }
+  }, [rpc, conversation?.agent])
+
   const busy =
     Boolean(conversation?.starting) ||
     items.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
@@ -335,12 +354,53 @@ export function RealThread() {
               / 命令
             </button>
             <span className="grow" />
-            <button type="button" className="select-chip">
-              {conversation?.agent ?? 'Claude'} <Icon name="chevron" size={10} />
-            </button>
-            <button type="button" className="select-chip">
-              按项目权限 <Icon name="chevron" size={10} />
-            </button>
+            <span className="select-chip">{agentDescriptor(conversation?.agent ?? 'claude').label}</span>
+            <label className="select-chip agent-select">
+              <select
+                value={conversation?.chatOptions?.model ?? models.find((each) => each.isDefault)?.id ?? ''}
+                onChange={(event) => {
+                  if (event.target.value && event.target.value !== conversation?.chatOptions?.model) {
+                    void setOption('model', event.target.value)
+                  }
+                }}
+                aria-label="选择模型"
+                disabled={!models.length}
+              >
+                {conversation?.chatOptions?.model && !models.some((each) => each.id === conversation?.chatOptions?.model) ? (
+                  <option value={conversation?.chatOptions?.model}>{conversation?.chatOptions?.model}</option>
+                ) : null}
+                {models.map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.label}
+                  </option>
+                ))}
+                {!models.length ? <option value="">默认模型</option> : null}
+              </select>
+              <Icon name="chevron" size={10} />
+            </label>
+            <label className="select-chip agent-select">
+              <select
+                value={conversation?.chatOptions?.permissionMode ?? 'ask'}
+                onChange={(event) => {
+                  const mode = CHAT_PERMISSION_MODES.find((each) => each === event.target.value)
+                  if (mode) void setOption('permissionMode', mode)
+                }}
+                aria-label="选择权限模式"
+              >
+                {conversation?.chatOptions?.permissionMode &&
+                !CHAT_PERMISSION_MODES.some((each) => each === conversation?.chatOptions?.permissionMode) ? (
+                  <option value={conversation?.chatOptions?.permissionMode}>{conversation?.chatOptions?.permissionMode}</option>
+                ) : null}
+                {CHAT_PERMISSION_MODES.filter((mode) =>
+                  agentDescriptor(conversation?.agent ?? 'claude').modes[mode]
+                ).map((mode) => (
+                  <option key={mode} value={mode}>
+                    {agentDescriptor(conversation?.agent ?? 'claude').modes[mode]?.label ?? mode}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron" size={10} />
+            </label>
             {busy ? (
               <button type="button" className="send stop" aria-label="停止" onClick={() => void stop()}>
                 <Icon name="stop" size={12} />

@@ -1,7 +1,13 @@
-import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { create } from 'zustand'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
+
+export type NewChatOptions = {
+  agent: AgentKind
+  model?: string
+  permissionMode?: ChatPermissionMode
+}
 
 type CoreState = {
   status: CoreStatus
@@ -12,11 +18,12 @@ type CoreState = {
   itemsByConversation: Record<string, ChatItem[]>
   activeId: string | null
   connect: () => Promise<void>
-  create: (projectPaths: string[], text: string, agent?: AgentKind) => Promise<string>
-  createTask: (projectPaths: string[], text: string, agent?: AgentKind) => Promise<string>
+  create: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
+  createTask: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
   select: (id: string) => Promise<void>
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
+  setOption: (option: ChatOption, value: string) => Promise<void>
   respond: (
     requestId: string,
     decision: 'allow' | 'allowForSession' | 'deny',
@@ -133,16 +140,17 @@ export const useCore = create<CoreState>((set, get) => ({
     }
   },
 
-  create: async (projectPaths, text, agent) => {
+  create: async (projectPaths, text, options) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     const primary = projectPaths[0]
     if (!primary) throw new Error('缺少项目路径')
     const created = await rpc.call('conversations.create', {
-      agent: agent ?? 'claude',
+      agent: options.agent,
       projectPaths,
-      allowBypass: false,
-      permissionMode: 'ask'
+      allowBypass: options.permissionMode === 'bypass',
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+      ...(options.model ? { model: options.model } : {})
     })
     set((state) => ({
       conversations: [created, ...state.conversations.filter((each) => each.id !== created.id)],
@@ -153,7 +161,7 @@ export const useCore = create<CoreState>((set, get) => ({
     return created.id
   },
 
-  createTask: async (projectPaths, text, agent) => {
+  createTask: async (projectPaths, text, options) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     const primary = projectPaths[0]
@@ -163,10 +171,18 @@ export const useCore = create<CoreState>((set, get) => ({
       title,
       details: text,
       repos: [primary],
-      agent: agent ?? 'claude',
-      launch: { permissionMode: 'ask' }
+      agent: options.agent,
+      launch: {
+        ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+        ...(options.model ? { model: options.model } : {})
+      }
     })
-    const started = await rpc.call('tasks.start', { id: task.id, allowBypass: false, permissionMode: 'ask' })
+    const started = await rpc.call('tasks.start', {
+      id: task.id,
+      allowBypass: options.permissionMode === 'bypass',
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+      ...(options.model ? { model: options.model } : {})
+    })
     const conversationId = started.conversationId
     if (!conversationId) throw new Error('任务没有创建会话')
     const conversation = await rpc.call('conversations.get', { id: conversationId })
@@ -196,6 +212,16 @@ export const useCore = create<CoreState>((set, get) => ({
     const { rpc, activeId } = get()
     if (!rpc || !activeId) return
     await rpc.call('conversations.stop', { id: activeId })
+  },
+
+  setOption: async (option, value) => {
+    const { rpc, activeId } = get()
+    if (!rpc || !activeId) return
+    await rpc.call('conversations.setOption', { id: activeId, option, value })
+    const updated = await rpc.call('conversations.get', { id: activeId })
+    set((state) => ({
+      conversations: state.conversations.map((each) => (each.id === updated.id ? updated : each))
+    }))
   },
 
   respond: async (requestId, decision, extra) => {

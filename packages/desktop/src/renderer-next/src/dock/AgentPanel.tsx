@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { agentDescriptor, type AgentCall } from '@antumi/protocol'
+import { agentDescriptor, type AgentCall, type DelegationTarget } from '@antumi/protocol'
 import { useCore } from '../core/core'
 
 const stateLabel: Record<string, string> = {
@@ -21,6 +21,10 @@ const waitingLabel: Record<string, string> = {
 export function AgentPanel({ conversationId }: { conversationId: string }) {
   const rpc = useCore((state) => state.rpc)
   const [calls, setCalls] = useState<AgentCall[]>([])
+  const [targets, setTargets] = useState<DelegationTarget[]>([])
+  const [targetIndex, setTargetIndex] = useState(0)
+  const [instruction, setInstruction] = useState('')
+  const [dispatching, setDispatching] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -37,6 +41,14 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
       })
     })
     void rpc
+      .call('agentCalls.targets', { id: conversationId })
+      .then((next) => {
+        if (!disposed) setTargets(next)
+      })
+      .catch(() => {
+        if (!disposed) setTargets([])
+      })
+    void rpc
       .call('agentCalls.list', { id: conversationId })
       .then((next) => {
         if (!disposed) setCalls(next)
@@ -49,6 +61,25 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
       off()
     }
   }, [rpc, conversationId])
+
+  const dispatch = async () => {
+    const target = targets[targetIndex]
+    const body = instruction.trim()
+    if (!rpc || !target || !body) return
+    setDispatching(true)
+    setError(null)
+    try {
+      const call = target.profileId
+        ? await rpc.call('agentCalls.dispatch', { id: conversationId, profileId: target.profileId, instruction: body })
+        : await rpc.call('agentCalls.dispatch', { id: conversationId, agent: target.agent, instruction: body })
+      setCalls((calls) => [call, ...calls.filter((each) => each.id !== call.id)])
+      setInstruction('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setDispatching(false)
+    }
+  }
 
   const cancel = async (call: AgentCall) => {
     if (!rpc) return
@@ -63,15 +94,56 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
   return (
     <div className="real-agents">
       {error ? <div className="note real-error">{error}</div> : null}
+      <div className="agent-dispatch">
+        <select
+          value={String(targetIndex)}
+          onChange={(event) => setTargetIndex(Number(event.target.value))}
+          aria-label="选择子 Agent"
+          disabled={!targets.length}
+        >
+          {targets.length ? (
+            targets.map((target, index) => (
+              <option key={String(target.profileId ?? target.agent) + '-' + String(index)} value={String(index)}>
+                {target.name} · {agentDescriptor(target.agent).label}
+              </option>
+            ))
+          ) : (
+            <option value="0">没有可委派的 Agent</option>
+          )}
+        </select>
+        <textarea
+          value={instruction}
+          onChange={(event) => setInstruction(event.target.value)}
+          rows={2}
+          placeholder="给子 Agent 的指令，例如：检查这个改动并报告风险"
+          aria-label="委派指令"
+        />
+        <button
+          type="button"
+          className="btn primary"
+          disabled={dispatching || !targets.length || !instruction.trim()}
+          onClick={() => void dispatch()}
+        >
+          委派
+        </button>
+      </div>
       {calls.length === 0 ? (
         <div className="note">这个会话还没有委派子任务。Agent 调用子 Agent 后，进度和结果会出现在这里。</div>
       ) : (
         calls.map((call) => {
           const live = ['queued', 'starting', 'running', 'awaiting'].includes(call.state)
+          const tone =
+            call.state === 'running' || call.state === 'starting'
+              ? 'run'
+              : call.state === 'awaiting'
+                ? 'wait'
+                : call.state === 'failed'
+                  ? 'bad'
+                  : 'ok'
           return (
             <div className="agent-call" key={call.id}>
               <div className="agent-call-head">
-                <span className={`state-dot ${call.state === 'running' || call.state === 'starting' ? 'run' : call.state === 'awaiting' ? 'wait' : call.state === 'failed' ? 'bad' : 'ok'}`} aria-hidden="true" />
+                <span className={`state-dot ${tone}`} aria-hidden="true" />
                 <strong>{call.profile.name}</strong>
                 <span className="agent-call-agent">{agentDescriptor(call.profile.agent).label}</span>
                 <span className="agent-call-state">{stateLabel[call.state] ?? call.state}</span>
