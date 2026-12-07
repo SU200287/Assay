@@ -501,3 +501,6 @@ kbd {
 .draft-mode button { border: 0; border-radius: 5px; background: transparent; color: var(--text-3); font-size: 11.5px; padding: 5px 10px; }
 .draft-mode button:hover { color: var(--text); }
 .draft-mode button[aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); font-weight: 500; }
+.agent-select { padding: 0 4px; }
+.agent-select select { appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; padding: 4px 2px; cursor: pointer; max-width: 112px; }
+.agent-select select:focus { outline: none; }

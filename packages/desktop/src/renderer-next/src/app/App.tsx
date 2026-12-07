@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { agentDescriptor } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, type AgentKind } from '@antumi/protocol'
 import { thread } from './demo'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
@@ -70,6 +70,7 @@ function Draft() {
   const [project, setProject] = useState('报表服务')
   const [text, setText] = useState('')
   const [mode, setMode] = useState<'chat' | 'task'>('chat')
+  const [agent, setAgent] = useState<AgentKind>('claude')
   const [creating, setCreating] = useState(false)
 
   // A real project can disappear from recent (or the shell can connect after the draft opened):
@@ -96,7 +97,8 @@ function Draft() {
     }
     setCreating(true)
     try {
-      const id = mode === 'task' ? await createTask([project], body) : await create([project], body)
+      const id =
+        mode === 'task' ? await createTask([project], body, agent) : await create([project], body, agent)
       openChat(id)
     } catch (error) {
       notify(`创建失败：${error instanceof Error ? error.message : String(error)}`)
@@ -155,9 +157,20 @@ function Draft() {
               / 命令
             </button>
             <span className="grow" />
-            <button type="button" className="select-chip">
-              Claude · deepseek-flash <Icon name="chevron" size={10} />
-            </button>
+            <label className="select-chip agent-select">
+              <select
+                value={agent}
+                onChange={(event) => setAgent(AGENT_KINDS.find((kind) => kind === event.target.value) ?? agent)}
+                aria-label="选择 Agent"
+              >
+                {AGENT_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {agentDescriptor(kind).label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron" size={10} />
+            </label>
             <button type="button" className="select-chip">
               按项目权限 <Icon name="chevron" size={10} />
             </button>

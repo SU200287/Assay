@@ -1,4 +1,4 @@
-import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { create } from 'zustand'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
@@ -12,8 +12,8 @@ type CoreState = {
   itemsByConversation: Record<string, ChatItem[]>
   activeId: string | null
   connect: () => Promise<void>
-  create: (projectPaths: string[], text: string) => Promise<string>
-  createTask: (projectPaths: string[], text: string) => Promise<string>
+  create: (projectPaths: string[], text: string, agent?: AgentKind) => Promise<string>
+  createTask: (projectPaths: string[], text: string, agent?: AgentKind) => Promise<string>
   select: (id: string) => Promise<void>
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
@@ -133,13 +133,13 @@ export const useCore = create<CoreState>((set, get) => ({
     }
   },
 
-  create: async (projectPaths, text) => {
+  create: async (projectPaths, text, agent) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     const primary = projectPaths[0]
     if (!primary) throw new Error('缺少项目路径')
     const created = await rpc.call('conversations.create', {
-      agent: 'claude',
+      agent: agent ?? 'claude',
       projectPaths,
       allowBypass: false,
       permissionMode: 'ask'
@@ -153,7 +153,7 @@ export const useCore = create<CoreState>((set, get) => ({
     return created.id
   },
 
-  createTask: async (projectPaths, text) => {
+  createTask: async (projectPaths, text, agent) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     const primary = projectPaths[0]
@@ -163,7 +163,7 @@ export const useCore = create<CoreState>((set, get) => ({
       title,
       details: text,
       repos: [primary],
-      agent: 'claude',
+      agent: agent ?? 'claude',
       launch: { permissionMode: 'ask' }
     })
     const started = await rpc.call('tasks.start', { id: task.id, allowBypass: false, permissionMode: 'ask' })
