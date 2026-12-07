@@ -68,8 +68,36 @@ function java(files: ProjectFiles): Part | null {
 
 const RULES: readonly ((files: ProjectFiles) => Part | null)[] = [
   node,
-  (files) => (files.has('go.mod') ? { from: 'Go', setup: 'go mod download', check: 'go vet ./... && go test ./...' } : null),
-  (files) => (files.has('Cargo.toml') ? { from: 'Cargo', setup: 'cargo fetch', check: 'cargo test' } : null),
+  (files) =>
+    files.has('go.mod')
+      ? {
+          from: 'Go',
+          setup: 'go mod download',
+          check: 'go vet ./... && go test ./...',
+          ...(files.has('main.go') ? { dev: 'go run .', url: 'http://localhost:{port}' } : {})
+        }
+      : null,
+  (files) =>
+    files.has('Cargo.toml')
+      ? {
+          from: 'Cargo',
+          setup: 'cargo fetch',
+          check: 'cargo test',
+          ...(files.has('src/main.rs') ? { dev: 'cargo run', url: 'http://localhost:{port}' } : {})
+        }
+      : null,
+  (files) =>
+    files.has('manage.py')
+      ? { from: 'Django', dev: 'python manage.py runserver 8000', url: 'http://localhost:8000' }
+      : null,
+  (files) =>
+    files.has('Program.cs')
+      ? { from: '.NET', dev: 'dotnet run', url: 'http://localhost:{port}' }
+      : null,
+  (files) =>
+    files.has('bin/rails')
+      ? { from: 'Rails', dev: 'bin/rails server', url: 'http://localhost:{port}' }
+      : null,
   python,
   java,
   (files) => (files.has('Gemfile') ? { from: 'Bundler', setup: 'bundle install', check: files.has('spec') ? 'bundle exec rspec' : 'bundle exec rake test' } : null),
@@ -109,7 +137,7 @@ export async function suggestForProject(repoPath: string): Promise<ProjectConfig
   const topLevel = await gitTopLevel(repoPath)
   if (!topLevel) return { config: {}, from: [] }
   const names = [
-    'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'Cargo.toml', 'uv.lock',
+    'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'main.go', 'Cargo.toml', 'src/main.rs', 'manage.py', 'Program.cs', 'bin/rails', 'uv.lock',
     'poetry.lock', 'requirements.txt', 'pom.xml', 'mvnw', 'build.gradle', 'build.gradle.kts', 'gradlew', 'Gemfile', 'spec',
     'composer.json', 'phpunit.xml', 'phpunit.xml.dist', '.superset/config.json', 'conductor.json', ...LOCAL_FILES
   ]

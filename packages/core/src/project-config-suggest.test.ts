@@ -14,10 +14,21 @@ describe('suggestProjectConfig', () => {
   it("installs with the lockfile's package manager and checks with the project's own scripts", () => {
     const scripts = JSON.stringify({ scripts: { typecheck: 'tsc', test: 'vitest run', dev: 'vite' } })
     expect(suggestProjectConfig(project({ 'package.json': scripts, 'pnpm-lock.yaml': '', '.env': '' }))).toEqual({
-      config: { copy: ['.env'], setup: 'pnpm install', check: 'pnpm typecheck && pnpm test' },
+      config: {
+        copy: ['.env'],
+        setup: 'pnpm install',
+        check: 'pnpm typecheck && pnpm test',
+        dev: 'pnpm dev',
+        url: 'http://localhost:{port}'
+      },
       from: ['pnpm']
     })
-    expect(suggestProjectConfig(project({ 'package.json': scripts, 'package-lock.json': '' })).config).toEqual({ setup: 'npm ci', check: 'npm run typecheck && npm test' })
+    expect(suggestProjectConfig(project({ 'package.json': scripts, 'package-lock.json': '' })).config).toEqual({
+      setup: 'npm ci',
+      check: 'npm run typecheck && npm test',
+      dev: 'npm run dev',
+      url: 'http://localhost:{port}'
+    })
   })
 
   it("leaves npm's placeholder test out", () => {
@@ -30,6 +41,29 @@ describe('suggestProjectConfig', () => {
     expect(suggestProjectConfig(project({ 'pom.xml': '', mvnw: '' })).config).toEqual({ setup: './mvnw -q -DskipTests dependency:go-offline', check: './mvnw -q test' })
     expect(suggestProjectConfig(project({ 'pyproject.toml': '', 'uv.lock': '' })).config).toEqual({ setup: 'uv sync', check: 'uv run pytest' })
     expect(suggestProjectConfig(project({ 'Cargo.toml': '' })).from).toEqual(['Cargo'])
+  })
+
+  it('suggests how to run the apps it recognizes', () => {
+    expect(suggestProjectConfig(project({ 'go.mod': '', 'main.go': '' })).config).toMatchObject({
+      dev: 'go run .',
+      url: 'http://localhost:{port}'
+    })
+    expect(suggestProjectConfig(project({ 'Cargo.toml': '', 'src/main.rs': '' })).config).toMatchObject({
+      dev: 'cargo run',
+      url: 'http://localhost:{port}'
+    })
+    expect(suggestProjectConfig(project({ 'manage.py': '' })).config).toMatchObject({
+      dev: 'python manage.py runserver 8000',
+      url: 'http://localhost:8000'
+    })
+    expect(suggestProjectConfig(project({ 'Program.cs': '' })).config).toMatchObject({
+      dev: 'dotnet run',
+      url: 'http://localhost:{port}'
+    })
+    expect(suggestProjectConfig(project({ 'bin/rails': '' })).config).toMatchObject({
+      dev: 'bin/rails server',
+      url: 'http://localhost:{port}'
+    })
   })
 
   it('runs each kind found, one after another', () => {
