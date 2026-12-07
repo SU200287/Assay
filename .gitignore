@@ -1,0 +1,14 @@
+node_modules/
+attic/
+out/
+packages/desktop/build/linux-backend/
+dist/
+dist-*/
+.vitest/
+.antumi/
+*.tsbuildinfo
+*.log
+.DS_Store
+.env*
+.idea/
+work/
