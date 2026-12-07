@@ -393,7 +393,18 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     screenshot: async ({ tabId, ...options }) => {
       const tab = registry.get(tabId)
       registry.touch(tab)
-      const jpeg = await keepAwake(tabId, () => actions.screenshot(tab.page, options))
+      let jpeg: Buffer | null = null
+      // A tab the panel is not showing is visible but unattached; Playwright's screenshot can wait
+      // on that view forever. The webContents itself captures fine offscreen, so use it for the
+      // common viewport shot and keep Playwright for element or full-page ones.
+      if (!options.fullPage && !options.ref) {
+        const view = views.get(tabId)
+        if (view) {
+          const image = await keepAwake(tabId, () => view.webContents.capturePage()).catch(() => null)
+          if (image && !image.isEmpty()) jpeg = image.toJPEG(80)
+        }
+      }
+      if (!jpeg) jpeg = await keepAwake(tabId, () => actions.screenshot(tab.page, options))
       return { tab: registry.describe(tab), jpeg: jpeg.toString('base64') }
     },
     click: ({ tabId, ...params }) => act(tabId, (tab) => actions.click(tab.page, params)),
