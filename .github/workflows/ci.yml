@@ -1,0 +1,58 @@
+name: CI
+
+# Fast gate for every push and pull request: typecheck, a scoped core test set
+# and the renderer/main build. The full suite (700+ files, tens of minutes) is
+# not practical per push; run `pnpm test` locally before a release.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck and build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+
+  core-tests:
+    name: Core tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Task, conversation, agent command, project config and daemon session
+      # behaviour: the paths a rebuild can break before any UI exists.
+      - run: pnpm exec vitest run packages/core/src/task-service.test.ts packages/core/src/task-store.test.ts packages/core/src/conversation-service.test.ts packages/core/src/agents/claude/claude-command.test.ts packages/core/src/project-config.test.ts packages/daemon/src/session-host.test.ts --maxWorkers=2
