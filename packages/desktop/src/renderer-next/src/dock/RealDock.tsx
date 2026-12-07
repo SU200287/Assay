@@ -206,7 +206,7 @@ export function RealDock() {
               </div>
               <div className="real-stat">
                 <b>{changedFiles.length}</b>
-                <span>未提交改动</span>
+                <span>{conversation?.taskId ? '任务改动' : '未提交改动'}</span>
               </div>
               <div className="real-stat">
                 <b>{commits.length}</b>
@@ -246,7 +246,7 @@ export function RealDock() {
                   ))}
                 </div>
               ) : (
-                <div className="note">没有未提交改动。</div>
+                <div className="note">没有改动。</div>
               )}
             </div>
           </div>
@@ -305,7 +305,7 @@ export function RealDock() {
                       ))}
                     </div>
                   ) : (
-                    <div className="note">没有未提交改动。</div>
+                    <div className="note">没有改动。</div>
                   )}
                 </div>
               ))
