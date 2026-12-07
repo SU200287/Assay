@@ -1,0 +1,106 @@
+/* Workbench's shell tokens. The canonical table lives in DESIGN.md; the old renderer still keeps
+   its own block in styles.css until it is retired, so these values are copied, not re-invented. */
+@font-face {
+  font-family: 'Geist';
+  src: url('../../../renderer/src/assets/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #f8f8f8;
+  --surface: #ffffff;
+  --border: #efefef;
+  --border-2: #e7e7e8;
+  --text: #1a1c1f;
+  --text-2: #5f6368;
+  --text-3: #73777b;
+  --accent: #c2542d;
+  --accent-text: #ffffff;
+  --accent-bg: rgb(194 84 45 / 9%);
+  --fill: rgb(0 0 0 / 3%);
+  --fill-2: rgb(0 0 0 / 6%);
+  --ok: #2f7d4f;
+  --ok-bg: rgb(47 125 79 / 9%);
+  --warn: #a97b05;
+  --warn-bg: rgb(169 123 5 / 10%);
+  --danger: #b3261e;
+  --danger-bg: rgb(179 38 30 / 8%);
+  --info: #0072f5;
+  --code-bg: #f6f6f7;
+  --diff-add: rgb(47 125 79 / 10%);
+  --diff-del: rgb(179 38 30 / 9%);
+  --diff-add-line: rgb(47 125 79 / 34%);
+  --diff-del-line: rgb(179 38 30 / 30%);
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-xs: 4px;
+  --font: 'Geist', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Mono', ui-monospace, monospace;
+  --shadow: 0 1px 2px rgb(0 0 0 / 4%);
+  --shadow-float: 0 10px 30px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 6%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #000000;
+    --surface: #0d0d0d;
+    --border: #1a1a1a;
+    --border-2: #202020;
+    --text: #ffffff;
+    --text-2: #aaaaaa;
+    --text-3: #6f6f6f;
+    --accent: #e0754c;
+    --accent-text: #1a0f0a;
+    --accent-bg: rgb(224 117 76 / 14%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --ok: #38c984;
+    --ok-bg: rgb(56 201 132 / 12%);
+    --warn: #efbd28;
+    --warn-bg: rgb(239 189 40 / 12%);
+    --danger: #ef6b62;
+    --danger-bg: rgb(239 107 98 / 12%);
+    --info: #60b1ff;
+    --code-bg: #141414;
+    --diff-add: rgb(56 201 132 / 12%);
+    --diff-del: rgb(239 107 98 / 11%);
+    --diff-add-line: rgb(56 201 132 / 34%);
+    --diff-del-line: rgb(239 107 98 / 30%);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0%);
+    --shadow-float: 0 10px 30px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 45%);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #0d0d0d;
+  --border: #1a1a1a;
+  --border-2: #202020;
+  --text: #ffffff;
+  --text-2: #aaaaaa;
+  --text-3: #6f6f6f;
+  --accent: #e0754c;
+  --accent-text: #1a0f0a;
+  --accent-bg: rgb(224 117 76 / 14%);
+  --fill: rgb(255 255 255 / 6%);
+  --fill-2: rgb(255 255 255 / 10%);
+  --ok: #38c984;
+  --ok-bg: rgb(56 201 132 / 12%);
+  --warn: #efbd28;
+  --warn-bg: rgb(239 189 40 / 12%);
+  --danger: #ef6b62;
+  --danger-bg: rgb(239 107 98 / 12%);
+  --info: #60b1ff;
+  --code-bg: #141414;
+  --diff-add: rgb(56 201 132 / 12%);
+  --diff-del: rgb(239 107 98 / 11%);
+  --diff-add-line: rgb(56 201 132 / 34%);
+  --diff-del-line: rgb(239 107 98 / 30%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0%);
+  --shadow-float: 0 10px 30px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 45%);
+}
