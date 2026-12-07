@@ -481,3 +481,14 @@ kbd {
 .real-diff { margin: 8px 0 0; border: 1px solid var(--border); border-radius: 6px; background: var(--code-bg); padding: 8px 10px; font-family: var(--mono); font-size: 10.5px; line-height: 1.55; overflow-x: auto; }
 .real-diff .add { color: var(--ok); background: var(--ok-bg); }
 .real-diff .del { color: var(--danger); background: var(--danger-bg); }
+
+/* Plan approval */
+.plan-approval { border-color: var(--accent); }
+.plan-approval .ask-badge { background: var(--accent-bg); color: var(--accent); }
+.plan-approval-title { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
+.plan-approval-steps { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.7; }
+.plan-detail { border: 1px solid var(--border); border-radius: 6px; background: var(--code-bg); }
+.plan-detail summary { cursor: pointer; padding: 7px 10px; color: var(--text-3); font-size: 11px; }
+.plan-detail pre { margin: 0; padding: 0 10px 10px; max-height: 300px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 10.5px; line-height: 1.6; }
+.plan-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.plan-actions .btn { flex: 1; justify-content: center; }

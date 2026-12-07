@@ -12,6 +12,80 @@ const decisionLabel: Record<string, string> = {
 type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
 type QuestionItem = Extract<ChatItem, { kind: 'question' }>
 
+function planTitle(detail: string, fallback: string): string {
+  const heading = detail
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => /^#{1,3}\s+\S/.test(line))
+  return heading ? heading.replace(/^#{1,3}\s+/, '') : fallback
+}
+
+function planSteps(detail: string): string[] {
+  return detail
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => /^(\d+\.|[-*])\s+\S/.test(line))
+    .map((line) => line.replace(/^(\d+\.|[-*])\s+/, '').replace(/\*\*/g, ''))
+    .slice(0, 6)
+}
+
+const planActionLabel: Record<string, string> = {
+  allow: '开始执行',
+  allowForSession: '本会话允许',
+  deny: '继续讨论'
+}
+
+function PlanApprovalCard({ item }: { item: ApprovalItem }) {
+  const respond = useCore((state) => state.respond)
+  const detail = item.detail ?? ''
+  if (item.resolution !== null) {
+    const denied = item.resolution === 'denied' || item.resolution === 'cancelled'
+    return (
+      <div className="real-line">
+        <span className={`status ${denied ? 'neutral' : 'ok'}`}>
+          {denied ? '已退回讨论' : '已批准执行'}
+        </span>
+        <span className="real-text">{planTitle(detail, item.title)}</span>
+      </div>
+    )
+  }
+  const steps = planSteps(detail)
+  return (
+    <div className="ask-card plan-approval">
+      <div className="ask-head">
+        <span className="ask-badge">规划模式</span>
+        <span className="ask-from mono">等待你确认</span>
+      </div>
+      <h3 className="plan-approval-title">{planTitle(detail, item.title)}</h3>
+      {steps.length ? (
+        <ol className="plan-approval-steps">
+          {steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      ) : null}
+      {detail ? (
+        <details className="plan-detail">
+          <summary>完整计划</summary>
+          <pre>{detail}</pre>
+        </details>
+      ) : null}
+      <div className="plan-actions">
+        {item.decisions.map((decision) => (
+          <button
+            key={decision}
+            type="button"
+            className={`btn${decision === 'allow' ? ' primary' : ''}`}
+            onClick={() => void respond(item.requestId, decision)}
+          >
+            {planActionLabel[decision] ?? decisionLabel[decision] ?? decision}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ApprovalCard({ item }: { item: ApprovalItem }) {
   const respond = useCore((state) => state.respond)
   if (item.resolution !== null) {
@@ -182,7 +256,9 @@ function ItemView({ item }: { item: ChatItem }) {
       </div>
     )
   }
-  if (item.kind === 'approval') return <ApprovalCard item={item} />
+  if (item.kind === 'approval') {
+    return item.tool === 'ExitPlanMode' ? <PlanApprovalCard item={item} /> : <ApprovalCard item={item} />
+  }
   if (item.kind === 'question') return <QuestionCards item={item} />
   if (item.kind === 'turn') {
     return (
