@@ -3,9 +3,10 @@ import type { ChangedFile, ChatItem, Commit, ProjectHead, Task, TaskCheck } from
 import { useCore } from '../core/core'
 import { TerminalPanel } from './TerminalPanel'
 import { BrowserPanel } from './BrowserPanel'
+import { AgentPanel } from './AgentPanel'
 import { Icon } from '../ui/Icon'
 
-type Tab = 'turn' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'accept'
+type Tab = 'turn' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents' | 'accept'
 
 type ChangeFolder = { path: string; branch: string | null; commits: Commit[]; files: ChangedFile[] }
 
@@ -66,6 +67,7 @@ export function RealDock() {
     { id: 'check', label: '检查' },
     { id: 'terminal', label: '终端' },
     { id: 'browser', label: '浏览器' },
+    { id: 'agents', label: '子执行' },
     ...(conversation?.taskId ? [{ id: 'accept' as const, label: '验收' }] : [])
   ]
 
@@ -376,6 +378,12 @@ export function RealDock() {
             ) : (
               <div className="note">这是自由聊天，没有任务检查项。任务会话的检查运行后会出现在这里。</div>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'agents' && activeId ? (
+          <div className="panel real-agents-panel" data-active="true">
+            <AgentPanel conversationId={activeId} />
           </div>
         ) : null}
 

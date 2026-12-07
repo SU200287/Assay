@@ -524,3 +524,16 @@ kbd {
 .browser-frame { position: relative; flex: 1; min-height: 320px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); overflow: auto; }
 .browser-frame img { display: block; width: 100%; }
 .browser-empty { padding: 40px 12px; text-align: center; }
+
+/* Subagents */
+.real-agents-panel { min-height: 0; }
+.real-agents { display: flex; flex-direction: column; gap: 8px; }
+.agent-call { border: 1px solid var(--border); border-radius: 7px; background: var(--bg); padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; }
+.agent-call-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.agent-call-agent { color: var(--text-3); font-size: 10.5px; }
+.agent-call-state { margin-left: auto; color: var(--text-3); font-size: 10.5px; }
+.agent-call-cancel { margin-left: 4px; }
+.agent-call-instruction { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.55; }
+.agent-call-result { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; font-family: var(--mono); font-size: 10.5px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px; }
+.state-dot.wait { background: var(--warn); }
+.state-dot.bad { background: var(--danger); }
