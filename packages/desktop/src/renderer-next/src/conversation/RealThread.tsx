@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { agentDescriptor, CHAT_PERMISSION_MODES, type AppEnvironment, type ChatItem, type ChatModel } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
+import { AttachmentImage } from '../ui/AttachmentImage'
 import { useShell } from '../app/store'
 
 const decisionLabel: Record<string, string> = {
@@ -248,12 +249,17 @@ function ItemView({ item }: { item: ChatItem }) {
   }
   if (item.kind === 'tool') {
     return (
-      <div className="real-tool">
-        <span className="mono">{item.name}</span>
-        <span className="real-text">{item.title}</span>
-        <span className={`status ${item.status === 'failed' ? 'bad' : item.status === 'running' ? 'warn' : 'ok'}`}>
-          {item.status}
-        </span>
+      <div className="real-tool-wrap">
+        <div className="real-tool">
+          <span className="mono">{item.name}</span>
+          <span className="real-text">{item.title}</span>
+          <span className={`status ${item.status === 'failed' ? 'bad' : item.status === 'running' ? 'warn' : 'ok'}`}>
+            {item.status}
+          </span>
+        </div>
+        {item.images?.map((image) => (
+          <AttachmentImage key={image.id} id={image.id} alt={item.title} />
+        ))}
       </div>
     )
   }
@@ -283,6 +289,7 @@ export function RealThread() {
   const notify = useShell((state) => state.notify)
   const [environment, setEnvironment] = useState<AppEnvironment | null>(null)
   const [trustHash, setTrustHash] = useState<string | null>(null)
+  const [suggestion, setSuggestion] = useState<{ dev: string; url: string | null } | null>(null)
   const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
@@ -333,7 +340,34 @@ export function RealThread() {
         const info = await rpc.call('projects.config', { path: conversation.workspacePath }).catch(() => null)
         if (info?.hash) setTrustHash(info.hash)
       }
+      if ((message.includes('project.json') || message.includes('dev 命令')) && conversation) {
+        const suggested = await rpc.call('projects.suggestConfig', { path: conversation.workspacePath }).catch(() => null)
+        if (suggested?.config.dev) setSuggestion({ dev: suggested.config.dev, url: suggested.config.url ?? null })
+      }
       notify(`启动失败：${message}`)
+    }
+  }
+
+  const configureAndStart = async () => {
+    if (!rpc || !conversation || !suggestion) return
+    const confirmed = window.confirm(
+      `将写入并信任这个项目的运行配置：\n\n${suggestion.dev}\n${suggestion.url ?? '自动检测端口'}`
+    )
+    if (!confirmed) return
+    try {
+      const current = await rpc.call('projects.config', { path: conversation.workspacePath }).catch(() => null)
+      const config = {
+        ...(current?.config ?? {}),
+        dev: suggestion.dev,
+        ...(suggestion.url ? { url: suggestion.url } : {})
+      }
+      const info = await rpc.call('projects.writeConfig', { path: conversation.workspacePath, config })
+      if (info?.hash) await rpc.call('projects.trustConfig', { path: conversation.workspacePath, hash: info.hash })
+      setSuggestion(null)
+      setTrustHash(null)
+      await startEnvironment()
+    } catch (error) {
+      notify(`配置失败：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -426,7 +460,11 @@ export function RealThread() {
               停止
             </button>
           </>
-        ) : environment?.status === 'starting' ? null : trustHash ? (
+        ) : environment?.status === 'starting' ? null : suggestion ? (
+          <button type="button" className="tool-btn" onClick={() => void configureAndStart()}>
+            配置并启动
+          </button>
+        ) : trustHash ? (
           <button type="button" className="tool-btn" onClick={() => void trustAndStart()}>
             信任并启动
           </button>

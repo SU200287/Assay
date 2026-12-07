@@ -27,7 +27,7 @@ const Scripts = z.object({ scripts: z.record(z.string(), z.unknown()).catch({}) 
 const SupersetConfig = z.object({ setup: z.union([z.string(), z.array(z.string())]).nullish() })
 const ConductorConfig = z.object({ scripts: z.object({ setup: z.string().nullish() }).nullish() })
 
-type Part = { from: string; setup?: string; check?: string }
+type Part = { from: string; setup?: string; check?: string; dev?: string; url?: string }
 
 // Node: the package manager by its lockfile, and the project's own typecheck and test scripts.
 function node(files: ProjectFiles): Part | null {
@@ -38,7 +38,13 @@ function node(files: ProjectFiles): Part | null {
   const run = (script: string) => (manager === 'npm' ? (script === 'test' ? 'npm test' : `npm run ${script}`) : manager === 'bun' ? `bun run ${script}` : `${manager} ${script}`)
   const has = (script: string) => typeof scripts[script] === 'string' && !NO_TEST.test(String(scripts[script]))
   const check = ['typecheck', 'test'].filter(has).map(run).join(' && ')
-  return { from: manager, setup: install, ...(check ? { check } : {}) }
+  const devScript = ['dev', 'start', 'serve'].find(has)
+  return {
+    from: manager,
+    setup: install,
+    ...(check ? { check } : {}),
+    ...(devScript ? { dev: run(devScript), url: 'http://localhost:{port}' } : {})
+  }
 }
 
 function python(files: ProjectFiles): Part | null {
@@ -91,7 +97,9 @@ export function suggestProjectConfig(files: ProjectFiles): ProjectConfigSuggesti
   const config = tidyProjectConfig({
     copy: LOCAL_FILES.filter((name) => files.has(name)),
     setup: fromTool?.setup ?? join(parts.map((part) => part.setup)),
-    check: join(parts.map((part) => part.check))
+    check: join(parts.map((part) => part.check)),
+    ...(parts.find((part) => part.dev)?.dev ? { dev: parts.find((part) => part.dev)?.dev } : {}),
+    ...(parts.find((part) => part.url)?.url ? { url: parts.find((part) => part.url)?.url } : {})
   })
   return { config, from: [...(fromTool ? [fromTool.from] : []), ...parts.map((part) => part.from)] }
 }

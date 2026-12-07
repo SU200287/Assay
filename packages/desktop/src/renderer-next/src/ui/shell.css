@@ -558,3 +558,6 @@ kbd {
 .env-bar .state-dot { margin-top: 0; }
 .env-bar .env-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 10.5px; }
 .env-bar .tool-btn:first-of-type { margin-left: auto; }
+
+.real-tool-wrap { display: flex; flex-direction: column; gap: 5px; }
+.tool-shot { display: block; max-width: 100%; max-height: 360px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
