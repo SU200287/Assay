@@ -87,6 +87,30 @@ kbd {
 .project-row:hover .p-add { display: grid; }
 .p-add:hover { background: var(--fill-2); color: var(--text); }
 .chat-list { margin: 0 0 2px 19px; padding-left: 6px; border-left: 1px solid var(--border-2); }
+.chat-row { position: relative; display: flex; min-width: 0; }
+.chat-row .chat-item { flex: 1; min-width: 0; padding-right: 30px; }
+.chat-menu-wrap { position: absolute; top: 4px; right: 4px; }
+.chat-more {
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--text-3);
+  opacity: 0; pointer-events: none;
+}
+.chat-row:hover .chat-more,
+.chat-row:focus-within .chat-more { opacity: 1; pointer-events: auto; }
+.chat-more:hover { background: var(--fill-2); color: var(--text); }
+.chat-menu {
+  position: absolute; right: 0; top: 24px; z-index: 10; min-width: 120px;
+  display: flex; flex-direction: column; padding: 4px;
+  border: 1px solid var(--border-2); border-radius: var(--radius-sm);
+  background: var(--surface); box-shadow: var(--shadow-float);
+}
+.chat-menu button {
+  border: 0; background: transparent; color: var(--text); text-align: left;
+  padding: 6px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap;
+}
+.chat-menu button:hover { background: var(--fill); }
+.chat-menu button.danger { color: var(--danger); }
+.chat-menu button.danger:hover { background: var(--danger-bg); }
 .chat-item {
   display: flex; align-items: flex-start; gap: 7px; width: 100%; padding: 6px 8px 7px;
   border: 0; border-left: 2px solid transparent; background: transparent; text-align: left;
@@ -329,7 +353,8 @@ kbd {
 .draft-title { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; text-wrap: balance; }
 .draft-sub { margin: -8px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.65; }
 .draft-projects { display: flex; flex-wrap: wrap; gap: 6px; }
-.project-choice { border: 1px solid var(--border-2); background: var(--surface); border-radius: var(--radius-sm); padding: 7px 10px; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--text); text-align: left; }
+.project-choice { border: 1px solid var(--border-2); background: var(--surface); border-radius: var(--radius-sm); padding: 7px 10px; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--text); text-align: left; max-width: 100%; min-width: 0; }
+.project-choice span, .project-choice small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-choice small { color: var(--text-3); font-size: 10px; }
 .project-choice[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-bg); }
 .project-choice.add { justify-content: center; color: var(--text-3); }

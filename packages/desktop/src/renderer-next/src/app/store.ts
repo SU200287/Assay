@@ -22,6 +22,8 @@ type ShellState = {
   dockTab: DockTab
   activeChatId: string
   draft: boolean
+  // The project the new-chat draft sends to. Shared so adding a folder in the sidebar selects it.
+  draftProject: string
   theme: Theme
   planApproved: boolean
   nextPlanVisible: boolean
@@ -41,6 +43,7 @@ type ShellState = {
   setDockTab: (tab: DockTab) => void
   openChat: (id: string) => void
   openDraft: () => void
+  setDraftProject: (project: string) => void
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
   answer: (key: string, value: string) => void
@@ -64,6 +67,7 @@ export const useShell = create<ShellState>((set, get) => ({
   dockTab: 'turn',
   activeChatId: 'export',
   draft: false,
+  draftProject: '报表服务',
   theme: storedTheme(),
   planApproved: true,
   nextPlanVisible: false,
@@ -84,6 +88,7 @@ export const useShell = create<ShellState>((set, get) => ({
   setDockTab: (dockTab) => set({ dockTab, draft: false, view: dockTab === 'accept' ? 'accept' : dockTab === 'files' ? 'dock' : 'thread' }),
   openChat: (activeChatId) => set({ activeChatId, draft: false, view: 'thread', dockTab: 'turn' }),
   openDraft: () => set({ draft: true, view: 'thread', dockTab: 'turn' }),
+  setDraftProject: (draftProject) => set({ draftProject }),
   setTheme: (theme) => {
     set({ theme })
     try {

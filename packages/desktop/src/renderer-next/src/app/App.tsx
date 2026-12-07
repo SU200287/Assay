@@ -14,7 +14,7 @@ import { Sidebar } from '../sidebar/Sidebar'
 import { Thread } from '../conversation/Thread'
 import { RealThread } from '../conversation/RealThread'
 import { RealDock } from '../dock/RealDock'
-import { useCore } from '../core/core'
+import { useCore, pickProjectFolder } from '../core/core'
 import { Dock } from '../dock/Dock'
 
 const chapters = [
@@ -66,6 +66,7 @@ function Draft() {
   const recentProjects = useCore((state) => state.recentProjects)
   const create = useCore((state) => state.create)
   const createTask = useCore((state) => state.createTask)
+  const rememberProject = useCore((state) => state.rememberProject)
   const rpc = useCore((state) => state.rpc)
   const live = coreStatus === 'connected'
   const choices = live
@@ -75,7 +76,8 @@ function Draft() {
         { id: 'Workbench', name: 'Workbench', sub: '本机' },
         { id: '无项目', name: '无项目', sub: '草稿' }
       ]
-  const [project, setProject] = useState('报表服务')
+  const project = useShell((state) => state.draftProject)
+  const setProject = useShell((state) => state.setDraftProject)
   const [text, setText] = useState('')
   const [mode, setMode] = useState<'chat' | 'task'>('chat')
   const [agent, setAgent] = useState<AgentKind>('claude')
@@ -83,6 +85,7 @@ function Draft() {
   const [permissionMode, setPermissionMode] = useState<ChatPermissionMode>('ask')
   const [models, setModels] = useState<ChatModel[]>([])
   const [creating, setCreating] = useState(false)
+  const [picking, setPicking] = useState(false)
 
   useEffect(() => {
     setModel('')
@@ -111,7 +114,24 @@ function Draft() {
   useEffect(() => {
     if (!live) return
     if (!recentProjects.includes(project)) setProject(recentProjects[0] ?? '')
-  }, [live, recentProjects, project])
+  }, [live, recentProjects, project, setProject])
+
+  // A folder picked here joins recents and becomes the draft's project at once.
+  const addProject = async () => {
+    if (picking) return
+    setPicking(true)
+    try {
+      const path = await pickProjectFolder()
+      if (!path) return
+      rememberProject(path)
+      setProject(path)
+      notify(`已添加项目：${shortProjectName(path)}`)
+    } catch (error) {
+      notify(`选择项目失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setPicking(false)
+    }
+  }
 
   const send = async () => {
     const body = text.trim()
@@ -170,12 +190,12 @@ function Draft() {
               <small>{choice.sub}</small>
             </button>
           ))}
-          <button type="button" className="project-choice add" onClick={() => notify('添加项目（下一步接入）')}>
+          <button type="button" className="project-choice add" onClick={() => void addProject()} disabled={picking}>
             + 项目
           </button>
         </div>
         {live && choices.length === 0 ? (
-          <div className="note">core 里还没有最近项目。先在旧界面打开一个项目，或等下一步的文件夹选择器。</div>
+          <div className="note">core 里还没有最近项目。点「+ 项目」选择一个文件夹，或在旧界面打开一次项目。</div>
         ) : null}
         <div className="draft-composer">
           <textarea
@@ -281,6 +301,20 @@ export function App() {
     if (theme) root.dataset.theme = theme
     else delete root.dataset.theme
   }, [theme])
+
+  // Cmd/Ctrl+N opens the new-chat draft, unless a field is taking the keystroke itself.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'n') return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      event.preventDefault()
+      useShell.getState().openDraft()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     if (!toast) return

@@ -23,6 +23,10 @@ type CoreState = {
   connect: () => Promise<void>
   create: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
   createTask: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
+  rememberProject: (path: string) => void
+  renameConversation: (id: string, title: string) => Promise<void>
+  deleteConversation: (id: string) => Promise<void>
+  removeConversation: (id: string) => void
   select: (id: string) => Promise<void>
   loadEarlier: () => Promise<void>
   send: (text: string) => Promise<void>
@@ -47,6 +51,15 @@ async function resolveEndpoint(): Promise<CoreEndpoint | null> {
   const port = Number(query.get('port'))
   const token = query.get('token')
   return port && token ? { port, token, pid: 0, protocolVersion: PROTOCOL_VERSION } : null
+}
+
+// Opens the preload folder picker. Resolves the chosen path, or null when the user cancels; a
+// missing bridge is an error the caller shows, not a silent no-op.
+export async function pickProjectFolder(): Promise<string | null> {
+  const pick = window.antumi?.pickFolder
+  if (!pick) throw new Error('当前环境无法打开文件夹选择器')
+  const picked = await pick(undefined, '选择项目文件夹')
+  return typeof picked === 'string' && picked.trim() ? picked : null
 }
 
 function mergeItems(current: ChatItem[], incoming: ChatItem[]): ChatItem[] {
@@ -202,6 +215,45 @@ export const useCore = create<CoreState>((set, get) => ({
     await get().select(conversationId)
     return conversationId
   },
+
+  // A folder just picked joins the recents the draft offers, without a round trip: no RPC keeps it.
+  rememberProject: (path) => set((state) => ({
+    recentProjects: state.recentProjects.includes(path) ? state.recentProjects : [path, ...state.recentProjects]
+  })),
+
+  renameConversation: async (id, title) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const renamed = await rpc.call('conversations.rename', { id, title })
+    set((state) => ({
+      conversations: state.conversations.map((each) => (each.id === renamed.id ? renamed : each))
+    }))
+  },
+
+  // A task conversation is deleted through its task, which stops the agent and keeps worktrees;
+  // core refuses conversations.delete for a task it still owns.
+  deleteConversation: async (id) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const conversation = get().conversations.find((each) => each.id === id)
+    if (!conversation) throw new Error('聊天不存在')
+    if (conversation.taskId) await rpc.call('tasks.delete', { id: conversation.taskId })
+    else await rpc.call('conversations.delete', { id })
+    get().removeConversation(id)
+  },
+
+  removeConversation: (id) => set((state) => {
+    const itemsByConversation = { ...state.itemsByConversation }
+    delete itemsByConversation[id]
+    const pages = { ...state.pages }
+    delete pages[id]
+    return {
+      conversations: state.conversations.filter((each) => each.id !== id),
+      itemsByConversation,
+      pages,
+      activeId: state.activeId === id ? null : state.activeId
+    }
+  }),
 
   select: async (id) => {
     const { rpc, activeId } = get()
