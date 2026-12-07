@@ -1,0 +1,5 @@
+.shot-open { display: block; max-width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: zoom-in; }
+.shot-open img { display: block; }
+.shot-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 72%); cursor: zoom-out; }
+.shot-overlay img { max-width: min(94vw, 1400px); max-height: 90vh; object-fit: contain; border-radius: 6px; box-shadow: var(--shadow-float); cursor: default; }
+.shot-close { position: fixed; top: 16px; right: 20px; border: 1px solid rgb(255 255 255 / 30%); border-radius: 6px; background: rgb(0 0 0 / 35%); color: #fff; font-size: 11px; padding: 5px 9px; cursor: pointer; }
