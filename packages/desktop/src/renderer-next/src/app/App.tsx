@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   AGENT_KINDS,
   agentDescriptor,
@@ -17,6 +17,7 @@ import { RealDock } from '../dock/RealDock'
 import { useCore, pickProjectFolder } from '../core/core'
 import { Dock } from '../dock/Dock'
 import { Welcome } from './Welcome'
+import { StatusBar } from './StatusBar'
 
 const chapters = [
   { label: '定位', target: 'turn-1' },
@@ -271,6 +272,7 @@ export function App() {
   const notify = useShell((state) => state.notify)
   const [dockHidden, setDockHidden] = useState(false)
   const [headMenu, setHeadMenu] = useState(false)
+  const [dockWidth, setDockWidth] = useState(600)
   const coreStatus = useCore((state) => state.status)
   const coreConversations = useCore((state) => state.conversations)
   const coreActiveId = useCore((state) => state.activeId)
@@ -298,6 +300,50 @@ export function App() {
   useEffect(() => {
     void useCore.getState().connect()
   }, [])
+
+  const fitDock = (value: number) => {
+    const sidebar = window.innerWidth <= 1180 ? 220 : 272
+    const max = Math.max(420, Math.min(900, window.innerWidth - sidebar - 320))
+    return Math.min(max, Math.max(420, value))
+  }
+
+  useEffect(() => {
+    const saved = Number(localStorage.getItem('assay.dockWidth'))
+    if (Number.isFinite(saved) && saved >= 420) setDockWidth(fitDock(saved))
+  }, [])
+
+  useEffect(() => {
+    const width = fitDock(dockWidth)
+    if (width !== dockWidth) {
+      setDockWidth(width)
+      return
+    }
+    document.documentElement.style.setProperty('--dock-width', width + 'px')
+    localStorage.setItem('assay.dockWidth', String(width))
+  }, [dockWidth])
+
+  useEffect(() => {
+    const onResize = () => setDockWidth((current) => fitDock(current))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = dockWidth
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    const move = (next: PointerEvent) => setDockWidth(fitDock(startWidth + startX - next.clientX))
+    const stop = () => {
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop, { once: true })
+  }
 
   const renameActive = async () => {
     if (!active) return
@@ -430,6 +476,10 @@ export function App() {
         )}
       </main>
       {!draft && !empty ? live ? <RealDock /> : <Dock /> : null}
+      {!draft && !empty && !dockHidden ? (
+        <div className="dock-resizer" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={startResize} />
+      ) : null}
+      <StatusBar />
       {handoff && handoff.handoff.state !== 'done' ? (
         <div className="handoff-callout" role="status">
           <strong>需要你填写</strong>

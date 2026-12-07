@@ -653,3 +653,69 @@ kbd {
 .git-branch-row { display: flex; gap: 6px; align-items: center; }
 .git-branch-row .real-input { flex: 1; min-width: 0; }
 .git-branch-row .btn { flex: none; }
+
+/* Frame rows: content plus a persistent status bar */
+.frame { grid-template-rows: minmax(0, 1fr) 26px; }
+.sidebar, .main, .dock { grid-row: 1; min-height: 0; }
+.status-bar { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 12px; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-3); font-size: 10px; }
+.status-left, .status-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.status-right { margin-left: auto; }
+.status-left .state-dot { margin-top: 0; }
+.status-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-sep { color: var(--border-2); }
+.status-env { color: var(--ok); }
+.status-bad { color: var(--danger); }
+.status-version { margin-left: 4px; padding-left: 8px; border-left: 1px solid var(--border); color: var(--text-3); }
+.status-usage { display: inline-flex; align-items: center; gap: 5px; }
+.status-meter { width: 34px; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
+.status-meter i { display: block; height: 100%; background: var(--ok); }
+
+/* Resizable dock */
+.frame[data-view='dock'], .frame[data-view='accept'] { grid-template-columns: 272px minmax(0, 1fr) var(--dock-width, 600px); }
+.dock-resizer { position: fixed; top: 0; bottom: 26px; right: var(--dock-width, 600px); width: 8px; transform: translateX(50%); z-index: 14; cursor: col-resize; }
+.dock-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: transparent; transition: background 120ms ease; }
+.dock-resizer:hover::after, .dock-resizer:active::after { background: var(--accent); }
+
+/* Composer refinement */
+.composer-wrap { padding: 10px 24px 14px; }
+.composer { border-radius: 16px; border-color: var(--border); box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 24px rgb(0 0 0 / 4%); padding: 10px 12px 8px; }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
+.composer textarea { min-height: 48px; font-size: 13.5px; line-height: 1.65; }
+.composer-bar { flex-wrap: wrap; gap: 6px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+.composer-bar .grow { flex: 1 1 12px; min-width: 0; }
+.composer-bar .tool-btn { padding: 4px 8px; }
+.composer-bar .select-chip { border: 1px solid var(--border); background: var(--bg); padding: 4px 8px; border-radius: 7px; max-width: 180px; }
+.composer-bar .select-chip:hover { background: var(--fill); }
+.composer-bar .agent-select { padding: 0 4px; }
+.composer-bar .agent-select select { max-width: 118px; }
+.composer-bar .send { width: 30px; height: 30px; }
+.env-bar { margin: 0 24px 6px; }
+
+@media (max-width: 1180px) {
+  .frame[data-view='dock'], .frame[data-view='accept'] { grid-template-columns: 220px minmax(0, 1fr) min(var(--dock-width, 600px), 46vw); }
+  .dock-resizer { right: min(var(--dock-width, 600px), 46vw); }
+  .status-bar .status-item:nth-child(n+4) { display: none; }
+}
+@media (max-width: 820px) {
+  .frame, .frame[data-view='dock'], .frame[data-view='accept'] { grid-template-rows: minmax(0, 1fr) 26px; grid-template-columns: minmax(0, 1fr); }
+  .frame .sidebar, .frame .main, .frame .dock { grid-row: 1; }
+  .frame .status-bar { grid-column: 1; grid-row: 2; }
+  .dock-resizer { display: none; }
+  .composer-wrap { padding: 8px 12px 10px; }
+  .env-bar { margin: 0 12px 6px; }
+  .status-bar { padding: 0 8px; gap: 5px; }
+  .status-version { display: none; }
+  .composer-bar .select-chip { max-width: 44vw; }
+}
+
+.side-foot .side-settings { width: 22px; height: 22px; flex: none; color: var(--text-3); }
+.side-foot .side-settings:hover { color: var(--text); }
+
+@media (max-width: 820px) {
+  /* A narrow window keeps the conversation and the composer; the dock gives way. */
+  .frame[data-view='dock'] .main, .frame[data-view='accept'] .main { display: flex; }
+  .frame[data-view='dock'] .dock, .frame[data-view='accept'] .dock { display: none; }
+}
+
+.composer-hint { color: var(--text-3); font-size: 9.5px; white-space: nowrap; margin-left: 2px; }
+@media (max-width: 1180px) { .composer-hint { display: none; } }

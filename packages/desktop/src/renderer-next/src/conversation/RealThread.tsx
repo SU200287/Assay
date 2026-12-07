@@ -681,6 +681,7 @@ export function RealThread() {
                 event.target.value = ''
               }}
             />
+            <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
             <span className="grow" />
             <span className="select-chip">{agentDescriptor(conversation?.agent ?? 'claude').label}</span>
             <label className="select-chip agent-select">

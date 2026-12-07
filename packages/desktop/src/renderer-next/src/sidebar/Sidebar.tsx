@@ -181,15 +181,6 @@ export function Sidebar() {
           <Icon name="layout" size={14} />
         </div>
         <span className="brand-name">Assay</span>
-        <button
-          type="button"
-          className="icon-btn"
-          title="设置"
-          aria-label="设置"
-          onClick={() => window.dispatchEvent(new Event('assay:open-settings'))}
-        >
-          <Icon name="gear" size={15} />
-        </button>
       </div>
 
       <div className="side-actions">
@@ -314,6 +305,15 @@ export function Sidebar() {
       </div>
 
       <div className="side-foot">
+        <button
+          type="button"
+          className="icon-btn tiny side-settings"
+          title="设置"
+          aria-label="设置"
+          onClick={() => window.dispatchEvent(new Event('assay:open-settings'))}
+        >
+          <Icon name="gear" size={14} />
+        </button>
         <span className={`state-dot ${coreStatus === 'connected' ? 'ok' : ''}`} aria-hidden="true" />
         {coreStatus === 'connected' ? `已连接 core · ${coreConversations.length} 个聊天` : '示例数据 · 未连接 core'}
       </div>
