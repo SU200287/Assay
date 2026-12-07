@@ -880,6 +880,7 @@ const appEnvironments = new AppEnvironmentService({
   configs: projectConfigs,
   emit: (environment) => server?.broadcast('environments.changed', { environment })
 })
+void appEnvironments.recover()
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
 service.setWorktreeSetup(worktreeSetup)
 conversations.setWorktreeSetup(worktreeSetup)

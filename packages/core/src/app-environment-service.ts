@@ -14,6 +14,7 @@ type Deps = {
 
 const START_TIMEOUT_MS = 45_000
 const POLL_MS = 500
+const DEV_TITLE = 'Dev Server'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -38,6 +39,39 @@ export class AppEnvironmentService {
     const work = this.startNow(conversationId, projectPath).finally(() => this.starting.delete(conversationId))
     this.starting.set(conversationId, work)
     return work
+  }
+
+  // Core restarts do not stop the daemon's terminals. Adopt the dev servers that are still there,
+  // so a restart does not lose the URL or make the agent start a second one.
+  async recover(): Promise<void> {
+    const terminals = this.deps.terminals
+      .list()
+      .filter((terminal) => terminal.conversationId && terminal.command && terminal.title === DEV_TITLE)
+    if (!terminals.length) return
+    const ports = (await this.deps.ports.list()).ports
+    for (const terminal of terminals) {
+      const conversationId = terminal.conversationId
+      if (!conversationId || this.environments.has(conversationId)) continue
+      const info = await this.deps.configs.info(terminal.cwd).catch(() => null)
+      if (!info?.config.dev || info.config.dev !== terminal.command) continue
+      const output = await this.deps.terminals.read(conversationId, terminal.id, 40).catch(() => null)
+      const running = output?.running ?? false
+      const port = findPort(conversationId, terminal.id, info.config.url, ports)
+      const env: AppEnvironment = {
+        conversationId,
+        projectPath: terminal.cwd,
+        status: running ? (port ? 'running' : 'starting') : 'failed',
+        command: terminal.command,
+        cwd: terminal.cwd,
+        port: port?.port ?? null,
+        url: port ? pageUrl(info.config.url, port.port) : null,
+        terminalId: terminal.id,
+        startedAt: terminal.createdAt,
+        lastError: running ? null : output?.output.trim().split('\n').slice(-12).join('\n') ?? 'dev 命令已退出'
+      }
+      this.set(env)
+      if (running && !port) void this.waitForPort(env, terminal.id, info.config.url, null)
+    }
   }
 
   private set(environment: AppEnvironment): AppEnvironment {
@@ -70,47 +104,49 @@ export class AppEnvironmentService {
     }
     this.set(env)
     const before = new Set((await this.deps.ports.list()).ports.map((port) => port.port))
-    const requested = requestedPort(info.config.url)
     try {
       const terminal = await this.deps.terminals.run(conversationId, path, info.config.dev, {
-        title: 'Dev Server',
+        title: DEV_TITLE,
         env: info.config.env
       })
       env.terminalId = terminal.id
       this.set({ ...env })
-
-      const deadline = this.now() + START_TIMEOUT_MS
-      while (this.now() < deadline) {
-        const ports = (await this.deps.ports.list()).ports
-        const candidate = requested
-          ? ports.find((port) => port.port === requested)
-          : ports.find(
-              (port) =>
-                !before.has(port.port) &&
-                (port.conversationId === conversationId || port.terminalId === terminal.id)
-            )
-        if (candidate) {
-          env.port = candidate.port
-          env.url = pageUrl(info.config.url, candidate.port)
-          env.status = 'running'
-          return this.set({ ...env })
-        }
-        const output = await this.deps.terminals.read(conversationId, terminal.id, 80).catch(() => null)
-        if (output && !output.running) {
-          env.status = 'failed'
-          env.lastError = output.output.trim().split('\n').slice(-12).join('\n') || 'dev 命令已退出'
-          return this.set({ ...env })
-        }
-        await sleep(POLL_MS)
-      }
-      env.status = 'failed'
-      env.lastError = '等待端口超时；检查 dev 命令是否真的启动了一个服务器'
-      return this.set({ ...env })
+      return await this.waitForPort(env, terminal.id, info.config.url, before)
     } catch (error) {
       env.status = 'failed'
       env.lastError = error instanceof Error ? error.message : String(error)
       return this.set({ ...env })
     }
+  }
+
+  private async waitForPort(
+    env: AppEnvironment,
+    terminalId: string,
+    urlTemplate: string | undefined,
+    before: Set<number> | null
+  ): Promise<AppEnvironment> {
+    const deadline = this.now() + START_TIMEOUT_MS
+    while (this.now() < deadline) {
+      const ports = (await this.deps.ports.list()).ports
+      const candidate = findPort(env.conversationId, terminalId, urlTemplate, ports)
+      if (candidate && (!before || !before.has(candidate.port))) {
+        env.port = candidate.port
+        env.url = pageUrl(urlTemplate, candidate.port)
+        env.status = 'running'
+        env.lastError = null
+        return this.set({ ...env })
+      }
+      const output = await this.deps.terminals.read(env.conversationId, terminalId, 80).catch(() => null)
+      if (output && !output.running) {
+        env.status = 'failed'
+        env.lastError = output.output.trim().split('\n').slice(-12).join('\n') || 'dev 命令已退出'
+        return this.set({ ...env })
+      }
+      await sleep(POLL_MS)
+    }
+    env.status = 'failed'
+    env.lastError = '等待端口超时；检查 dev 命令是否真的启动了一个服务器'
+    return this.set({ ...env })
   }
 
   async stop(conversationId: string): Promise<AppEnvironment> {
@@ -130,6 +166,19 @@ export class AppEnvironmentService {
     const output = await this.deps.terminals.read(conversationId, env.terminalId, 200)
     return output.output
   }
+}
+
+type Listening = { port: number; conversationId: string | null; terminalId: string | null }
+
+function findPort(
+  conversationId: string,
+  terminalId: string,
+  url: string | undefined,
+  ports: readonly Listening[]
+): Listening | undefined {
+  const requested = requestedPort(url)
+  if (requested) return ports.find((port) => port.port === requested)
+  return ports.find((port) => port.conversationId === conversationId || port.terminalId === terminalId)
 }
 
 function requestedPort(url: string | undefined): number | null {
