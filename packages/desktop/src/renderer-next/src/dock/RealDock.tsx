@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ChatItem, FolderChanges, ProjectHead, TaskCheck } from '@antumi/protocol'
+import type { ChangedFile, ChatItem, Commit, ProjectHead, Task, TaskCheck } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 
-type Tab = 'turn' | 'files' | 'git' | 'check'
+type Tab = 'turn' | 'files' | 'git' | 'check' | 'accept'
 
-const tabs: { id: Tab; label: string }[] = [
-  { id: 'turn', label: '本轮' },
-  { id: 'files', label: '文件' },
-  { id: 'git', label: 'Git' },
-  { id: 'check', label: '检查' }
-]
+type ChangeFolder = { path: string; branch: string | null; commits: Commit[]; files: ChangedFile[] }
 
 const changeLabel: Record<string, string> = {
   added: '新增',
@@ -18,6 +13,14 @@ const changeLabel: Record<string, string> = {
   deleted: '删除',
   renamed: '重命名',
   untracked: '未跟踪'
+}
+
+const taskStatusLabel: Record<string, string> = {
+  pending: '待开始',
+  running: '进行中',
+  review: '待验收',
+  done: '已完成',
+  abandoned: '已放弃'
 }
 
 const checkLabel: Record<string, string> = {
@@ -45,25 +48,44 @@ export function RealDock() {
   const conversations = useCore((state) => state.conversations)
   const items = useCore((state) => (state.activeId ? (state.itemsByConversation[state.activeId] ?? []) : []))
   const [tab, setTab] = useState<Tab>('turn')
-  const [changes, setChanges] = useState<FolderChanges[] | null>(null)
+  const [changes, setChanges] = useState<ChangeFolder[] | null>(null)
   const [branches, setBranches] = useState<ProjectHead[] | null>(null)
   const [checks, setChecks] = useState<TaskCheck[] | null>(null)
+  const [task, setTask] = useState<Task | null>(null)
+  const [redoReason, setRedoReason] = useState('')
+  const [actionError, setActionError] = useState<string | null>(null)
   const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
   const conversation = conversations.find((each) => each.id === activeId)
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'turn', label: '本轮' },
+    { id: 'files', label: '文件' },
+    { id: 'git', label: 'Git' },
+    { id: 'check', label: '检查' },
+    ...(conversation?.taskId ? [{ id: 'accept' as const, label: '验收' }] : [])
+  ]
 
   const reload = useCallback(async () => {
     if (!rpc || !activeId) return
     setLoading(true)
-    const [nextChanges, nextBranches] = await Promise.all([
-      rpc.call('conversations.changes', { id: activeId }).catch(() => null),
+    const taskId = conversation?.taskId
+    const [rawChanges, nextBranches] = await Promise.all([
+      taskId
+        ? rpc.call('tasks.changes', { id: taskId }).catch(() => null)
+        : rpc.call('conversations.changes', { id: activeId }).catch(() => null),
       rpc.call('conversations.branches', { id: activeId }).catch(() => null)
     ])
-    const taskId = conversation?.taskId
-    const nextChecks = taskId ? await rpc.call('tasks.checks', { id: taskId }).catch(() => null) : null
+    const nextChanges = rawChanges?.map((folder) => ({ ...folder, commits: folder.commits ?? [] })) ?? null
+    const [nextChecks, nextTask] = taskId
+      ? await Promise.all([
+          rpc.call('tasks.checks', { id: taskId }).catch(() => null),
+          rpc.call('tasks.get', { id: taskId }).catch(() => null)
+        ])
+      : [null, null]
     setChanges(nextChanges)
     setBranches(nextBranches)
     setChecks(nextChecks)
+    setTask(nextTask)
     setLoading(false)
   }, [rpc, activeId, conversation?.taskId])
 
@@ -71,13 +93,58 @@ export function RealDock() {
     setChanges(null)
     setBranches(null)
     setChecks(null)
+    setTask(null)
     setDiff(null)
+    setActionError(null)
+    setRedoReason('')
     void reload()
   }, [reload])
 
+  const submitTask = async () => {
+    if (!rpc || !task) return
+    setActionError(null)
+    const next = await rpc.call('tasks.submit', { id: task.id }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : String(error))
+      return null
+    })
+    if (next) {
+      setTask(next)
+      await reload()
+    }
+  }
+
+  const acceptTask = async () => {
+    if (!rpc || !task) return
+    setActionError(null)
+    const next = await rpc.call('tasks.move', { id: task.id, status: 'done' }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : String(error))
+      return null
+    })
+    if (next) {
+      setTask(next)
+      await reload()
+    }
+  }
+
+  const redoTask = async () => {
+    if (!rpc || !task) return
+    setActionError(null)
+    const next = await rpc.call('tasks.redo', { id: task.id, reason: redoReason.trim() || undefined }).catch((error) => {
+      setActionError(error instanceof Error ? error.message : String(error))
+      return null
+    })
+    if (next) {
+      setTask(next)
+      setRedoReason('')
+      await reload()
+    }
+  }
+
   const openDiff = async (project: string, file: string) => {
     if (!rpc || !activeId) return
-    const result = await rpc.call('conversations.diff', { id: activeId, project, file }).catch(() => null)
+    const result = conversation?.taskId
+      ? await rpc.call('tasks.diff', { id: conversation.taskId, repo: project, file }).catch(() => null)
+      : await rpc.call('conversations.diff', { id: activeId, project, file }).catch(() => null)
     setDiff(result ? { path: file, text: result.diff, truncated: result.truncated } : null)
   }
 
@@ -136,7 +203,7 @@ export function RealDock() {
               </div>
               <div className="real-stat">
                 <b>{changedFiles.length}</b>
-                <span>改动文件</span>
+                <span>未提交改动</span>
               </div>
               <div className="real-stat">
                 <b>{commits.length}</b>
@@ -290,6 +357,64 @@ export function RealDock() {
             ) : (
               <div className="note">这是自由聊天，没有任务检查项。任务会话的检查运行后会出现在这里。</div>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'accept' ? (
+          <div className="panel" data-active="true">
+            <div className="real-stat-row">
+              <div className="real-stat">
+                <b>{task ? (taskStatusLabel[task.status] ?? task.status) : '—'}</b>
+                <span>任务状态</span>
+              </div>
+              <div className="real-stat">
+                <b>{checks?.length ?? 0}</b>
+                <span>检查</span>
+              </div>
+              <div className="real-stat">
+                <b>{commits.length}</b>
+                <span>提交</span>
+              </div>
+            </div>
+            <div className="note">验收是任务级的：Agent 停下后先提交验收，待验收时再接受完成；退回会让 Agent 按原因重做。</div>
+            {actionError ? <div className="note real-error">{actionError}</div> : null}
+            <div>
+              <div className="section-label">退回原因（可选）</div>
+              <input
+                className="real-input"
+                value={redoReason}
+                onChange={(event) => setRedoReason(event.target.value)}
+                placeholder="例如：缺少测试，或与需求不符"
+              />
+            </div>
+            <div className="plan-actions">
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!task || (task.status !== 'running' && task.status !== 'review') || (task.status === 'running' && !task.awaitingInput)}
+                onClick={() => void (task?.status === 'review' ? acceptTask() : submitTask())}
+              >
+                {task?.status === 'review'
+                  ? '接受并完成'
+                  : task?.status === 'done'
+                    ? '已完成'
+                    : task?.status === 'abandoned'
+                      ? '已放弃'
+                      : task?.status === 'running' && !task.awaitingInput
+                        ? '等待 Agent'
+                        : '提交验收'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={!task || !['review', 'done', 'abandoned'].includes(task.status)}
+                onClick={() => void redoTask()}
+              >
+                退回重做
+              </button>
+            </div>
+            {task?.status === 'running' && !task.awaitingInput ? <div className="note">Agent 还在执行；本轮结束后才能验收。</div> : null}
+            {task?.status === 'running' && task.awaitingInput ? <div className="note">Agent 已停下，可以提交验收。</div> : null}
           </div>
         ) : null}
       </div>
