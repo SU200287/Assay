@@ -16,12 +16,15 @@ type CoreState = {
   conversations: Conversation[]
   recentProjects: string[]
   itemsByConversation: Record<string, ChatItem[]>
+  // Each chat page's token for the items before it, and whether the page was truncated.
+  pages: Record<string, { before: string | null; truncated: boolean }>
   activeId: string | null
   handoff: { conversationId: string | null; tab: BrowserTab; handoff: BrowserHandoff } | null
   connect: () => Promise<void>
   create: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
   createTask: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
   select: (id: string) => Promise<void>
+  loadEarlier: () => Promise<void>
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
   setOption: (option: ChatOption, value: string) => Promise<void>
@@ -59,6 +62,7 @@ export const useCore = create<CoreState>((set, get) => ({
   conversations: [],
   recentProjects: [],
   itemsByConversation: {},
+  pages: {},
   activeId: null,
   handoff: null,
 
@@ -204,7 +208,29 @@ export const useCore = create<CoreState>((set, get) => ({
     if (!rpc) return
     if (activeId && activeId !== id) await rpc.call('conversations.unwatchChat', { id: activeId }).catch(() => {})
     const page = await rpc.call('conversations.watchChat', { id, limit: 200 })
-    set((state) => ({ activeId: id, itemsByConversation: { ...state.itemsByConversation, [id]: page.items } }))
+    set((state) => ({
+      activeId: id,
+      itemsByConversation: { ...state.itemsByConversation, [id]: page.items },
+      pages: { ...state.pages, [id]: { before: page.before, truncated: page.truncated ?? Boolean(page.before) } }
+    }))
+  },
+
+  loadEarlier: async () => {
+    const { rpc, activeId, pages } = get()
+    if (!rpc || !activeId) return
+    const pageToken = pages[activeId]
+    if (!pageToken?.before) return
+    const page = await rpc.call('conversations.chatItems', { id: activeId, before: pageToken.before, limit: 200 })
+    set((state) => ({
+      itemsByConversation: {
+        ...state.itemsByConversation,
+        [activeId]: mergeItems(page.items, state.itemsByConversation[activeId] ?? [])
+      },
+      pages: {
+        ...state.pages,
+        [activeId]: { before: page.before, truncated: page.truncated ?? Boolean(page.before) }
+      }
+    }))
   },
 
   send: async (text) => {

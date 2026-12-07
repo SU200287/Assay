@@ -281,6 +281,8 @@ function ItemView({ item }: { item: ChatItem }) {
 export function RealThread() {
   const status = useCore((state) => state.status)
   const itemsByConversation = useCore((state) => state.itemsByConversation)
+  const pages = useCore((state) => state.pages)
+  const loadEarlier = useCore((state) => state.loadEarlier)
   const activeId = useCore((state) => state.activeId)
   const conversations = useCore((state) => state.conversations)
   const send = useCore((state) => state.send)
@@ -296,6 +298,7 @@ export function RealThread() {
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
   const items = activeId ? (itemsByConversation[activeId] ?? []) : []
+  const hasEarlier = Boolean(activeId && pages[activeId]?.before)
   const conversation = conversations.find((each) => each.id === activeId)
   useEffect(() => {
     if (!rpc || !conversation) return
@@ -428,6 +431,11 @@ export function RealThread() {
     <>
       <div className="thread-scroll" ref={scroll}>
         <div className="column">
+          {hasEarlier ? (
+            <button type="button" className="load-earlier" onClick={() => void loadEarlier()}>
+              加载更早的消息
+            </button>
+          ) : null}
           {status === 'error' ? <div className="empty-thread">core 连接失败：请检查后端是否启动</div> : null}
           {status === 'connected' && items.length === 0 ? (
             <div className="empty-thread">这条聊天还没有消息。输入第一句话开始。</div>
