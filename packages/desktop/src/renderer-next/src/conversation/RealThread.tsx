@@ -4,6 +4,7 @@ import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { useShell } from '../app/store'
+import { RunConfigEditor } from './RunConfigEditor'
 
 const decisionLabel: Record<string, string> = {
   allow: '允许一次',
@@ -290,6 +291,7 @@ export function RealThread() {
   const [environment, setEnvironment] = useState<AppEnvironment | null>(null)
   const [trustHash, setTrustHash] = useState<string | null>(null)
   const [suggestion, setSuggestion] = useState<{ dev: string; url: string | null } | null>(null)
+  const [editingConfig, setEditingConfig] = useState(false)
   const [models, setModels] = useState<ChatModel[]>([])
   const [text, setText] = useState('')
   const scroll = useRef<HTMLDivElement>(null)
@@ -328,6 +330,11 @@ export function RealThread() {
       off()
     }
   }, [rpc, activeId])
+
+  // 切换聊天时关闭编辑器，避免把上一个项目的配置显示在当前项目下。
+  useEffect(() => {
+    setEditingConfig(false)
+  }, [activeId])
 
   const startEnvironment = async () => {
     if (!rpc || !activeId) return
@@ -380,6 +387,13 @@ export function RealThread() {
     } catch (error) {
       notify(`信任失败：${error instanceof Error ? error.message : String(error)}`)
     }
+  }
+
+  // 编辑器自己完成写入和信任；这里只清掉旧的提示，并把已启动的环境带回状态栏。
+  const configStarted = (next: AppEnvironment) => {
+    setEnvironment(next)
+    setTrustHash(null)
+    setSuggestion(null)
   }
 
   const stopEnvironment = async () => {
@@ -460,20 +474,38 @@ export function RealThread() {
               停止
             </button>
           </>
-        ) : environment?.status === 'starting' ? null : suggestion ? (
-          <button type="button" className="tool-btn" onClick={() => void configureAndStart()}>
-            配置并启动
-          </button>
-        ) : trustHash ? (
-          <button type="button" className="tool-btn" onClick={() => void trustAndStart()}>
-            信任并启动
-          </button>
-        ) : (
-          <button type="button" className="tool-btn" onClick={() => void startEnvironment()}>
-            启动项目
-          </button>
+        ) : environment?.status === 'starting' ? null : (
+          <>
+            <button type="button" className="tool-btn" onClick={() => setEditingConfig(true)}>
+              编辑配置
+            </button>
+            {suggestion ? (
+              <button type="button" className="tool-btn" onClick={() => void configureAndStart()}>
+                配置并启动
+              </button>
+            ) : trustHash ? (
+              <button type="button" className="tool-btn" onClick={() => void trustAndStart()}>
+                信任并启动
+              </button>
+            ) : (
+              <button type="button" className="tool-btn" onClick={() => void startEnvironment()}>
+                启动项目
+              </button>
+            )}
+          </>
         )}
       </div>
+
+      {editingConfig && conversation && rpc ? (
+        <RunConfigEditor
+          rpc={rpc}
+          conversationId={conversation.id}
+          workspacePath={conversation.workspacePath}
+          onClose={() => setEditingConfig(false)}
+          onStarted={configStarted}
+          notify={notify}
+        />
+      ) : null}
 
       <div className="composer-wrap">
         <div className="composer">

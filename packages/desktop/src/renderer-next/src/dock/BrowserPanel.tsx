@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import type { BrowserStatus, BrowserTab, RpcConnection } from '@antumi/protocol'
+import type { BrowserHandoff, BrowserStatus, BrowserTab, RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 
 const CHUNK = 512 * 1024
+
+// 只有 Agent 声明了页面条件时才会自动继续；无论是否自动，用户仍可点「完成，继续」。
+// 不含 urlIncludes：仅发生跳转并不等同于 Agent 在等的内容已经出现。
+function handoffAutoResumes(handoff: BrowserHandoff): boolean {
+  const when = handoff.resumeWhen
+  return Boolean(
+    when && (when.fieldFilled || when.selector || when.selectorGone || when.text || when.cookie)
+  )
+}
 
 const reasonLabel: Record<string, string> = {
   credentials: '登录',
@@ -40,6 +49,7 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const current = tabs.find((tab) => tab.id === currentId) ?? tabs[0] ?? null
+  const autoResumes = current?.handoff ? handoffAutoResumes(current.handoff) : false
   const loading = useRef(false)
   const frame = useRef<HTMLDivElement>(null)
 
@@ -208,9 +218,12 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
             {current.handoff.target?.description ? <span>：{current.handoff.target.description}</span> : null}
           </div>
           {current.handoff.message ? <small>{current.handoff.message}</small> : null}
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void finishHandoff()}>
-            完成，继续
-          </button>
+          <div className="browser-handoff-foot">
+            {autoResumes ? <span className="handoff-auto-hint">填完会自动继续</span> : null}
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void finishHandoff()}>
+              完成，继续
+            </button>
+          </div>
         </div>
       ) : null}
       {note ? <div className="note">{note}</div> : null}
