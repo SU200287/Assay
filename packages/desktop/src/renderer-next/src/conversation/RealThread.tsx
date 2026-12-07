@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { agentDescriptor, CHAT_PERMISSION_MODES, type AppEnvironment, type ChatItem, type ChatModel } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { Markdown } from '../ui/Markdown'
+import { SelectChip } from '../ui/SelectChip'
 import { toolIcon, toolLabel, toolStatusLabel } from '../ui/tool-label'
 import { useShell } from '../app/store'
 import { RunConfigEditor } from './RunConfigEditor'
@@ -240,6 +241,46 @@ function QuestionCards({ item }: { item: QuestionItem }) {
   )
 }
 
+type ToolItem = Extract<ChatItem, { kind: 'tool' }>
+
+function ToolRun({ items }: { items: ToolItem[] }) {
+  if (items.length <= 2) return <>{items.map((item) => <ItemView key={item.stageId + ':' + item.id} item={item} />)}</>
+  const failed = items.filter((item) => item.status === 'failed').length
+  const running = items.some((item) => item.status === 'running')
+  return (
+    <details className="tool-run">
+      <summary>
+        <span className="tool-run-label">过程</span>
+        <span>{items.length} 个步骤</span>
+        {running ? <span className="status warn">运行中</span> : null}
+        {failed ? <span className="status bad">{failed} 个失败</span> : null}
+      </summary>
+      <div className="tool-run-list">
+        {items.map((item) => <ItemView key={item.stageId + ':' + item.id} item={item} />)}
+      </div>
+    </details>
+  )
+}
+
+function renderItems(items: ChatItem[]): ReactNode[] {
+  const blocks: ReactNode[] = []
+  let tools: ToolItem[] = []
+  const flush = () => {
+    if (!tools.length) return
+    blocks.push(<ToolRun key={'run:' + tools[0]?.stageId + ':' + tools[0]?.id} items={tools} />)
+    tools = []
+  }
+  for (const item of items) {
+    if (item.kind === 'tool') tools.push(item)
+    else {
+      flush()
+      blocks.push(<ItemView key={item.stageId + ':' + item.id + ':' + item.revision} item={item} />)
+    }
+  }
+  flush()
+  return blocks
+}
+
 function ItemView({ item }: { item: ChatItem }) {
   if (item.kind === 'user') return <div className="msg-user">{item.text}</div>
   if (item.kind === 'assistant') return <div className="reply real-reply markdown"><Markdown text={item.text} /></div>
@@ -435,6 +476,21 @@ export function RealThread() {
     )
   }
 
+  const modelValue = conversation?.chatOptions?.model ?? models.find((each) => each.isDefault)?.id ?? models[0]?.id ?? ''
+  const modelOptions = models.length
+    ? models.map((each) => ({ value: each.id, label: each.label, description: each.description ?? undefined }))
+    : conversation?.chatOptions?.model
+      ? [{ value: conversation.chatOptions.model, label: conversation.chatOptions.model }]
+      : [{ value: '', label: '默认模型' }]
+  const permissionValue = conversation?.chatOptions?.permissionMode ?? 'ask'
+  const permissionOptions = CHAT_PERMISSION_MODES.filter((mode) =>
+    agentDescriptor(conversation?.agent ?? 'claude').modes[mode]
+  ).map((mode) => ({
+    value: mode,
+    label: agentDescriptor(conversation?.agent ?? 'claude').modes[mode]?.label ?? mode,
+    description: agentDescriptor(conversation?.agent ?? 'claude').modes[mode]?.description
+  }))
+
   const busy =
     Boolean(conversation?.starting) ||
     items.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
@@ -529,9 +585,7 @@ export function RealThread() {
           {status === 'connected' && items.length === 0 ? (
             <div className="empty-thread">这条聊天还没有消息。输入第一句话开始。</div>
           ) : null}
-          {items.map((item) => (
-            <ItemView key={`${item.stageId}:${item.id}:${item.revision}`} item={item} />
-          ))}
+          {renderItems(items)}
         </div>
       </div>
 
@@ -684,52 +738,26 @@ export function RealThread() {
             <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
             <span className="grow" />
             <span className="select-chip">{agentDescriptor(conversation?.agent ?? 'claude').label}</span>
-            <label className="select-chip agent-select">
-              <select
-                value={conversation?.chatOptions?.model ?? models.find((each) => each.isDefault)?.id ?? ''}
-                onChange={(event) => {
-                  if (event.target.value && event.target.value !== conversation?.chatOptions?.model) {
-                    void setOption('model', event.target.value)
-                  }
-                }}
-                aria-label="选择模型"
-                disabled={!models.length}
-              >
-                {conversation?.chatOptions?.model && !models.some((each) => each.id === conversation?.chatOptions?.model) ? (
-                  <option value={conversation?.chatOptions?.model}>{conversation?.chatOptions?.model}</option>
-                ) : null}
-                {models.map((each) => (
-                  <option key={each.id} value={each.id}>
-                    {each.label}
-                  </option>
-                ))}
-                {!models.length ? <option value="">默认模型</option> : null}
-              </select>
-              <Icon name="chevron" size={10} />
-            </label>
-            <label className="select-chip agent-select">
-              <select
-                value={conversation?.chatOptions?.permissionMode ?? 'ask'}
-                onChange={(event) => {
-                  const mode = CHAT_PERMISSION_MODES.find((each) => each === event.target.value)
-                  if (mode) void setOption('permissionMode', mode)
-                }}
-                aria-label="选择权限模式"
-              >
-                {conversation?.chatOptions?.permissionMode &&
-                !CHAT_PERMISSION_MODES.some((each) => each === conversation?.chatOptions?.permissionMode) ? (
-                  <option value={conversation?.chatOptions?.permissionMode}>{conversation?.chatOptions?.permissionMode}</option>
-                ) : null}
-                {CHAT_PERMISSION_MODES.filter((mode) =>
-                  agentDescriptor(conversation?.agent ?? 'claude').modes[mode]
-                ).map((mode) => (
-                  <option key={mode} value={mode}>
-                    {agentDescriptor(conversation?.agent ?? 'claude').modes[mode]?.label ?? mode}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron" size={10} />
-            </label>
+            <SelectChip
+              value={modelValue}
+              options={modelOptions}
+              onChange={(value) => {
+                if (value && value !== conversation?.chatOptions?.model) void setOption('model', value)
+              }}
+              ariaLabel="选择模型"
+              icon="spark"
+              disabled={!models.length && !conversation?.chatOptions?.model}
+            />
+            <SelectChip
+              value={permissionValue}
+              options={permissionOptions}
+              onChange={(value) => {
+                const mode = CHAT_PERMISSION_MODES.find((each) => each === value)
+                if (mode) void setOption('permissionMode', mode)
+              }}
+              ariaLabel="选择权限模式"
+              icon="check"
+            />
             {busy ? (
               <button type="button" className="send stop" aria-label="停止" onClick={() => void stop()}>
                 <Icon name="stop" size={12} />
