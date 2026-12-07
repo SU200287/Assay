@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { ChatItem } from '@antumi/protocol'
 import { AttachmentImage } from '../ui/AttachmentImage'
 
@@ -6,7 +7,12 @@ function time(at: number): string {
 }
 
 export function TracePanel({ items }: { items: ChatItem[] }) {
-  const stageId = items.at(-1)?.stageId
+  const [chosen, setChosen] = useState<string | null>(null)
+  const stages = [...new Map(items.map((item) => [item.stageId, item.at])).entries()]
+    .map(([id, at]) => ({ id, at }))
+    .sort((left, right) => left.at - right.at)
+  const latest = stages.at(-1)?.id ?? null
+  const stageId = chosen && stages.some((stage) => stage.id === chosen) ? chosen : latest
   const current = stageId ? items.filter((item) => item.stageId === stageId) : items
   const tools = current.filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
   const images = tools.flatMap((item) => item.images ?? [])
@@ -18,6 +24,23 @@ export function TracePanel({ items }: { items: ChatItem[] }) {
 
   return (
     <div className="real-trace">
+      {stages.length > 1 ? (
+        <label className="trace-stage">
+          <span>回合</span>
+          <select
+            value={stageId ?? ''}
+            onChange={(event) => setChosen(event.target.value)}
+            aria-label="选择回合"
+          >
+            {stages.map((stage, index) => (
+              <option key={stage.id} value={stage.id}>
+                第 {index + 1} 轮 · {time(stage.at)}
+                {stage.id === latest ? '（当前）' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <div className="real-stat-row">
         <div className="real-stat">
           <b>{tools.length}</b>
