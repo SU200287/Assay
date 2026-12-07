@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangedFile, ChatItem, Commit, ProjectBranches, ProjectHead, Task, TaskCheck } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { TerminalPanel } from './TerminalPanel'
@@ -69,6 +69,7 @@ export function RealDock() {
   const [gitError, setGitError] = useState<string | null>(null)
   const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean } | null>(null)
   const [loading, setLoading] = useState(false)
+  const reloadId = useRef(0)
   const conversation = conversations.find((each) => each.id === activeId)
 
   useEffect(() => {
@@ -89,6 +90,7 @@ export function RealDock() {
 
   const reload = useCallback(async () => {
     if (!rpc || !activeId) return
+    const id = ++reloadId.current
     setLoading(true)
     const taskId = conversation?.taskId
     const [rawChanges, nextBranches, nextBranchOptions] = await Promise.all([
@@ -99,12 +101,14 @@ export function RealDock() {
       rpc.call('conversations.branchOptions', { id: activeId }).catch(() => null)
     ])
     const nextChanges = rawChanges?.map((folder) => ({ ...folder, commits: folder.commits ?? [] })) ?? null
+    if (id !== reloadId.current) return
     const [nextChecks, nextTask] = taskId
       ? await Promise.all([
           rpc.call('tasks.checks', { id: taskId }).catch(() => null),
           rpc.call('tasks.get', { id: taskId }).catch(() => null)
         ])
       : [null, null]
+    if (id !== reloadId.current) return
     setChanges(nextChanges)
     setBranches(nextBranches)
     setBranchOptions(nextBranchOptions)
@@ -112,6 +116,10 @@ export function RealDock() {
     setTask(nextTask)
     setLoading(false)
   }, [rpc, activeId, conversation?.taskId])
+
+  useEffect(() => {
+    if (tab === 'git' || tab === 'files' || tab === 'check' || tab === 'accept') void reload()
+  }, [tab, reload])
 
   useEffect(() => {
     setChanges(null)
@@ -175,19 +183,21 @@ export function RealDock() {
     setBranchChoice((choice) => (choice && project.refs.includes(choice) ? choice : currentRef))
   }, [branchOptions])
 
-  const switchBranch = async () => {
+  const switchBranch = () => {
     const project = branchOptions?.[0]
     if (!rpc || !activeId || !project || !branchChoice) return
     setGitBusy(true)
     setGitError(null)
-    try {
-      await rpc.call('conversations.switchBranch', { id: activeId, project: project.path, ref: branchChoice })
-      await reload()
-    } catch (error) {
-      setGitError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setGitBusy(false)
-    }
+    const nextName = branchChoice.replace(/^refs\/(heads|remotes)\//, '')
+    setBranches((current) => current?.map((head) => (head.path === project.path ? { ...head, branch: nextName } : head)) ?? null)
+    setBranchOptions((current) => current?.map((option) => (option.path === project.path ? { ...option, branch: nextName } : option)) ?? null)
+    reloadId.current++
+    void rpc
+      .call('conversations.switchBranch', { id: activeId, project: project.path, ref: branchChoice })
+      .catch((error) => setGitError(error instanceof Error ? error.message : String(error)))
+      .finally(() => setGitBusy(false))
+    // The checkout has moved even if a slow reply is still in flight; refresh independently.
+    setTimeout(() => void reload(), 700)
   }
 
   const gitPath = branches?.[0]?.path ?? changes?.[0]?.path ?? conversation?.workspacePath ?? ''
