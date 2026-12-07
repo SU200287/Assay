@@ -1,4 +1,4 @@
-// Bundles daemon, core, Antumi's MCP server and the phone and channel gateways into out/backend for a packaged app: one ESM file
+// Bundles daemon, core, Antumi's MCP server and the channel gateway into out/backend for a packaged app: one ESM file
 // each, run by Electron's binary as plain Node (ELECTRON_RUN_AS_NODE), so users need no Node
 // install. node-pty stays external: its prebuilt binding is copied beside the bundles.
 import { execFileSync } from 'node:child_process'
@@ -34,8 +34,6 @@ for (const [name, entry] of [
   ['core', 'packages/core/src/main.ts'],
   ['usage-scan-worker', 'packages/core/src/usage-scan-worker.ts'],
   ['mcp', 'packages/core/src/mcp-main.ts'],
-  // The phone gateway, which core forks beside itself (mobile-service.ts).
-  ['gateway', 'packages/core/src/gateway-main.ts'],
   // The channel gateway, likewise (channel-service.ts): the chat platforms' connections.
   ['channel-gateway', 'packages/core/src/channel-gateway-main.ts'],
   ['wechat-ilink', 'packages/core/src/wechat-ilink-main.ts'],
@@ -57,20 +55,6 @@ for (const [name, entry] of [
     logLevel: 'warning'
   })
 }
-
-// The bridge, which runs on the user's own server rather than here: bridge-install.ts carries it
-// there inside a script, for whatever Node that server has, from 14 on.
-await build({
-  entryPoints: [path.join(repo, 'packages/core/src/bridge-server-main.ts')],
-  outfile: path.join(out, 'bridge-server.mjs'),
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node14',
-  minify: true,
-  banner: { js: banner },
-  logLevel: 'warning'
-})
 
 // The prebuilt binding next to the bundles, where `import 'node-pty'` resolves it. Only the target
 // platform's prebuilds (--platform, this machine's by default): the rest is 50MB of others. Debug

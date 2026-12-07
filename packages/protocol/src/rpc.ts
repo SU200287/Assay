@@ -58,9 +58,7 @@ import { AgentPullRequestRun, PullRequestDraft, PullRequestEligibility, PullRequ
 import { Bookmark, BookmarkFields, BookmarkImport, MAX_BOOKMARKS } from './bookmarks'
 import { BrowserHistoryEntry, BrowserHistorySearch } from './browser-history'
 import { BrowserSite } from './browser-sites'
-import { TaskReviewNotice } from './task'
 import { WorkFailureNotice } from './work-failure'
-import { MOBILE_EXTRA_HOSTS_MAX, MobileAccess, MobileBridgeAddress, MobileExtraHost, MobilePairing, MobilePort, MobilePushSubscription, MobilePushUrl, MobileRelayServer, MobileRelaySetup, MobileStatus } from './mobile'
 import { Channel, ChannelInput, ChannelReadiness, ChannelRequest, ChannelTaskFeedback, ChannelTaskReport, ChannelToolCall, ChannelToolSpec } from './channel'
 
 // Bump only for breaking changes; additive optional fields keep the version.
@@ -162,7 +160,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // plugin-pages: a plugin may ship pages the desktop frames (PluginInfo.pages, plugins.pageFiles, plugins.pageCall; docs/PLUGINS.md).
 // agent-process-check: Antumi's MCP server acts for its conversation only from under that conversation's
 //   running agent process (conversations.ownsProcess).
-export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-agent-calls', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'quota-alerts', 'new-api-quota', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'mobile-draft-completions', 'mobile-project-folders', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode'] as const
+export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'delegation-scope', 'agent-memory', 'agent-memory-review', 'chat-interrupt-settle', 'conversation-rewind', 'quota-alerts', 'new-api-quota', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode'] as const
 // model-provider-gemini: core supports Gemini API endpoints on model providers (for Antigravity via local agy).
 // session-import: core lists the sessions agents ran outside Antumi and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
@@ -191,7 +189,6 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // discussions: core runs group chats, agents discussing a topic in rounds (discussions.*).
 // discussion-formats: discussions.create takes a format other than the round table (Discussion.format, DiscussionPost.stage).
 // discussion-format-suggest: discussions.suggestFormat.
-// mobile-agent-calls: phones may list agent calls without consuming delivery and receive agentCalls.changed.
 // agent-call-resume: agentCalls.resume and agentCalls.resumeCheck, AgentCall.attempt and resumedFrom, the antumi_agent_resume tool.
 // managed-steer: conversations.send with steer alone goes into the running turn of a delegation's or a squad's member, and never starts one (AgentDescriptor.capabilities.managedSteer); agentCalls.steer does the same for the caller's agent, through the antumi_agent_steer tool.
 // delegation-chat: conversations.send, conversations.continue and tasks.resumeChat go through while a delegated member edits directories the conversation shares, the message carrying a note for its agent (delegationWritingMessage); what core sends by itself is still refused with agent-call-writing.
@@ -203,40 +200,22 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // conversation-rewind: conversations.rewindCheck and conversations.rewind edit a user message where it is, hiding what followed (ConversationStage.rewoundAt).
 // chat-interrupt-settle: conversations.interrupt with settle answers once the turn has ended and an agent stopped with it has gone.
 // agent-memory-review: a small model proposes entries from what the user said to or about an agent, each waiting for the user (origin review, AgentMemory.quote); agentMemories.list says and agentMemories.configure sets whether it runs (review).
-// mobile-push: a phone may register its own push endpoint (mobile.pushKey, mobile.setPush), which
-// core sends encrypted pushes to (docs/MOBILE.md, 通知).
-// mobile-push-task-review: mobile.setPush accepts the receiver's task review capability.
 // quota-alerts: core sends quota.alert when an account's or New API provider's quota runs low, out or
-//   back, and mobile.setPush accepts quotaPairedAt for those pushes.
+//   back.
 // new-api-quota: model providers take newApiThreshold and report newApiQuota.
 // worktree-root: new worktrees go under the folder ChatSettings.worktreeRoot picks, checked when set;
 //   worktrees laid out before stay where they are and are still listed and cleaned.
-// mobile-push-failure-v2: mobile.setPush accepts the phone receiver's failure payload version.
-// mobile-push-harmony: mobile.setPush also takes a HarmonyOS phone's Push Kit token, which core
-// has a Huawei service account to push to; absent while it has none (docs/MOBILE.md, 鸿蒙推送).
-// mobile-translate: a phone that operates may call conversations.translate; translate alone says
-// only that the desktop may.
-// mobile-conversation-actions: operating phones may archive and delete free conversations.
-// mobile-todos: a phone reads a conversation's to-dos (todos.list, todos.changed) and, operating,
-// ticks them (todos.check); conversation-todos alone says only that the desktop may.
-// mobile-background: a phone that operates may stop one piece of background work
-// (conversations.stopBackground).
-// mobile-task-chat-resume: a phone with operate access can ready an existing task chat via tasks.resumeChat.
 // chat-interrupt-recovery: interrupt and an explicit process stop can be scoped to a particular session and turn.
 // chat-queue-edit-receipt: repeating cancelQueued(requireQueued) also acknowledges a committed withdrawal.
 // chat-turn-retry-receipt: retryTurn can reconcile delivery without starting another attempt.
 // task-turn-retry: retryTurn for a task chat goes through the task's normal resume path.
 // chat-send-attempt: watchChat can look up the receipt for a particular send of the same ref.
-// mobile-mentions: a phone that operates may look up what an @ or a / in its input offers: the
-// conversation's files (conversations.searchFiles), the agents and teams it may call
-// (agentCalls.targets, squadCalls.targets) and the user's own commands (chatCommands.list).
 // account-credits: a WorkBuddy account may be given the user's own token, so its credits are read and its day's check-in claimed (accounts.setCredits / clearCredits / setCheckin).
 // account-browser-sign-in: a WorkBuddy account may be signed in in the browser, renewed by core (accounts.beginBrowserSignIn / browserSignInState; AgentAccount.creditsFrom).
 // workbuddy-images: a WorkBuddy conversation may draw with its account's image models (workbuddy.imageModels, workbuddy.drawImage), the credits spent being the account's.
 // workbuddy-video: a WorkBuddy conversation may film with its account's video models (workbuddy.videoModels / startVideo / followVideo), the finished video downloaded into the conversation's own folder.
 // workbuddy-plugins: the user installs and removes WorkBuddy's plugins from its two marketplaces (workbuddy.plugins / installPlugin / uninstallPlugin); a WorkBuddy start loads what is installed.
-// mobile-handoff: a phone may hand a free conversation to another agent (conversations.handoff in MOBILE_METHODS).
-// default-permission-mode: ChatSettings.defaultPermissionMode, and phones read it through mobile.chatDefaults / mobile.chatDefaultsChanged.
+// default-permission-mode: ChatSettings.defaultPermissionMode.
 // channels: agents answer colleagues from chat platforms, locked down (channels.*, channelTools.call, Conversation.channel; docs/CHANNELS.md).
 // channel-task-reports: a task from a chat platform is followed back in its thread (ChannelFields.reportTasks, channels.taskReports, channels.taskReportsChanged; docs/CHANNEL-LOOP.md).
 // channel-follow-ups: in a thread the bot answered and only the asker spoke in, the asker goes on without a mention (ChannelFields.followUps).
@@ -375,12 +354,9 @@ export const rpcMethods = {
   'system.hello': {
     params: z.object({
       protocolVersion: z.number().int(),
-      // Core's phone gateway, for the paired phone this connection carries: core then holds it to
-      // what MOBILE_METHODS lets that device do. Needs mobile.
       // channel-tools: Antumi's MCP server for a conversation opened for a chat platform's asker,
       // which then may call channelTools.call for that conversation and nothing else. Needs channels.
       client: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('mobile'), deviceId: z.string().min(1).max(100) }),
         z.object({ kind: z.literal('channel-tools'), conversationId: z.string().uuid() })
       ]).optional(),
       // What this client reads beyond the protocol version (CLIENT_READS), so core sends it nothing
@@ -631,22 +607,8 @@ export const rpcMethods = {
   // With chat-catalog-refresh, an explicit refresh probes the CLI instead of reusing its last list.
   'conversations.chatCatalog': { params: z.object({ agent: AgentKind, modelProvider: ModelProviderId.optional(), refresh: z.boolean().optional() }), result: ChatCatalog.nullable() },
   // The files and folders of a conversation's own projects (its working folder when it has none)
-  // that match query, as projects.searchFiles finds them: what an @ in its input may name. A phone
-  // gets this rather than projects.searchFiles, which reads any folder it is given. Needs
-  // mobile-mentions.
+  // that match query, as projects.searchFiles finds them: what an @ in its input may name.
   'conversations.searchFiles': { params: ConversationRef.extend({ query: z.string().max(200) }), result: z.array(ProjectFileMatch) },
-  // Before a phone starts a conversation, search only projects it could select for that conversation.
-  'mobile.draftCompletions': {
-    params: z.object({
-      agent: AgentKind, projectPaths: z.array(z.string().trim().min(1)).min(1).max(MAX_TASK_REPOS),
-      modelProvider: ModelProviderId.optional(), permissionMode: ChatPermissionMode,
-      kind: z.enum(['mention', 'command']), query: z.string().max(200)
-    }),
-    result: z.object({
-      commands: z.array(ChatCommand).optional(), files: z.array(ProjectFileMatch).optional(),
-      agents: z.array(DelegationTarget).optional(), squads: z.array(SquadCallTarget).optional()
-    })
-  },
   // The same delegation choices before a conversation exists. Needs draft-mention-targets.
   'conversations.mentionTargets': {
     params: z.object({ profileId: z.string().uuid().optional(), permissionMode: ChatPermissionMode.optional(), allowBypass: z.boolean().optional() }),
@@ -814,7 +776,7 @@ export const rpcMethods = {
   // The latest page of chat items; this connection then receives conversations.chatItems and
   // conversations.chatDelta for the conversation until it unwatches.
   // limit: the latest that many items of the stage rather than all of it, before then naming the
-  // rest; a stage has no cap of its own, which a phone cannot take in one go. Needs mobile.
+  // rest.
   'conversations.watchChat': {
     params: ConversationRef.extend({ limit: ChatPageLimit.optional(), delivery: z.object({ ref: z.string().uuid(), attempt: z.string().uuid() }).optional() }),
     result: ChatPage.extend({ deliveryStatus: z.enum(['submitted', 'undelivered', 'queued', 'uncertain']).optional() })
@@ -979,7 +941,6 @@ export const rpcMethods = {
   'browserHistory.clear': { params: z.object({}), result: Ok },
   // Sites allowed in every conversation (ALLOW_SITE_ALWAYS), and taking one back. Needs browser-sites.
   'browser.sites': { params: z.object({}), result: z.array(BrowserSite) },
-  // The phone link (docs/MOBILE.md): the gateway, pairing and paired devices. Needs mobile.
   // Agents on chat platforms. Needs channels. A channel is saved whole; its credentials go in
   // and never come back (Channel.stored says which are kept).
   'channels.list': { params: z.object({ profileId: z.string().uuid().optional() }), result: z.array(Channel) },
@@ -1012,39 +973,6 @@ export const rpcMethods = {
   'wechatRemote.setNotification': { params: z.object({ kind: WechatRemoteNotification, enabled: z.boolean() }), result: WechatRemoteStatus },
   'wechatRemote.setEnabled': { params: z.object({ enabled: z.boolean() }), result: WechatRemoteStatus },
   'wechatRemote.remove': { params: z.object({}), result: WechatRemoteStatus },
-  'mobile.status': { params: z.object({}), result: MobileStatus },
-  'mobile.setEnabled': { params: z.object({ enabled: z.boolean() }), result: MobileStatus },
-  'mobile.setPort': { params: z.object({ port: MobilePort }), result: MobileStatus },
-  'mobile.setPushUrl': { params: z.object({ url: MobilePushUrl.nullable() }), result: MobileStatus },
-  // The folder operating phones may start conversations under (null stops sharing), and the
-  // folders directly in one of its directories, the shared folder itself when no path is given.
-  'mobile.setProjectRoot': { params: z.object({ path: z.string().min(1).nullable() }), result: MobileStatus },
-  'mobile.projectFolders': { params: z.object({ path: z.string().min(1).optional() }), result: z.object({ path: z.string(), folders: z.array(z.string()) }) },
-  // Replaces the user's own addresses; phones learn them on their next connection.
-  'mobile.setExtraHosts': { params: z.object({ hosts: z.array(MobileExtraHost).max(MOBILE_EXTRA_HOSTS_MAX) }), result: MobileStatus },
-  // The relay through the user's own server: keys are made the first time and kept when the
-  // server changes; removing it forgets them.
-  'mobile.setRelay': { params: MobileRelayServer, result: MobileStatus },
-  'mobile.removeRelay': { params: z.object({}), result: MobileStatus },
-  'mobile.relaySetup': { params: z.object({}), result: MobileRelaySetup },
-  // The bridge on the user's own server: its address, and the script that installs it there.
-  'mobile.setBridge': { params: z.object({ address: MobileBridgeAddress }), result: MobileStatus },
-  'mobile.removeBridge': { params: z.object({}), result: MobileStatus },
-  'mobile.bridgeInstallScript': { params: z.object({}), result: z.object({ script: z.string() }) },
-  // A new one-time code, replacing any open pairing. The gateway must be running.
-  'mobile.beginPairing': { params: z.object({}), result: MobilePairing },
-  'mobile.cancelPairing': { params: z.object({}), result: MobileStatus },
-  // The user's answer once a phone completed the handshake: an access, or null to refuse it.
-  'mobile.confirmPairing': { params: z.object({ pairingId: z.string().min(1).max(100), access: MobileAccess.nullable() }), result: MobileStatus },
-  'mobile.setAccess': { params: z.object({ deviceId: z.string().min(1).max(100), access: MobileAccess }), result: MobileStatus },
-  // Ends the device's connections at once; what it already sent stays done.
-  'mobile.revoke': { params: z.object({ deviceId: z.string().min(1).max(100) }), result: MobileStatus },
-  // From a phone only: this computer's VAPID public key, which the phone registers its push
-  // endpoint with, then the endpoint and its Web Push keys, or null to stop pushes to it.
-  'mobile.pushKey': { params: z.object({}), result: z.object({ key: z.string() }) },
-  'mobile.setPush': { params: z.object({ subscription: MobilePushSubscription.nullable() }), result: Ok },
-  // The chat defaults a phone needs for new conversations without exposing desktop-only ChatSettings.
-  'mobile.chatDefaults': { params: z.object({}), result: z.object({ defaultPermissionMode: ChatPermissionMode.nullable() }) },
   'browser.forgetSite': { params: BrowserSite.pick({ host: true }), result: Ok },
   // The user's own chat commands, oldest first. Saving without an id adds one.
   'chatCommands.list': { params: z.object({}), result: z.array(SavedChatCommand) },
@@ -1351,7 +1279,6 @@ export const rpcNotifications = {
   'git.changed': z.object({}),
   'system.awakeChanged': z.object({ status: ComputerAwakeStatus }),
   'system.chatSettingsChanged': z.object({ settings: ChatSettings }),
-  'mobile.chatDefaultsChanged': z.object({ defaultPermissionMode: ChatPermissionMode.nullable() }),
   // Every installed skills repository (skills.list) after one is installed, updated, rolled back or removed.
   'skills.changed': z.object({ repos: z.array(SkillRepo) }),
   // Every MCP server (mcpServers.list) after one is added, changed or removed.
@@ -1385,7 +1312,6 @@ export const rpcNotifications = {
   // Posts added or changed; to every connection, as there are few and they are short.
   'discussions.posts': z.object({ discussionId: z.string(), posts: z.array(DiscussionPost) }),
   'conversations.workFailed': WorkFailureNotice,
-  'tasks.reviewReady': TaskReviewNotice,
   // ordinaryTask: task ownership as of the change. Older cores leave it out.
   'conversations.changed': z.object({ conversation: Conversation, ordinaryTask: z.boolean().optional() }),
   'conversations.deleted': ConversationRef,
@@ -1399,7 +1325,6 @@ export const rpcNotifications = {
   'tasks.changed': z.object({ task: Task }),
   'tasks.deleted': z.object({ id: z.string() }),
   'wechatRemote.changed': z.object({ status: WechatRemoteStatus }),
-  'mobile.changed': z.object({ status: MobileStatus }),
   'channels.changed': z.object({ channels: z.array(Channel) }),
   'channels.taskReportsChanged': z.object({ taskId: z.string(), reports: z.array(ChannelTaskReport) }),
   'channels.taskFeedbackChanged': z.object({ taskId: z.string(), feedback: z.array(ChannelTaskFeedback) }),

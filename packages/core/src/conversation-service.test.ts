@@ -23,8 +23,6 @@ import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
-import { MobileStore } from './mobile-store'
-import { MobileService } from './mobile-service'
 import { TaskService } from './task-service'
 import { TerminalService } from './terminal-service'
 import { SourceService } from './source-service'
@@ -37,7 +35,6 @@ import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { ModelProviderInput } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV } from '@antumi/protocol'
-import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
 import { codex } from './agents/codex/codex-adapter'
 import { launchDir } from './stage-launch'
@@ -73,7 +70,7 @@ describe('ConversationService', () => {
     notify() {}, onClose: () => () => {}
   }
 
-  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService) {
+  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
     const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
@@ -86,7 +83,7 @@ describe('ConversationService', () => {
       undefined!, undefined!, undefined!, undefined!,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
-      undefined, undefined, undefined, undefined, undefined, mobile)
+      undefined, undefined, undefined, undefined, undefined)
   }
 
   async function withLimits(check: (limits: UsageLimitResumes, schedules: ScheduleService) => Promise<void>) {
@@ -195,37 +192,6 @@ describe('ConversationService', () => {
         expect(client.attached.has(legacy.sessionId)).toBe(true)
       })
     } finally { terminals.close() }
-  })
-
-  it('checks every draft project before a phone may discover commands or search files', async () => {
-    const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
-    mkdirSync(path.join(root, 'shared'))
-    // The shared root is kept resolved; macOS's tmpdir is a symlink to /private/var.
-    const shared = realpathSync(path.join(root, 'shared'))
-    const recent = path.join(root, 'recent')
-    mkdirSync(recent)
-    projects.remember([recent])
-    writeFileSync(path.join(shared, 'picker.ts'), '')
-    const mobileStore = new MobileStore(path.join(root, 'antumi.db'))
-    const mobile = new MobileService(mobileStore, { dir: path.join(root, 'phone'), connections: () => [], changed() {} })
-    try {
-      await mobile.setProjectRoot(shared)
-      await withLimits(async (limits) => {
-        const lookup = chatRpc(limits, undefined, undefined, mobile)['mobile.draftCompletions']
-        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
-        const params = { agent: 'codex' as const, permissionMode: 'plan' as const, projectPaths: [...projects.recent(), shared], query: 'picker' }
-        expect(await lookup({ ...params, kind: 'command' }, phone)).toEqual({ commands: [] })
-        expect(await lookup({ ...params, kind: 'mention' }, phone)).toMatchObject({ files: [{ relative: 'picker.ts' }] })
-        await mobile.setProjectRoot(null)
-        for (const kind of ['mention', 'command'] as const) {
-          await expect(lookup({ ...params, kind }, phone)).rejects.toMatchObject({ reason: 'mobile-folder-not-shared' })
-        }
-        expect(read).toHaveBeenCalledTimes(1)
-      })
-    } finally {
-      mobile.stop()
-      mobileStore.close()
-    }
   })
 
   it('discovers commands without a project, conversation, stage or daemon process', async () => {
@@ -530,12 +496,7 @@ describe('ConversationService', () => {
       }))
       await withLimits(async (limits) => {
         const handlers = chatRpc(limits, profiles)
-        for (const access of ['view', 'operate'] as const) {
-          const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access } }
-          expect(await handlers['agentCalls.list']({ id: parent.id }, phone)).toMatchObject([{ id: call.id, delivered: false }])
-          expect(() => handlers['agentCalls.list']({ id: parent.id, read: true }, phone)).toThrow(expect.objectContaining({ reason: 'mobile-not-allowed' }))
-          expect(records.call(call.id).delivered).toBe(false)
-        }
+        expect(await handlers['agentCalls.list']({ id: parent.id }, connection)).toMatchObject([{ id: call.id, delivered: false }])
         expect(await handlers['agentCalls.list']({ id: parent.id, read: true }, connection)).toMatchObject([{ delivered: true }])
       })
     } finally { await profiles.close() }
@@ -813,53 +774,6 @@ describe('ConversationService', () => {
     expect(daemon.written(next.sessionId!).at(-1)).toMatchObject({ type: 'user', message: { content: 'next' } })
     expect(service.chatPage(first.id).items.filter((item) => item.id === 'u:next-ref')).toHaveLength(1)
     expect(service.chatPage(first.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ ref: 'surviving-queue', held: true }] })
-  })
-
-  it('fits phone history pages by UTF-8 size, with stage cursors and the latest options', async () => {
-    await withLimits(async (limits) => {
-      const chat = await service.create('claude', [], false, { deferStart: true })
-      const state = ChatItem.parse({
-        id: 'state', stageId: '', revision: 0, at: 0, kind: 'state',
-        permissionMode: 'default', permissionModes: ['default'],
-        model: null, models: [], effort: null, context: null, todos: [], activity: null, queued: null
-      })
-      const importStage = (messages: [string, string][]) => {
-        service.importStage(chat.id, 'claude', null, {
-          entries: [
-            { at: 0, item: state },
-            ...messages.map(([id, text], at) => ({
-              at: at + 1, item: { id, stageId: '', revision: 0, at: at + 1, kind: 'assistant' as const, text, streaming: false }
-            }))
-          ],
-          messages: []
-        })
-        return service.stages(chat.id).at(-1)!.id
-      }
-      const text = '你'.repeat(1024 * 1024)
-      const old = importStage([['old-oversized', text.repeat(3)], ['old-tail', 'Earlier reply']])
-      const latest = importStage([['recent-a', text], ['recent-b', text], ['recent-tail', 'Latest reply']])
-      const phone: Connection = { ...connection, watching: new Set(), mobile: { deviceId: 'phone', access: 'view' } }
-      const rpc = chatRpc(limits)
-      const params = { id: chat.id, limit: 200 }
-      const ids = (items: ChatItem[]) => items.filter((item) => item.kind !== 'state').map((item) => item.id)
-
-      const first = await rpc['conversations.watchChat'](params, phone)
-      expect(first.before).toBe(latest)
-      expect(first.truncated).toBeUndefined()
-      expect(ids(first.items)).toEqual(['recent-a', 'recent-b', 'recent-tail'])
-      expect(first.items[0]).toMatchObject({ kind: 'state', stageId: latest })
-      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(MAX_FRAME_BYTES)
-      expect(phone.watching.has(chat.id)).toBe(true)
-
-      const earlier = await rpc['conversations.chatItems']({ ...params, before: latest }, phone)
-      expect(earlier).toMatchObject({ before: null, truncated: true })
-      expect(earlier.items[0]).toMatchObject({ kind: 'state', stageId: old })
-      expect(ids(earlier.items)).toEqual(['old-tail'])
-
-      const desktop = await rpc['conversations.watchChat'](params, connection)
-      expect(desktop.before).toBeNull()
-      expect(ids(desktop.items)).toEqual(['old-oversized', 'old-tail', 'recent-a', 'recent-b', 'recent-tail'])
-    })
   })
 
   it('reconciles a particular send attempt by ref across stages and paginated history', async () => {

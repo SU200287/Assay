@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MemoryWrite, MemoryWriteOutcome, describeForgottenMemory, describeMemoryWrite, memoryCapacity, memoryToolKind, memoryToolName, memoryUse, parseForgottenMemory, parseMemoryWrite } from './agent-memory'
-import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcNotificationSchemas, rpcSchemas } from './rpc'
 
 const memory = {
@@ -82,11 +81,9 @@ describe('agentMemories.*', () => {
     expect(CORE_FEATURES).toContain('agent-memory')
     for (const method of methods) {
       expect(isRpcMethod(method), method).toBe(true)
-      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
     }
     // Every one of them, so that one added later is not left out of this by its name.
     expect(Object.keys(rpcSchemas).filter((method) => method.startsWith('agentMemories.')).sort()).toEqual([...methods].sort())
-    expect(MOBILE_NOTIFICATIONS.has('agentMemories.changed')).toBe(false)
     expect(rpcNotificationSchemas['agentMemories.changed'].parse({ profileId: memory.profileId })).toEqual({ profileId: memory.profileId })
   })
 

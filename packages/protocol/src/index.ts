@@ -78,8 +78,6 @@ export * from './agent-memory'
 export * from './pull-request'
 
 export * from './source-comments'
-export * from './mobile'
-export * from './mobile-access'
 export * from './conversation-alerts'
 export * from './work-failure'
 export * from './chat-merge'

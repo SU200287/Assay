@@ -17,7 +17,7 @@ async function chooseDefaultPermissionMode(next: ChatPermissionMode | null): Pro
   await setChatSettings({ defaultPermissionMode: next })
 }
 
-// Machine-level default permission mode for ordinary new conversations across desktop and mobile.
+// Machine-level default permission mode for ordinary new conversations.
 // Hidden against older cores that do not report the field.
 export function DefaultPermissionModeSettings() {
   const chatSettings = useCore((s) => s.chatSettings)

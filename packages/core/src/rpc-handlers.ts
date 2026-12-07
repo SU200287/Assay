@@ -37,7 +37,6 @@ import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
 import { holdToChannelTools, ownsChannelTools } from './rpc-server'
-import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
 import type { UsageLimitResumes } from './usage-limit-resume'
@@ -49,7 +48,6 @@ import type { BrowserHistoryStore } from './browser-history'
 import type { BrowserSiteStore } from './browser-sites'
 import type { ChatAnswer } from './chat-driver'
 import type { WechatRemoteService } from './wechat-remote'
-import type { MobileService } from './mobile-service'
 import type { ChannelService } from './channel-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { TerminalService } from './terminal-service'
@@ -150,7 +148,6 @@ export function createRpcHandlers(
   sourceUpdates?: SourceUpdates,
   pullRequestStore?: { store: PullRequestStore; changed: (taskId: string, links: PullRequestLink[]) => void; ready?: (service: PullRequestService) => void },
   browserSites?: BrowserSiteStore,
-  mobile?: MobileService,
   channels?: ChannelService,
   squadCalls?: SquadCallService,
   writeback?: SourceWriteback,
@@ -164,15 +161,11 @@ export function createRpcHandlers(
     if (!writeback) throw new Rejection('source-writeback-unavailable')
     return writeback
   }
-  const mobileService = (): MobileService => {
-    if (!mobile) throw new Rejection('mobile-unavailable')
-    return mobile
-  }
   const wechatService = (): WechatRemoteService => {
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -182,13 +175,6 @@ export function createRpcHandlers(
   const notChannel = (id: string): void => {
     if (conversations.get(id).channel) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
   }
-  // New tasks on a phone are limited to recent projects.
-  const requireRecentForPhone = (connection: Connection, paths: readonly string[]): void => {
-    if (!connection.mobile) return
-    const recent = new Set(projects.recent())
-    if (!paths.every((each) => recent.has(each))) throw new Rejection('mobile-project-not-recent', 'pick a recent project')
-  }
-  const phoneProject = (folder: string, recent: readonly string[]) => recent.includes(folder) ? folder : mobileService().sharedProject(folder)
   const teamCalls = () => { if (!squadCalls) throw new Rejection('squad-calls-unavailable'); return squadCalls }
   const profileService = () => {
     if (!profiles) throw new Rejection('profile-unavailable')
@@ -339,10 +325,9 @@ export function createRpcHandlers(
     (id, command, cwd) => conversations.askTerminal(id, command, cwd)
   )
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
-  const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection) => {
+  const page = (id: string, before: string | undefined, limit: number | undefined) => {
     const result = conversations.chatPage(id, before, limit)
-    const decorated = { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
-    return connection.mobile ? fitMobileChatPage(decorated) : decorated
+    return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
   }
   // The user going on with a conversation themselves: core no longer continues it after a limit.
   const userTask = <T>(id: string, act: () => T): T => {
@@ -365,10 +350,6 @@ export function createRpcHandlers(
     sources.automatic?.takeover(id)
     return result
   }
-  const taskChatReadyForPhone = (id: string): void => {
-    const conversation = conversations.get(id)
-    if (conversation.taskId) service.checkChatSend(conversation.taskId, conversation)
-  }
   const guardChatChanges = (id: string): void => {
     const conversation = conversations.get(id)
     notChannel(id)
@@ -376,16 +357,8 @@ export function createRpcHandlers(
     squads?.guardUser(id, true)
     if (conversation.archivedAt != null) throw new Rejection('conversation-archived')
   }
-  const guardTaskChat = (taskId: string, conversationId: string): void => {
-    if (conversations.get(conversationId).taskId !== taskId) throw new Rejection('task-conversation')
-    guardChatChanges(conversationId)
-  }
-  const resumeTaskChat = (id: string, allowBypass?: boolean, fromPhone = false) => {
+  const resumeTaskChat = (id: string, allowBypass?: boolean) => {
     const { conversationId } = service.get(id)
-    if (fromPhone) {
-      if (!conversationId) throw new Rejection('no-chat')
-      guardTaskChat(id, conversationId)
-    }
     if (!conversationId) return service.resumeChat(id, allowBypass, true)
     return userActed(conversationId, () => {
       sources.automatic?.userResuming(conversationId)
@@ -634,9 +607,7 @@ export function createRpcHandlers(
     'agentMemories.forget': ({ conversationId, id }) => ({ ...OK, text: memoryService().forget(conversationId, id).text }),
     'agentMemories.note': ({ conversationId, profileId, ...input }) => memoryService().note(conversationId, profileId, input),
     'agentMemories.readHistory': ({ conversationId, ...read }) => { memoryService().readHistory(conversationId, read); return OK },
-    'agentCalls.list': ({ id, read }, connection) => {
-      // Reading on a phone observes progress; only the caller's own status tool consumes delivery.
-      if (connection.mobile && read) throw new Rejection('mobile-not-allowed', 'a phone cannot consume a delegation result')
+    'agentCalls.list': ({ id, read }) => {
       return read ? profileService().read(id) : profileService().calls(id)
     },
     'agentCalls.targets': ({ id }) => profileService().targets(id),
@@ -704,7 +675,6 @@ export function createRpcHandlers(
     'pets.communityInstall': (params) => petLibrary().communityInstall(params),
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads ?? [])
-      if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)
       // From here on the connection may only run that conversation's tools.
       if (client?.kind === 'channel-tools') {
         if (!conversations.get(client.conversationId).channel) throw new Rejection('channel-not-found', 'this conversation answers no channel')
@@ -744,27 +714,6 @@ export function createRpcHandlers(
     'wechatRemote.setNotification': ({ kind, enabled }) => wechatService().setNotification(kind, enabled),
     'wechatRemote.setEnabled': ({ enabled }) => wechatService().setEnabled(enabled),
     'wechatRemote.remove': () => wechatService().remove(),
-    'mobile.status': () => mobileService().status(),
-    'mobile.setEnabled': ({ enabled }) => mobileService().setEnabled(enabled),
-    'mobile.setPort': ({ port }) => mobileService().setPort(port),
-    'mobile.setPushUrl': ({ url }) => mobileService().setPushUrl(url),
-    'mobile.setProjectRoot': ({ path }) => mobileService().setProjectRoot(path),
-    'mobile.projectFolders': ({ path }) => mobileService().projectFolders(path),
-    'mobile.setExtraHosts': ({ hosts }) => mobileService().setExtraHosts(hosts),
-    'mobile.setRelay': ({ server, port, bandwidth }) => mobileService().setRelay(server, port, bandwidth ?? null),
-    'mobile.removeRelay': () => mobileService().removeRelay(),
-    'mobile.relaySetup': () => mobileService().relaySetup(),
-    'mobile.setBridge': ({ address }) => mobileService().setBridge(address),
-    'mobile.removeBridge': () => mobileService().removeBridge(),
-    'mobile.bridgeInstallScript': () => mobileService().bridgeInstallScript(),
-    'mobile.beginPairing': () => mobileService().beginPairing(),
-    'mobile.cancelPairing': () => mobileService().cancelPairing(),
-    'mobile.confirmPairing': ({ pairingId, access }) => mobileService().confirmPairing(pairingId, access),
-    'mobile.setAccess': ({ deviceId, access }) => mobileService().setAccess(deviceId, access),
-    'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
-    'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
-    'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
-    'mobile.chatDefaults': () => ({ defaultPermissionMode: chatSettings.current().defaultPermissionMode }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
@@ -880,12 +829,7 @@ export function createRpcHandlers(
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }) => service.list(status),
     'tasks.get': ({ id }) => service.get(id),
-    'tasks.create': (params, connection) => {
-      // A squad is set up on the computer, with the agent profiles it runs.
-      if (connection.mobile && params.squadId) throw new Rejection('mobile-not-allowed', 'squads are set up on the computer')
-      requireRecentForPhone(connection, params.repos ?? [])
-      return service.createTask(params)
-    },
+    'tasks.create': (params) => service.createTask(params),
     'tasks.update': (params) => userTask(params.id, () => service.update(params)),
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
@@ -898,7 +842,7 @@ export function createRpcHandlers(
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
     'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
-    'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
+    'tasks.resumeChat': ({ id, allowBypass }) => resumeTaskChat(id, allowBypass),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
     'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references, images, modelProvider }),
     'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
@@ -922,12 +866,7 @@ export function createRpcHandlers(
       return { owns: await conversationOwnsProcess((params) => sessions.request('processUnder', params), id, pid, stageId) }
     },
     'conversations.helper': ({ id }) => conversations.helper(id),
-    'conversations.create': async ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account, surface }, connection) => {
-      if (connection.mobile && (helperOf || profileId)) throw new Rejection('mobile-project-not-recent', 'pick a recent project')
-      if (connection.mobile) {
-        const recent = projects.recent()
-        projectPaths = await Promise.all(projectPaths.map((folder) => phoneProject(folder, recent)))
-      }
+    'conversations.create': async ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account, surface }) => {
       const profile = profileId ? profileService().get(profileId) : undefined
       if (profile && (profile.agent !== agent || helperOf)) throw new Rejection('invalid-params', '智能体配置与会话不匹配')
       const created = await conversations.create(agent, projectPaths, allowBypass, { permissionMode: profile?.capability === 'readOnly' ? agentDescriptor(agent).readOnlyMode : permissionMode,
@@ -940,7 +879,7 @@ export function createRpcHandlers(
       }
       return created
     },
-    'conversations.chatCatalog': ({ agent, modelProvider, refresh }, connection) => conversations.chatCatalog(agent, modelProvider, !connection.mobile && refresh),
+    'conversations.chatCatalog': ({ agent, modelProvider, refresh }) => conversations.chatCatalog(agent, modelProvider, refresh),
     'conversations.chatCatalogProblem': ({ agent }) => conversations.chatCatalogProblem(agent),
     'conversations.chatCommands': (params) => {
       if ('id' in params) {
@@ -988,26 +927,20 @@ export function createRpcHandlers(
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
     'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
-    'conversations.send': (params, connection) => {
+    'conversations.send': (params) => {
       const check = () => {
         const { taskId } = conversations.get(params.id)
         if (taskId && service.isLaunching(taskId) && service.get(taskId).sourceInvestigationConversationId === params.id) {
           throw new Rejection('run-in-progress')
         }
-        if (connection.mobile) taskChatReadyForPhone(params.id)
       }
       check()
       return sendUserMessage(params, check)
     },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
     'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
-    'conversations.sendQueued': ({ id, ref, now }, connection) => {
+    'conversations.sendQueued': ({ id, ref, now }) => {
       notChannel(id)
-      if (connection.mobile) {
-        taskChatReadyForPhone(id)
-        profiles?.guardUser(id, true)
-        squads?.guardUser(id, true)
-      }
       return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK })
     },
     'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => { notChannel(id);
@@ -1052,11 +985,11 @@ export function createRpcHandlers(
     // Read after subscribing, so an item that changes in between reaches the client either way.
     'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)
-      const result = page(id, undefined, limit, connection)
+      const result = page(id, undefined, limit)
       return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
-    'conversations.chatItems': ({ id, before, limit }, connection) => page(id, before, limit, connection),
+    'conversations.chatItems': ({ id, before, limit }) => page(id, before, limit),
     // Any idle time will do: Infinity is past every agent's last activity.
     'conversations.releaseIdle': async () => ({ released: await conversations.releaseIdle(Infinity) }),
     'conversations.stop': async ({ id }) => {
@@ -1076,8 +1009,8 @@ export function createRpcHandlers(
     'conversations.stages': ({ id }) => conversations.stages(id),
     'conversations.branches': ({ id }) => conversations.branches(id),
     'conversations.branchOptions': ({ id }) => conversations.branchOptions(id),
-    'projects.branches': async ({ path }, connection) => {
-      return conversations.projectBranchOptions(connection.mobile ? await phoneProject(path, projects.recent()) : path)
+    'projects.branches': async ({ path }) => {
+      return conversations.projectBranchOptions(path)
     },
     'conversations.switchBranch': async ({ id, project, ref }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'switch', ref }); return conversations.get(id) },
     'conversations.createBranch': async ({ id, project, name }) => { await git.execute({ kind: 'conversation', id, project }, { kind: 'create', name, ref: 'HEAD', checkout: true }); return conversations.get(id) },
@@ -1268,15 +1201,6 @@ export function createRpcHandlers(
     'worktrees.clean': ({ paths }) => worktrees.clean(paths),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
-    'mobile.draftCompletions': async ({ agent, projectPaths, modelProvider, permissionMode, kind, query }) => {
-      const recent = projects.recent()
-      const roots = await Promise.all(projectPaths.map((folder) => phoneProject(folder, recent)))
-      if (kind === 'command') return { commands: await conversations.chatCommands(agent, roots, { modelProvider }) ?? [] }
-      return {
-        files: await searchFiles(roots, query), agents: profiles?.draftTargets() ?? [],
-        squads: squadCalls?.draftTargets({ permissionMode, allowBypass: true }).filter((target) => target.reason === null) ?? []
-      }
-    },
     'conversations.searchFiles': ({ id, query }) => {
       const conversation = conversations.get(id)
       return searchFiles(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath], query)

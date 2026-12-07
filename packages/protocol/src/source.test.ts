@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { CORE_FEATURES, rpcSchemas } from './rpc'
-import { MOBILE_METHODS } from './mobile-access'
 import { AutoInvestigationConfig, AutoInvestigationRun, SourceDescriptor, SourceKey, sourceRunStop } from './source'
 
 describe('SourceKey', () => {
@@ -51,19 +50,17 @@ describe('sourceRunStop', () => {
 })
 
 describe('going on from a stop', () => {
-  it('is a feature of its own, kept off phones', () => {
+  it('is a feature of its own', () => {
     expect(CORE_FEATURES).toContain('source-run-reconcile')
     for (const method of ['sources.autoInvestigation', 'sources.continueAutoInvestigation']) {
       expect(Object.hasOwn(rpcSchemas, method), method).toBe(true)
-      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
     }
   })
 })
 
 describe('asking on the issue', () => {
-  it('is a feature of its own, kept off phones', () => {
+  it('is a feature of its own', () => {
     expect(CORE_FEATURES).toContain('source-tracker-questions')
     expect(Object.hasOwn(rpcSchemas, 'sources.allowReplies')).toBe(true)
-    expect(Object.hasOwn(MOBILE_METHODS, 'sources.allowReplies')).toBe(false)
   })
 })

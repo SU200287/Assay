@@ -164,15 +164,6 @@ settings:
 
 catalogs:
   default:
-    '@noble/ciphers':
-      specifier: 2.4.0
-      version: 2.4.0
-    '@noble/curves':
-      specifier: 2.4.0
-      version: 2.4.0
-    '@noble/hashes':
-      specifier: 2.4.0
-      version: 2.4.0
     '@types/node':
       specifier: 26.6.2
       version: 26.6.2
@@ -534,15 +525,6 @@ importers:
 
   packages/protocol:
     dependencies:
-      '@noble/ciphers':
-        specifier: 'catalog:'
-        version: 2.4.0
-      '@noble/curves':
-        specifier: 'catalog:'
-        version: 2.4.0
-      '@noble/hashes':
-        specifier: 'catalog:'
-        version: 2.4.0
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -1754,18 +1736,6 @@ packages:
     cpu: [x64]
     os: [linux]
     libc: [glibc]
-
-  '@noble/ciphers@2.4.0':
-    resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
-    engines: {node: '>= 20.19.0'}
-
-  '@noble/curves@2.4.0':
-    resolution: {integrity: sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==}
-    engines: {node: '>= 20.19.0'}
-
-  '@noble/hashes@2.4.0':
-    resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
-    engines: {node: '>= 20.19.0'}
 
   '@npmcli/fs@2.1.2':
     resolution: {integrity: sha512-yOJKRvohFOaLqipNtwYB9WugyZKhC/DZC4VYPmpaCzDBrA8YpK3qHZ8/HGscMnE4GqbkLNuVcCnxkeQEdGt6LQ==}
@@ -6001,14 +5971,6 @@ snapshots:
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
-
-  '@noble/ciphers@2.4.0': {}
-
-  '@noble/curves@2.4.0':
-    dependencies:
-      '@noble/hashes': 2.4.0
-
-  '@noble/hashes@2.4.0': {}
 
   '@npmcli/fs@2.1.2':
     dependencies:

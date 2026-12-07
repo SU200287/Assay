@@ -5,10 +5,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
   LEGACY_USAGE_WINDOW_KINDS,
-  MOBILE_NOTIFICATIONS,
   RPC_ERROR,
-  mobileMayCall,
-  type MobileAccess,
   RpcRequest,
   isRpcMethod,
   rpcSchemas,
@@ -18,7 +15,6 @@ import {
   type RpcParsedParams,
   type RpcResult
 } from '@antumi/protocol'
-import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import { Rejection } from './rejection'
 
 export type Connection = {
@@ -35,12 +31,9 @@ export type Connection = {
   notify<N extends RpcNotificationName>(name: N, params: RpcNotificationParams<N>): void
   // For state that belongs to this client alone, like a sign-in waiting on its answers.
   onClose(listener: () => void): () => void
-  // A paired phone's connection, declared in system.hello by the gateway: from then on core holds
-  // it to MOBILE_METHODS for this access, and sends it only MOBILE_NOTIFICATIONS.
-  mobile?: { deviceId: string; access: MobileAccess }
   // Antumi's MCP server for a locked-down conversation: it may call that conversation's tools and nothing else.
   channelTools?: { conversationId: string }
-  // Ends the connection from core's side, as when its phone is revoked.
+  // Ends the connection from core's side.
   close?(): void
   // What the client said it reads beyond the protocol version (system.hello `reads`).
   reads?: ReadonlySet<string>
@@ -119,20 +112,13 @@ export function startRpcServer(options: {
     if (!isRpcMethod(method)) {
       return errorFrame(id, RPC_ERROR.methodNotFound, `unknown method ${method}`)
     }
-    // Before any handler: a phone's request that its device may not make never reaches one.
-    if (connection.mobile && !mobileMayCall(method, connection.mobile.access)) {
-      return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
-    }
+    // Before any handler: a request outside what a channel-tools connection may call never reaches one.
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
     try {
       const result = await dispatch(method, params, connection)
-      const frame = JSON.stringify({ jsonrpc: '2.0', id, result })
-      if (connection.mobile && Buffer.byteLength(frame) > MAX_FRAME_BYTES) {
-        return errorFrame(id, RPC_ERROR.rejected, 'Response is too large to view on this phone', 'mobile-response-too-large')
-      }
-      return frame
+      return JSON.stringify({ jsonrpc: '2.0', id, result })
     } catch (error) {
       if (error instanceof ZodError) {
         return errorFrame(id, RPC_ERROR.invalidParams, error.message, 'invalid-params')
@@ -168,11 +154,8 @@ export function startRpcServer(options: {
       browsing: new Set(),
       usageKinds: new Set(LEGACY_USAGE_WINDOW_KINDS),
       notify: (name, params) => {
-        if (connection.mobile && !MOBILE_NOTIFICATIONS.has(name)) return
         if (connection.channelTools) return
-        const frame = JSON.stringify({ jsonrpc: '2.0', method: name, params })
-        if (connection.mobile && Buffer.byteLength(frame) > MAX_FRAME_BYTES) return
-        send(frame)
+        send(JSON.stringify({ jsonrpc: '2.0', method: name, params }))
       },
       onClose: (listener) => {
         closeListeners.add(listener)

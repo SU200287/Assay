@@ -38,7 +38,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { channelPlatform, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { channelPlatform, latestStartedAgent, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -112,10 +112,6 @@ import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
 import { useSystemProxy } from './system-proxy'
-import { MobileStore } from './mobile-store'
-import { MobileService } from './mobile-service'
-import { mobileChatUpdates } from './mobile-chat-page'
-import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
 import { ChannelStore } from './channel-store'
 import { ChannelService } from './channel-service'
@@ -156,7 +152,6 @@ const turns = new ChatTurnStore(paths.database, {
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
 const attachments = new AttachmentStore(paths.attachments)
-const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
 // Made once what it needs is (profiles, accounts); the conversation events below reach it from then on.
 let channels: ChannelService | undefined
@@ -181,28 +176,15 @@ const sourceOwnersChanged = (): void => {
   queueMicrotask(() => { sourceOwnersDue = false; sourceUpdates?.changed() })
 }
 let server: RpcServer | null = null
-// The user's own Huawei service account, for pushes to HarmonyOS phones; read once at start.
-const harmonyAccount = readHarmonyPushAccount(path.join(paths.home, 'mobile', 'harmony-push.json'))
-const mobile = new MobileService(mobileStore, {
-  dir: path.join(paths.home, 'mobile'),
-  connections: () => server?.connections ?? [],
-  changed: (status) => server?.broadcast('mobile.changed', { status }),
-  harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null,
-  turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
-})
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
 const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) => {
-  let mobileUpdates: ChatItem[][] | undefined
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
-    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(items, replaceStage)]) : [items]
-    for (const batch of batches) {
-      connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
-    }
+    connection.notify('conversations.chatItems', { conversationId, items, ...(replaceStage ? { replaceStage } : {}) })
   }
 }
 
@@ -246,7 +228,6 @@ const conversations = new ConversationService(
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
       server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
-      mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -260,7 +241,6 @@ const conversations = new ConversationService(
     } else if (event.type === 'deleted') {
       sourceInvestigations?.deleted(event.id)
       server?.broadcast('conversations.deleted', { id: event.id })
-      mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       schedules.conversationDeleted(event.id)
       sources.tasksChanged()
@@ -364,12 +344,6 @@ const service = new TaskService(
   (event) => {
     if (event.type === 'changed') {
       server?.broadcast('tasks.changed', { task: event.task })
-      if (event.reviewNotice) {
-        for (const connection of server?.connections ?? []) {
-          if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
-        }
-        mobile.pushTaskReview(event.reviewNotice)
-      }
       squadCalls?.tick()
       pullRequests.current?.taskChanged(event.task)
       sourceOwnersChanged()
@@ -617,7 +591,6 @@ const quotaAlerts = new QuotaAlerts((alert) => {
   server?.connections.forEach((connection) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
   })
-  mobile.pushQuota(alert)
 })
 const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
@@ -715,7 +688,6 @@ const discussions = new DiscussionService(paths.database, {
 
 function notifyWorkFailure(notice: WorkFailureNotice): void {
   server?.broadcast('conversations.workFailed', notice)
-  mobile.pushWorkFailure(notice)
 }
 
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
@@ -876,14 +848,8 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
   server?.broadcast('system.chatSettingsChanged', { settings })
-  const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
-  if (nextDefaultPermissionMode !== lastDefaultPermissionMode) {
-    lastDefaultPermissionMode = nextDefaultPermissionMode
-    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode })
-  }
 }, (root) => worktreeRoots.check(root))
 const initialChatSettings = await chatSettings.load(freshInstall)
-let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)
@@ -1335,11 +1301,9 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
-mobile.seed(conversations.list(true, true, true))
-await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
 wechat.start()
 void channelReports.drain()
@@ -1417,7 +1381,6 @@ async function shutdown(): Promise<void> {
   awake?.stop()
   cliMaintenance.close()
   daemon.stop()
-  mobile.stop()
   channels?.stop()
   wechat?.stop()
   await server?.close()
@@ -1441,7 +1404,6 @@ async function shutdown(): Promise<void> {
   browserHistory.close()
   memoryStore.close()
   browserSites.close()
-  mobileStore.close()
   channelStore.close()
   wechatStore.close()
   process.exit(0)
