@@ -184,7 +184,7 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
           <div className="note browser-empty">{busy ? '正在截图…' : '还没有打开页面。'}</div>
         )}
       </div>
-      <div className="note">这里是页面快照；点击、输入等交互在下一步接入。</div>
+      <div className="note">页面由原生视图承载，可直接点击和输入；截图用于预览。</div>
     </div>
   )
 }
