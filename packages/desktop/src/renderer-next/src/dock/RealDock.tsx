@@ -148,14 +148,16 @@ export function RealDock() {
     setDiff(result ? { path: file, text: result.diff, truncated: result.truncated } : null)
   }
 
-  const latestTurn = [...items].reverse().find((item) => item.kind === 'turn')
-  const tools = items.filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
-  const replies = items.filter((item): item is Extract<ChatItem, { kind: 'assistant' }> => item.kind === 'assistant')
+  const latestStageId = items.at(-1)?.stageId
+  const currentItems = latestStageId ? items.filter((item) => item.stageId === latestStageId) : items
+  const latestTurn = [...currentItems].reverse().find((item) => item.kind === 'turn')
+  const tools = currentItems.filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
+  const replies = currentItems.filter((item): item is Extract<ChatItem, { kind: 'assistant' }> => item.kind === 'assistant')
   const latestReply = replies.at(-1)
   const changedFiles = (changes ?? []).flatMap((folder) => folder.files)
   const commits = (changes ?? []).flatMap((folder) => folder.commits ?? [])
   const canAct = Boolean(task && (task.status === 'review' || (task.status === 'running' && task.awaitingInput)))
-  const running = items.some(
+  const running = currentItems.some(
     (item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming
   )
 
