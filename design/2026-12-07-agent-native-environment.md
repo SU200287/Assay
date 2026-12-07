@@ -133,6 +133,74 @@ Playbook 不是提示词堆砌：它可以要求 Environment 提供 URL、要求
 - 终端也是共享的：Agent 跑的 dev server 在终端里可见，用户可以看日志、按 Ctrl+C。
 - Agent 的截图、console 错误、网络失败自动进入本轮时间线；用户不需要另开 DevTools。
 
+## 人的接管：登录、验证码与密码
+
+Agent 打开项目地址后遇到登录、注册、验证码、OTP、支付确认、隐私同意这类**只能由人完成**的步骤时，不能停下来干等，也不能向用户索要密码。接管必须是环境协议的一部分。
+
+### 规则
+
+- Agent **永远不读取、不填写、不转述**密码、验证码、支付信息；这类字段在 snapshot、日志、轨迹里一律遮蔽。
+- Agent 调用 `browser_request_user` 交还控制权，说明原因和恢复条件；当前回合暂停。
+- 用户在同一标签页里直接输入，值不经过 Agent、不进入聊天记录、不进入 Trace。
+- 用户完成登录后，核心按恢复条件**自动交还控制权并继续 Agent 回合**；找不到条件时，用户点「完成，继续」。
+- 恢复时给 Agent 一份新的页面快照和一句「用户已完成登录」，不包含任何凭据。
+
+### Handoff 对象
+
+```ts
+type BrowserHandoff = {
+  id: string
+  tabId: string
+  state: 'requested' | 'user-driving' | 'detected' | 'resuming' | 'done' | 'cancelled'
+  reason: 'login' | 'signup' | 'otp' | 'captcha' | 'payment' | 'consent' | 'other'
+  message: string | null
+  requestedAt: number
+  // 恢复条件；为空时等用户点「完成，继续」
+  resumeWhen: {
+    urlIncludes?: string
+    selector?: string        // 登录后才会出现的元素，如 [data-testid=user-menu]
+    selectorGone?: string    // 登录表单消失，如 form[action*=login]
+    cookie?: string
+  } | null
+  resumedAt: number | null
+}
+```
+
+`BrowserTab` 增加可选 `handoff`；旧核心不返回，客户端按没有处理。
+
+### 流程
+
+```text
+Agent: browser_navigate(项目地址)
+Agent: browser_snapshot → 发现登录表单 / 密码字段
+Agent: browser_request_user({ reason: 'login',
+          message: '请登录，完成后我会继续',
+          resumeWhen: { selector: '[data-testid=user-menu]' } })
+        ↓ 回合暂停，标签页标记「等你登录」
+用户: 在同一个标签页输入用户名密码/OTP，提交
+        ↓ 核心观察 URL、DOM、cookie
+核心: 条件满足 → state=detected → 自动 handBack
+        ↓ 新回合：快照 + 「用户已完成登录」
+Agent: 继续原来的操作（打开 bug 页面、点击、验证）
+```
+
+### 恢复检测
+
+三种方式，优先级从高到低：
+
+1. Agent 指定的 `resumeWhen`（登录后元素出现、登录表单消失、URL 命中、cookie 出现）。
+2. 用户点击「完成，继续」——最可靠，必须有。
+3. 兜底启发式：URL 离开登录页且密码字段消失；只提示，不单独自动通过。
+
+自动恢复前留 2–3 秒可取消；恢复后如果 Agent 发现仍未登录，可以再次请求接管。
+
+### 安全
+
+- 密码/OTP 字段在 snapshot 中替换为 `[masked]`；用户操作期间 Agent 的截图请求被拒绝，避免截到输入中的凭据。
+- Trace 只记录「用户完成了 login handoff」，不记录输入内容。
+- 站点仍需用户确认；第三方登录跳转同样按站点策略处理。
+- 用户接管期间 Agent 的其他浏览器调用返回 `browser-user-driving`，不排队、不偷偷重试。
+
 ## 轨迹（Trace）是验收的地基
 
 每一轮记录：
@@ -171,17 +239,18 @@ Agent 每完成一小步就刷新/截图/读 console，而不是写完整套代�
 
 ## 底层改造清单（P0）
 
-1. **协议**：`ProjectConfig` 增加 `dev/url/ready/env`；新增 `Environment` 类型与 `environments.start/status/logs/stop/open` RPC。
+1. **协议**：`ProjectConfig` 增加 `dev/url/ready/env`；新增 `Environment` 类型与 `environments.start/status/logs/stop/open` RPC；`BrowserTab` 增加 `handoff`，新增 `browser.requestHandoff` / `browser.finishHandoff`。
 2. **core**：`EnvironmentService`，组合 terminals/ports/browser，不新造进程管理；启动等待、端口冲突、崩溃、清理。
-3. **MCP**：新增五个 `antumi_env_*` 工具；Environment 注入 Agent 上下文；内置 bug-repro / feature-verify Playbook。
-4. **新壳**：会话头部/右栏显示 Environment 状态（运行中、URL、日志、停止）；浏览器面板显示 Agent 驱动/用户接管；截图和 console 进入消息流。
-5. **Trace**：环境事件与浏览器操作按回合记录，先供 Agent/用户回看，再供验收层。
+3. **MCP**：新增五个 `antumi_env_*` 工具；新增 `browser_request_user`；Environment 注入 Agent 上下文；内置 bug-repro / feature-verify Playbook。
+4. **新壳**：会话头部/右栏显示 Environment 状态（运行中、URL、日志、停止）；浏览器面板显示 Agent 驱动/用户接管/「等你登录」；用户完成后自动恢复；截图和 console 进入消息流。
+5. **Trace**：环境事件与浏览器操作按回合记录，先供 Agent/用户回看，再供验收层；不记录任何凭据。
 6. **无头**：EnvironmentService 不依赖 Electron；桌面用 `WebContentsView`，服务器用 headless Chromium 宿主。
 
 ### P0 完成标准
 
 - 一个真实前端项目，不改任何命令，Agent 能自己启动、打开 localhost、复现一个 UI bug、修好并重新验证。
 - 整个过程中用户能在新壳里看到同一个浏览器页面、终端日志和截图，并能接管。
+- 遇到登录页：Agent 请求接管 → 用户输入密码/OTP → 登录后元素出现 → Agent **自动恢复**并继续操作；凭据不进入聊天、快照或 Trace。
 - 不再需要用户手动启动 dev server 或把 URL 贴给 Agent。
 - 验收单/trace 是该过程的副产物，不是额外工作。
 
