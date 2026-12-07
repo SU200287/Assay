@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ChangedFile, ChatItem, Commit, ProjectHead, Task, TaskCheck } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { TerminalPanel } from './TerminalPanel'
 import { Icon } from '../ui/Icon'
 
-type Tab = 'turn' | 'files' | 'git' | 'check' | 'accept'
+type Tab = 'turn' | 'files' | 'git' | 'check' | 'terminal' | 'accept'
 
 type ChangeFolder = { path: string; branch: string | null; commits: Commit[]; files: ChangedFile[] }
 
@@ -62,6 +63,7 @@ export function RealDock() {
     { id: 'files', label: '文件' },
     { id: 'git', label: 'Git' },
     { id: 'check', label: '检查' },
+    { id: 'terminal', label: '终端' },
     ...(conversation?.taskId ? [{ id: 'accept' as const, label: '验收' }] : [])
   ]
 
@@ -372,6 +374,12 @@ export function RealDock() {
             ) : (
               <div className="note">这是自由聊天，没有任务检查项。任务会话的检查运行后会出现在这里。</div>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'terminal' ? (
+          <div className="panel real-terminal-panel" data-active="true">
+            <TerminalPanel cwd={conversation?.workspacePath ?? branches?.[0]?.path ?? ''} />
           </div>
         ) : null}
 

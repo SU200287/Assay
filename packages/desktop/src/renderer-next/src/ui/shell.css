@@ -504,3 +504,8 @@ kbd {
 .agent-select { padding: 0 4px; }
 .agent-select select { appearance: none; border: 0; background: transparent; color: inherit; font: inherit; font-size: 11px; padding: 4px 2px; cursor: pointer; max-width: 112px; }
 .agent-select select:focus { outline: none; }
+
+/* Terminal */
+.real-terminal-panel { height: 100%; min-height: 0; }
+.real-terminal { height: 100%; min-height: 320px; }
+.real-terminal .xterm { height: 100%; }

@@ -1,4 +1,5 @@
 import '@fontsource-variable/geist-mono'
+import '@xterm/xterm/css/xterm.css'
 import './ui/tokens.css'
 import './ui/shell.css'
 import { createRoot } from 'react-dom/client'
