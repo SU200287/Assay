@@ -30,7 +30,7 @@
 | 崩溃上报 | 不做自动上报；本地保留脱敏日志 | 同上 |
 | 代码签名 | R4 申请免费开源签名服务（如 SignPath Foundation，需审核）；被拒则先发未签名包，README 写明校验方法与 winget 安装 | 自购 EV 证书与「免费开源」不匹配 |
 | 分发渠道 | GitHub Releases → winget / scoop 清单（R5） | 降低安装门槛 |
-| 公开名称 | 工作名继续用 Workbench；公开名首选 **Assay**，备选 Touchstone；R0 第一周做四项检查（GitHub 组织 / npm 包名 / 域名 / 商标检索）后锁定 | 名字要有「检验、验证」的语义，且可检索 |
+| 公开名称 | **Assay Workbench**，短名 Assay；GitHub 仓库 `assay-workbench`；npm `assay-workbench`（已查：可用） | 「Assay」是检验成色；加 Workbench 与已有的 `awss1i/assay`（Agent 网页 QA CLI）区分 |
 | 中文表述 | 宣传语用「试金石：每一次 AI 改动都可验收」，不作产品名 | 便于传播，避免中英文双品牌 |
 | 贡献流程 | DCO，无 CLA；`CONTRIBUTING.md` + issue / PR 模板 + `SECURITY.md` | 开源惯例，避免法务门槛 |
 | 分支策略 | `main` 保护 + `release/*`；发布由 GitHub Actions 生成 | 单人维护需要自动化 |
@@ -270,5 +270,5 @@ packages/desktop/src/renderer-next/     新壳，独立入口（单独 vite root
 - 上一版评估把「轮次 diff」当作 T3 Code 没有的能力，核对 `docs/user/diffs.md` 后已在评估文档改正。
 - 现有更新器写死 Antumi 仓库（`main/app-update.ts` 的 `RELEASES_REPO`），对外产品必须先改，否则升级会把用户带错产品；已写入 R0。
 - 原方案按收费产品写了签名、遥测、授权与灰度；改为免费开源后，已删除计费 / 授权 / 遥测，签名改为免费开源签名与未签名退路，更新源改为 GitHub Releases。
-- 公开名称尚未做可用性与商标检索，`Assay` 只是首选，R0 检查后可能改名；改名只影响品牌材料，不影响架构。
-- 当前 `Workbench` 仓库没有任何 git 提交（`git log` 报无提交），删除前必须先建立基线提交与标签，否则 R0 的删除不可回退。
+- 公开名称定为 **Assay Workbench**：npm `assay-workbench` 可用；GitHub 仓库用 `assay-workbench`，因为用户 `assay` 已被占用；`assay`、`touchstone`、`signoff`、`docket`、`verdict` 等单词在 npm 均已被占用；`getassay.dev` 已被占用，`assayworkbench.dev` 待注册验证，商标检索仍未做。
+- 基线提交与标签已建立：`fafeb50` / `baseline-antumi-0.22.4`。

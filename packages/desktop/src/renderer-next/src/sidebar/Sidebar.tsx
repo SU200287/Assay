@@ -34,10 +34,10 @@ export function Sidebar() {
   return (
     <aside className="sidebar" aria-label="项目与聊天">
       <div className="side-brand">
-        <div className="mark" title="Workbench">
+        <div className="mark" title="Assay">
           <Icon name="layout" size={14} />
         </div>
-        <span className="brand-name">Workbench</span>
+        <span className="brand-name">Assay</span>
         <button type="button" className="icon-btn" title="设置" aria-label="设置" onClick={() => notify('设置页在下一步接入')}>
           <Icon name="gear" size={15} />
         </button>
