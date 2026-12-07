@@ -154,6 +154,7 @@ export function RealDock() {
   const latestReply = replies.at(-1)
   const changedFiles = (changes ?? []).flatMap((folder) => folder.files)
   const commits = (changes ?? []).flatMap((folder) => folder.commits ?? [])
+  const canAct = Boolean(task && (task.status === 'review' || (task.status === 'running' && task.awaitingInput)))
   const running = items.some(
     (item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming
   )
@@ -216,7 +217,11 @@ export function RealDock() {
                 {loading ? <span className="right">读取中…</span> : null}
               </div>
               <div className="real-stack">
-                {tools.length ? tools.map((item) => <ToolRow key={`${item.stageId}:${item.id}`} item={item} />) : <div className="note">这一回合还没有工具调用。</div>}
+                {tools.length ? (
+                  tools.map((item) => <ToolRow key={`${item.stageId}:${item.id}`} item={item} />)
+                ) : (
+                  <div className="note">这一回合还没有工具调用。</div>
+                )}
               </div>
             </div>
             <div>
@@ -256,11 +261,19 @@ export function RealDock() {
                   </button>
                 </div>
                 <pre className="real-diff">
-                  {diff.text.split('\n').map((line, index) => (
-                    <div key={index} className={line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'del' : ''}>
-                      {line || ' '}
-                    </div>
-                  ))}
+                  {diff.text.split('\n').map((line, index) => {
+                    const tone =
+                      line.startsWith('+') && !line.startsWith('+++')
+                        ? 'add'
+                        : line.startsWith('-') && !line.startsWith('---')
+                          ? 'del'
+                          : ''
+                    return (
+                      <div key={index} className={tone}>
+                        {line || ' '}
+                      </div>
+                    )
+                  })}
                 </pre>
                 {diff.truncated ? <div className="note">差异过大，只显示前面部分。</div> : null}
               </>
@@ -391,7 +404,7 @@ export function RealDock() {
               <button
                 type="button"
                 className="btn primary"
-                disabled={!task || (task.status !== 'running' && task.status !== 'review') || (task.status === 'running' && !task.awaitingInput)}
+                disabled={!canAct}
                 onClick={() => void (task?.status === 'review' ? acceptTask() : submitTask())}
               >
                 {task?.status === 'review'
