@@ -58,6 +58,7 @@ function Draft() {
   const coreStatus = useCore((state) => state.status)
   const recentProjects = useCore((state) => state.recentProjects)
   const create = useCore((state) => state.create)
+  const createTask = useCore((state) => state.createTask)
   const live = coreStatus === 'connected'
   const choices = live
     ? recentProjects.map((path) => ({ id: path, name: shortProjectName(path), sub: path }))
@@ -68,6 +69,7 @@ function Draft() {
       ]
   const [project, setProject] = useState('报表服务')
   const [text, setText] = useState('')
+  const [mode, setMode] = useState<'chat' | 'task'>('chat')
   const [creating, setCreating] = useState(false)
 
   // A real project can disappear from recent (or the shell can connect after the draft opened):
@@ -94,7 +96,7 @@ function Draft() {
     }
     setCreating(true)
     try {
-      const id = await create([project], body)
+      const id = mode === 'task' ? await createTask([project], body) : await create([project], body)
       openChat(id)
     } catch (error) {
       notify(`创建失败：${error instanceof Error ? error.message : String(error)}`)
@@ -108,7 +110,15 @@ function Draft() {
       <div className="draft-inner">
         <div className="draft-kicker">新聊天</div>
         <h2 className="draft-title">今天要做什么？</h2>
-        <p className="draft-sub">选一个项目，或从草稿开始。发送后才会创建聊天；需要隔离和验收时，再一键转为任务。</p>
+        <p className="draft-sub">{mode === 'task' ? '任务会创建隔离分支，跑完后在右栏验收；聊天直接在当前项目继续。' : '选一个项目，发送后才会创建聊天；需要隔离和验收时，切到任务。'}</p>
+        <div className="draft-mode" role="group" aria-label="聊天还是任务">
+          <button type="button" aria-pressed={mode === 'chat'} onClick={() => setMode('chat')}>
+            聊天
+          </button>
+          <button type="button" aria-pressed={mode === 'task'} onClick={() => setMode('task')}>
+            任务 · 隔离分支
+          </button>
+        </div>
         <div className="draft-projects" role="group" aria-label="选择项目">
           {choices.map((choice) => (
             <button

@@ -13,6 +13,7 @@ type CoreState = {
   activeId: string | null
   connect: () => Promise<void>
   create: (projectPaths: string[], text: string) => Promise<string>
+  createTask: (projectPaths: string[], text: string) => Promise<string>
   select: (id: string) => Promise<void>
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
@@ -150,6 +151,31 @@ export const useCore = create<CoreState>((set, get) => ({
     await get().select(created.id)
     await rpc.call('conversations.send', { id: created.id, text })
     return created.id
+  },
+
+  createTask: async (projectPaths, text) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const primary = projectPaths[0]
+    if (!primary) throw new Error('缺少项目路径')
+    const title = (text.split(/\r?\n/)[0] ?? '').trim().slice(0, 80) || '新任务'
+    const task = await rpc.call('tasks.create', {
+      title,
+      details: text,
+      repos: [primary],
+      agent: 'claude',
+      launch: { permissionMode: 'ask' }
+    })
+    const started = await rpc.call('tasks.start', { id: task.id, allowBypass: false, permissionMode: 'ask' })
+    const conversationId = started.conversationId
+    if (!conversationId) throw new Error('任务没有创建会话')
+    const conversation = await rpc.call('conversations.get', { id: conversationId })
+    set((state) => ({
+      conversations: [conversation, ...state.conversations.filter((each) => each.id !== conversation.id)],
+      recentProjects: state.recentProjects.includes(primary) ? state.recentProjects : [primary, ...state.recentProjects]
+    }))
+    await get().select(conversationId)
+    return conversationId
   },
 
   select: async (id) => {
