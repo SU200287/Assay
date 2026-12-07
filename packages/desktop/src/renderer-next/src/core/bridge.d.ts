@@ -6,6 +6,8 @@ declare global {
   interface Window {
     antumi?: {
       getCoreEndpoint?: () => Promise<unknown>
+      browserShow?: (tabId: string | null) => Promise<unknown>
+      browserBounds?: (bounds: { x: number; y: number; width: number; height: number }) => void
     }
   }
 }
