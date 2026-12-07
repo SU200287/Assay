@@ -6,6 +6,7 @@ import { Icon } from '../ui/Icon'
 import { Sidebar } from '../sidebar/Sidebar'
 import { Thread } from '../conversation/Thread'
 import { RealThread } from '../conversation/RealThread'
+import { RealDock } from '../dock/RealDock'
 import { useCore } from '../core/core'
 import { Dock } from '../dock/Dock'
 
@@ -170,7 +171,7 @@ export function App() {
     .join(' ')
 
   return (
-    <div className={className} data-view={live ? 'thread' : view}>
+    <div className={className} data-view={live ? 'dock' : view}>
       <Sidebar />
       <main className="main" aria-label="聊天">
         {!draft ? (
@@ -211,7 +212,7 @@ export function App() {
           <Draft />
         )}
       </main>
-      {!draft && !live ? <Dock /> : null}
+      {!draft ? live ? <RealDock /> : <Dock /> : null}
       {toast ? (
         <div className="toast" role="status">
           {toast}

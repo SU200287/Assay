@@ -12,6 +12,7 @@ export type IconName =
   | 'send'
   | 'stop'
   | 'down'
+  | 'refresh'
   | 'spark'
   | 'terminal'
   | 'globe'
@@ -53,6 +54,12 @@ const paths: Record<IconName, ReactNode> = {
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />,
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
+  refresh: (
+    <>
+      <path d="M20 12a8 8 0 1 1-2.3-5.7" />
+      <path d="M20 4v5h-5" />
+    </>
+  ),
   spark: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />,
   terminal: (
     <>
