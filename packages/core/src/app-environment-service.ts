@@ -5,9 +5,9 @@ import type { TerminalService } from './terminal-service'
 import type { AppEnvironment } from '@antumi/protocol'
 
 type Deps = {
-  terminals: TerminalService
-  ports: PortService
-  configs: ProjectConfigStore
+  terminals: Pick<TerminalService, 'list' | 'run' | 'read' | 'stop'>
+  ports: Pick<PortService, 'list'>
+  configs: Pick<ProjectConfigStore, 'info'>
   now?: () => number
   emit: (environment: AppEnvironment) => void
 }
@@ -82,7 +82,15 @@ export class AppEnvironmentService {
 
   private async startNow(conversationId: string, projectPath?: string): Promise<AppEnvironment> {
     const existing = this.environments.get(conversationId)
-    if (existing && (existing.status === 'running' || existing.status === 'starting')) return existing
+    if (existing?.status === 'running') return existing
+    // Recovery leaves an environment `starting` only while its terminal still runs. Once that
+    // terminal is gone or exited, start must launch a new one instead of returning the stale state.
+    if (existing?.status === 'starting') {
+      if (existing.terminalId && (await this.terminalRunning(conversationId, existing.terminalId))) return existing
+      existing.status = 'failed'
+      existing.lastError = existing.lastError ?? 'dev 命令已退出'
+      this.set({ ...existing })
+    }
     const path = projectPath ?? existing?.projectPath
     if (!path) throw new Rejection('environment-no-project', '这个会话没有项目路径')
     const info = await this.deps.configs.info(path)
@@ -134,19 +142,32 @@ export class AppEnvironmentService {
         env.url = pageUrl(urlTemplate, candidate.port)
         env.status = 'running'
         env.lastError = null
-        return this.set({ ...env })
+        return this.commit(env)
       }
       const output = await this.deps.terminals.read(env.conversationId, terminalId, 80).catch(() => null)
       if (output && !output.running) {
         env.status = 'failed'
         env.lastError = output.output.trim().split('\n').slice(-12).join('\n') || 'dev 命令已退出'
-        return this.set({ ...env })
+        return this.commit(env)
       }
       await sleep(POLL_MS)
     }
     env.status = 'failed'
     env.lastError = '等待端口超时；检查 dev 命令是否真的启动了一个服务器'
+    return this.commit(env)
+  }
+
+  // A start may replace the environment a recovery waiter is still polling. Such a waiter must
+  // report what is current rather than overwrite the new environment with its stale one.
+  private commit(env: AppEnvironment): AppEnvironment {
+    const current = this.environments.get(env.conversationId)
+    if (current?.terminalId !== env.terminalId) return current ?? env
     return this.set({ ...env })
+  }
+
+  private async terminalRunning(conversationId: string, terminalId: string): Promise<boolean> {
+    const output = await this.deps.terminals.read(conversationId, terminalId, 40).catch(() => null)
+    return output?.running === true
   }
 
   async stop(conversationId: string): Promise<AppEnvironment> {
