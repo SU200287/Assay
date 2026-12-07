@@ -1,0 +1,23 @@
+# Normalise text to LF in the repository so Windows and macOS checkouts produce the same diffs.
+# Matches .editorconfig; binary assets are declared so Git never rewrites them.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.gz binary
+*.exe binary
+*.dmg binary
+*.node binary
+*.dll binary
+*.so binary
+*.dylib binary

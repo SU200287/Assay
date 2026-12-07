@@ -1,0 +1,17 @@
+Workbench
+Copyright 2026 Workbench contributors
+
+This product includes software developed as Antumi
+(https://github.com/flyhero/antumi), Copyright the Antumi contributors,
+licensed under the Apache License, Version 2.0.
+
+Workbench is an independent derivative. It is not affiliated with, endorsed
+by, or maintained by the Antumi project, and it does not use Antumi's name or
+branding as its own identity.
+
+Modifications include, but are not limited to: removal of features outside
+Workbench's scope, a new application shell and interface, and an added
+turn-level evidence and acceptance model.
+
+The full text of the Apache License, Version 2.0 is in LICENSE.
+Third-party components and their licenses are listed in THIRD-PARTY-NOTICES.md.
