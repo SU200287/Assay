@@ -136,7 +136,7 @@ packages/desktop/src/renderer-next/     新壳，独立入口（单独 vite root
 
 术语统一：线程（Thread）、轮次（Turn）、证据（Evidence）、检查（Check）、验收（Acceptance）。
 
-> 差异化不在补齐 Orca/T3 Code 的执行层功能，而在把「验收」做成产品对象：验收标准、证据绑定、退回记忆、独立复核。完整设计见 `design/2026-12-07-acceptance-first.md`；终端、浏览器、子执行只作为证据来源复用。
+> 差异化不在补齐 Orca/T3 Code 的执行层功能，而在让 Agent 在真实运行的项目里闭环工作：共享 Environment、语义化浏览器/终端工具、人可接管、Turn Trace。验收是这条闭环的结果层，不是架构中心。完整设计见 `design/2026-12-07-agent-native-environment.md`。
 
 ## 3. 模块迁移表
 
