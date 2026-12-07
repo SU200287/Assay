@@ -16,6 +16,7 @@ import { RealThread } from '../conversation/RealThread'
 import { RealDock } from '../dock/RealDock'
 import { useCore, pickProjectFolder } from '../core/core'
 import { Dock } from '../dock/Dock'
+import { Welcome } from './Welcome'
 
 const chapters = [
   { label: '定位', target: 'turn-1' },
@@ -269,6 +270,7 @@ export function App() {
   const clearToast = useShell((state) => state.clearToast)
   const notify = useShell((state) => state.notify)
   const [dockHidden, setDockHidden] = useState(false)
+  const [headMenu, setHeadMenu] = useState(false)
   const coreStatus = useCore((state) => state.status)
   const coreConversations = useCore((state) => state.conversations)
   const coreActiveId = useCore((state) => state.activeId)
@@ -276,6 +278,7 @@ export function App() {
   const selectCore = useCore((state) => state.select)
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
   const live = Boolean(active)
+  const empty = coreStatus === 'connected' && !active && !draft
   const title = active?.title ?? thread.title
   const agent = active ? agentDescriptor(active.agent).label : thread.agent
   const stateText = active
@@ -295,6 +298,40 @@ export function App() {
   useEffect(() => {
     void useCore.getState().connect()
   }, [])
+
+  const renameActive = async () => {
+    if (!active) return
+    setHeadMenu(false)
+    const title = window.prompt('重命名聊天', active.title)?.trim()
+    if (!title || title === active.title) return
+    if (title.length > 200) {
+      notify('标题不能超过 200 个字符')
+      return
+    }
+    try {
+      await useCore.getState().renameConversation(active.id, title)
+    } catch (error) {
+      notify(`重命名失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const deleteActive = async () => {
+    if (!active) return
+    setHeadMenu(false)
+    if (!window.confirm(`删除「${active.title}」？聊天记录会删除；正在运行的 Agent 会被停止。`)) return
+    try {
+      await useCore.getState().deleteConversation(active.id)
+      const next = useCore.getState().conversations[0]
+      if (next) {
+        useShell.getState().openChat(next.id)
+        await useCore.getState().select(next.id)
+      } else {
+        useShell.getState().openDraft()
+      }
+    } catch (error) {
+      notify(`删除失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   useEffect(() => {
     const root = document.documentElement
@@ -327,10 +364,12 @@ export function App() {
     .join(' ')
 
   return (
-    <div className={className} data-view={live ? 'dock' : view}>
+    <div className={className} data-view={empty ? 'thread' : live ? 'dock' : view}>
       <Sidebar />
       <main className="main" aria-label="聊天">
-        {!draft ? (
+        {empty ? (
+          <Welcome />
+        ) : !draft ? (
           <>
             <header className="thread-head">
               <span className="crumb">{projectName} /</span>
@@ -347,9 +386,31 @@ export function App() {
                 {stateText}
               </span>
               <div className="head-right">
-                <button type="button" className="icon-btn" title="聊天操作" aria-label="聊天操作" onClick={() => notify('聊天操作（下一步接入）')}>
-                  <Icon name="dots" size={15} />
-                </button>
+                {active ? (
+                  <div className="head-menu-wrap">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="聊天操作"
+                      aria-label="聊天操作"
+                      aria-haspopup="menu"
+                      aria-expanded={headMenu}
+                      onClick={() => setHeadMenu((open) => !open)}
+                    >
+                      <Icon name="dots" size={15} />
+                    </button>
+                    {headMenu ? (
+                      <div className="chat-menu head-menu" role="menu">
+                        <button type="button" role="menuitem" onClick={() => void renameActive()}>
+                          重命名
+                        </button>
+                        <button type="button" role="menuitem" className="danger" onClick={() => void deleteActive()}>
+                          删除
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   className="icon-btn"
@@ -368,7 +429,7 @@ export function App() {
           <Draft />
         )}
       </main>
-      {!draft ? live ? <RealDock /> : <Dock /> : null}
+      {!draft && !empty ? live ? <RealDock /> : <Dock /> : null}
       {handoff && handoff.handoff.state !== 'done' ? (
         <div className="handoff-callout" role="status">
           <strong>需要你填写</strong>

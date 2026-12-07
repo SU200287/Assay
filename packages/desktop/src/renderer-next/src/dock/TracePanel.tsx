@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { ChatItem } from '@antumi/protocol'
 import { AttachmentImage } from '../ui/AttachmentImage'
+import { toolIcon, toolLabel, toolStatusLabel } from '../ui/tool-label'
+import { Icon } from '../ui/Icon'
 
 function time(at: number): string {
   return new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -69,9 +71,12 @@ export function TracePanel({ items }: { items: ChatItem[] }) {
           {tools.map((tool) => (
             <div className={`trace-row${tool.status === 'failed' ? ' failed' : ''}`} key={`${tool.stageId}:${tool.id}`}>
               <span className="trace-time mono">{time(tool.at)}</span>
-              <span className="trace-tool mono">{tool.name.replace(/^mcp__antumi__/, '')}</span>
+              <span className="trace-tool" title={tool.name}>
+                <Icon name={toolIcon(tool.name)} size={11} />
+                {toolLabel(tool.name)}
+              </span>
               <span className="trace-title">{tool.title || tool.description || ''}</span>
-              <span className={`status ${tool.status === 'failed' ? 'bad' : tool.status === 'running' ? 'warn' : 'ok'}`}>{tool.status}</span>
+              <span className={`status ${tool.status === 'failed' ? 'bad' : tool.status === 'running' ? 'warn' : 'ok'}`}>{toolStatusLabel(tool.status)}</span>
               {tool.images?.length ? (
                 <div className="trace-shots">
                   {tool.images.map((image) => (

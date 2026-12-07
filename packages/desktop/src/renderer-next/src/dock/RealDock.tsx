@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { ChangedFile, ChatItem, Commit, ProjectHead, Task, TaskCheck } from '@antumi/protocol'
+import type { ChangedFile, ChatItem, Commit, ProjectBranches, ProjectHead, Task, TaskCheck } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { TerminalPanel } from './TerminalPanel'
 import { BrowserPanel } from './BrowserPanel'
 import { AgentPanel } from './AgentPanel'
+import { toolIcon, toolLabel, toolStatusLabel } from '../ui/tool-label'
 import { TracePanel } from './TracePanel'
 import { ExplorerPanel } from './ExplorerPanel'
 import { Icon } from '../ui/Icon'
@@ -37,11 +38,12 @@ const checkLabel: Record<string, string> = {
 
 function ToolRow({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
   return (
-    <div className="real-tool">
-      <span className="mono">{item.name}</span>
+    <div className="real-tool" title={item.name}>
+      <Icon name={toolIcon(item.name)} size={12} />
+      <span className="tool-name">{toolLabel(item.name)}</span>
       <span className="real-text">{item.title}</span>
       <span className={`status ${item.status === 'failed' ? 'bad' : item.status === 'running' ? 'warn' : 'ok'}`}>
-        {item.status}
+        {toolStatusLabel(item.status)}
       </span>
     </div>
   )
@@ -56,6 +58,8 @@ export function RealDock() {
   const [tab, setTab] = useState<Tab>('turn')
   const [changes, setChanges] = useState<ChangeFolder[] | null>(null)
   const [branches, setBranches] = useState<ProjectHead[] | null>(null)
+  const [branchOptions, setBranchOptions] = useState<ProjectBranches[] | null>(null)
+  const [branchChoice, setBranchChoice] = useState('')
   const [checks, setChecks] = useState<TaskCheck[] | null>(null)
   const [task, setTask] = useState<Task | null>(null)
   const [redoReason, setRedoReason] = useState('')
@@ -87,11 +91,12 @@ export function RealDock() {
     if (!rpc || !activeId) return
     setLoading(true)
     const taskId = conversation?.taskId
-    const [rawChanges, nextBranches] = await Promise.all([
+    const [rawChanges, nextBranches, nextBranchOptions] = await Promise.all([
       taskId
         ? rpc.call('tasks.changes', { id: taskId }).catch(() => null)
         : rpc.call('conversations.changes', { id: activeId }).catch(() => null),
-      rpc.call('conversations.branches', { id: activeId }).catch(() => null)
+      rpc.call('conversations.branches', { id: activeId }).catch(() => null),
+      rpc.call('conversations.branchOptions', { id: activeId }).catch(() => null)
     ])
     const nextChanges = rawChanges?.map((folder) => ({ ...folder, commits: folder.commits ?? [] })) ?? null
     const [nextChecks, nextTask] = taskId
@@ -102,6 +107,7 @@ export function RealDock() {
       : [null, null]
     setChanges(nextChanges)
     setBranches(nextBranches)
+    setBranchOptions(nextBranchOptions)
     setChecks(nextChecks)
     setTask(nextTask)
     setLoading(false)
@@ -117,6 +123,8 @@ export function RealDock() {
     setRedoReason('')
     setCommitMessage('')
     setGitError(null)
+    setBranchChoice('')
+    setBranchOptions(null)
     void reload()
   }, [reload])
 
@@ -157,6 +165,28 @@ export function RealDock() {
       setTask(next)
       setRedoReason('')
       await reload()
+    }
+  }
+
+  useEffect(() => {
+    const project = branchOptions?.[0]
+    if (!project) return
+    const currentRef = project.refs.find((ref) => ref === `refs/heads/${project.branch}`) ?? project.refs[0] ?? ''
+    setBranchChoice((choice) => (choice && project.refs.includes(choice) ? choice : currentRef))
+  }, [branchOptions])
+
+  const switchBranch = async () => {
+    const project = branchOptions?.[0]
+    if (!rpc || !activeId || !project || !branchChoice) return
+    setGitBusy(true)
+    setGitError(null)
+    try {
+      await rpc.call('conversations.switchBranch', { id: activeId, project: project.path, ref: branchChoice })
+      await reload()
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setGitBusy(false)
     }
   }
 
@@ -398,6 +428,29 @@ export function RealDock() {
             ) : (
               <div className="note">{loading ? '正在读取分支…' : '没有 Git 信息。'}</div>
             )}
+            {branchOptions?.[0]?.git ? (
+              <div>
+                <div className="section-label">分支</div>
+                <div className="git-branch-row">
+                  <select
+                    className="real-input"
+                    value={branchChoice}
+                    onChange={(event) => setBranchChoice(event.target.value)}
+                    aria-label="切换分支"
+                    disabled={gitBusy}
+                  >
+                    {branchOptions[0].refs.map((ref) => (
+                      <option key={ref} value={ref}>
+                        {ref.replace(/^refs\/(heads|remotes)\//, '')}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn" disabled={gitBusy || !branchChoice || branchChoice === `refs/heads/${branchOptions[0].branch}`} onClick={() => void switchBranch()}>
+                    切换
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <div>
               <div className="section-label">提交与推送</div>
               <input

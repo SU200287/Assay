@@ -3,6 +3,8 @@ import { agentDescriptor, CHAT_PERMISSION_MODES, type AppEnvironment, type ChatI
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 import { AttachmentImage } from '../ui/AttachmentImage'
+import { Markdown } from '../ui/Markdown'
+import { toolIcon, toolLabel, toolStatusLabel } from '../ui/tool-label'
 import { useShell } from '../app/store'
 import { RunConfigEditor } from './RunConfigEditor'
 import { ComposerImages, IMAGE_ACCEPT, imageFilesOf, uploadImages, useComposerImages } from './ComposerImages'
@@ -240,25 +242,32 @@ function QuestionCards({ item }: { item: QuestionItem }) {
 
 function ItemView({ item }: { item: ChatItem }) {
   if (item.kind === 'user') return <div className="msg-user">{item.text}</div>
-  if (item.kind === 'assistant') return <div className="reply real-reply">{item.text}</div>
+  if (item.kind === 'assistant') return <div className="reply real-reply markdown"><Markdown text={item.text} /></div>
   if (item.kind === 'reasoning') {
     return (
-      <div className="real-line">
-        <span className="mono dim">思考</span>
-        <span className="real-text">{item.text.slice(0, 200)}</span>
-      </div>
+      <details className="real-reasoning">
+        <summary>{item.streaming ? '正在思考…' : '思考'}</summary>
+        <div>{item.text}</div>
+      </details>
     )
   }
   if (item.kind === 'tool') {
     return (
       <div className="real-tool-wrap">
-        <div className="real-tool">
-          <span className="mono">{item.name}</span>
+        <div className="real-tool" title={item.name}>
+          <Icon name={toolIcon(item.name)} size={12} />
+          <span className="tool-name">{toolLabel(item.name)}</span>
           <span className="real-text">{item.title}</span>
           <span className={`status ${item.status === 'failed' ? 'bad' : item.status === 'running' ? 'warn' : 'ok'}`}>
-            {item.status}
+            {toolStatusLabel(item.status)}
           </span>
         </div>
+        {item.output && item.status !== 'running' ? (
+          <details className="tool-output">
+            <summary>输出</summary>
+            <pre>{item.output}</pre>
+          </details>
+        ) : null}
         {item.images?.map((image) => (
           <AttachmentImage key={image.id} id={image.id} alt={item.title} />
         ))}
@@ -272,7 +281,9 @@ function ItemView({ item }: { item: ChatItem }) {
   if (item.kind === 'turn') {
     return (
       <div className="real-turn">
-        <span className="mono">{item.state}</span>
+        <span className="mono">
+          {item.state === 'completed' ? '本轮完成' : item.state === 'failed' ? '本轮失败' : '本轮中断'}
+        </span>
       </div>
     )
   }
@@ -303,6 +314,9 @@ export function RealThread() {
   const fileInput = useRef<HTMLInputElement>(null)
   const { images, addFiles, remove: removeImage, clear: clearImages } = useComposerImages(notify)
   const scroll = useRef<HTMLDivElement>(null)
+  const column = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
+  const lastHeight = useRef(0)
   const items = activeId ? (itemsByConversation[activeId] ?? []) : []
   const hasEarlier = Boolean(activeId && pages[activeId]?.before)
   const conversation = conversations.find((each) => each.id === activeId)
@@ -425,7 +439,17 @@ export function RealThread() {
     Boolean(conversation?.starting) ||
     items.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
 
-  const toBottom = () => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
+  const pinToBottom = (smooth = false) => {
+    const element = scroll.current
+    if (!element) return
+    element.scrollTo({ top: element.scrollHeight, ...(smooth ? { behavior: 'smooth' as const } : {}) })
+    lastHeight.current = element.scrollHeight
+  }
+
+  const toBottom = () => {
+    stickToBottom.current = true
+    pinToBottom(true)
+  }
   const take = () => {
     if (sendingRef.current) return
     const draft = text
@@ -457,10 +481,45 @@ export function RealThread() {
     })()
   }
 
+  useEffect(() => {
+    stickToBottom.current = true
+    pinToBottom()
+  }, [activeId])
+
+  // Images and markdown arrive after the first scroll; keep the bottom while the user stays there.
+  useEffect(() => {
+    const content = column.current
+    if (!content) return
+    const observer = new ResizeObserver(() => {
+      if (stickToBottom.current) pinToBottom()
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (stickToBottom.current) pinToBottom()
+  }, [items.length, activeId])
+
   return (
     <>
-      <div className="thread-scroll" ref={scroll}>
-        <div className="column">
+      <div
+        className="thread-scroll"
+        ref={scroll}
+        onWheel={(event) => {
+          const element = scroll.current
+          if (!element) return
+          const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+          // Wheel up means the user wants to read older content; wheel back down near the end re-pins.
+          if (event.deltaY < 0) stickToBottom.current = false
+          else if (nearBottom) stickToBottom.current = true
+        }}
+        onTouchMove={() => {
+          const element = scroll.current
+          if (element) stickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
+        }}
+      >
+        <div className="column" ref={column}>
           {hasEarlier ? (
             <button type="button" className="load-earlier" onClick={() => void loadEarlier()}>
               加载更早的消息

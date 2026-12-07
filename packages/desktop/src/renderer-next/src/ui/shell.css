@@ -625,3 +625,31 @@ kbd {
 .trace-stage select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text-2); font: inherit; font-size: 10.5px; padding: 4px 6px; }
 
 .chat-snippet { display: block; margin-top: 2px; color: var(--text-3); font-size: 10px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.side-empty { margin: 10px 6px; padding: 12px 10px; border: 1px dashed var(--border-2); border-radius: 7px; color: var(--text-3); font-size: 11px; line-height: 1.6; text-align: center; }
+
+.real-reasoning { color: var(--text-3); font-size: 11px; }
+.real-reasoning summary { cursor: pointer; width: max-content; padding: 1px 0; color: var(--text-3); }
+.real-reasoning summary:hover { color: var(--text-2); }
+.real-reasoning > div { margin: 4px 0 2px 14px; padding-left: 9px; border-left: 2px solid var(--border); color: var(--text-3); font-size: 10.5px; line-height: 1.6; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.tool-name { color: var(--text-2); font-size: 10.5px; font-weight: 500; flex: none; }
+.trace-tool { display: inline-flex; align-items: center; gap: 3px; }
+
+.head-menu-wrap { position: relative; }
+.head-menu { position: absolute; right: 0; top: 28px; z-index: 12; min-width: 120px; background: var(--surface); border: 1px solid var(--border-2); border-radius: 6px; box-shadow: var(--shadow-float); padding: 3px; }
+
+/* Compact tool chips: a long run of calls should read as a list, not a wall of cards. */
+.real-tool { display: inline-flex; align-self: flex-start; width: auto; max-width: 100%; gap: 6px; padding: 3px 7px; border: 0; border-radius: 5px; background: var(--fill); color: var(--text-3); font-size: 10.5px; }
+.real-tool .tool-name { color: var(--text-2); }
+.real-tool svg { color: var(--text-3); }
+.real-tool-wrap { align-items: flex-start; gap: 4px; }
+.real-tool-wrap .tool-shot { max-height: 300px; }
+
+.tool-output { max-width: 100%; color: var(--text-3); font-size: 10.5px; }
+.tool-output summary { cursor: pointer; width: max-content; }
+.tool-output summary:hover { color: var(--text-2); }
+.tool-output pre { margin: 4px 0 0; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 5px; background: var(--code-bg); padding: 7px 9px; font-family: var(--mono); font-size: 10px; line-height: 1.55; white-space: pre-wrap; }
+
+.git-branch-row { display: flex; gap: 6px; align-items: center; }
+.git-branch-row .real-input { flex: 1; min-width: 0; }
+.git-branch-row .btn { flex: none; }

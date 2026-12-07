@@ -1,4 +1,4 @@
-import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
+import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
@@ -14,6 +14,7 @@ type CoreState = {
   error: string | null
   rpc: RpcConnection | null
   conversations: Conversation[]
+  tasks: Task[]
   recentProjects: string[]
   itemsByConversation: Record<string, ChatItem[]>
   // Each chat page's token for the items before it, and whether the page was truncated.
@@ -73,6 +74,7 @@ export const useCore = create<CoreState>((set, get) => ({
   error: null,
   rpc: null,
   conversations: [],
+  tasks: [],
   recentProjects: [],
   itemsByConversation: {},
   pages: {},
@@ -99,6 +101,12 @@ export const useCore = create<CoreState>((set, get) => ({
           else conversations[index] = conversation
           return { conversations }
         })
+      })
+      rpc.on('tasks.changed', ({ task }) => {
+        set((state) => ({ tasks: [task, ...state.tasks.filter((each) => each.id !== task.id)] }))
+      })
+      rpc.on('tasks.deleted', ({ id }) => {
+        set((state) => ({ tasks: state.tasks.filter((each) => each.id !== id) }))
       })
       rpc.on('conversations.deleted', ({ id }) => {
         set((state) => ({ conversations: state.conversations.filter((each) => each.id !== id) }))
@@ -130,11 +138,12 @@ export const useCore = create<CoreState>((set, get) => ({
         })
       })
 
-      const [conversations, recentProjects] = await Promise.all([
+      const [conversations, tasks, recentProjects] = await Promise.all([
         rpc.call('conversations.list', { includeTasks: true, includeDelegates: false }),
+        rpc.call('tasks.list', {}).catch(() => []),
         rpc.call('projects.recent', {}).catch(() => [])
       ])
-      set({ status: 'connected', rpc, conversations, recentProjects, activeId: null })
+      set({ status: 'connected', rpc, conversations, tasks, recentProjects, activeId: null })
       const first = conversations[0]
       if (first) await get().select(first.id)
     }
@@ -210,6 +219,7 @@ export const useCore = create<CoreState>((set, get) => ({
     const conversation = await rpc.call('conversations.get', { id: conversationId })
     set((state) => ({
       conversations: [conversation, ...state.conversations.filter((each) => each.id !== conversation.id)],
+      tasks: [started, ...state.tasks.filter((each) => each.id !== started.id)],
       recentProjects: state.recentProjects.includes(primary) ? state.recentProjects : [primary, ...state.recentProjects]
     }))
     await get().select(conversationId)
@@ -327,7 +337,15 @@ export type RealChat = {
 
 const colors = ['var(--accent)', 'var(--project-blue, #2878d4)', 'var(--project-green, #208654)']
 
-export function groupConversations(conversations: Conversation[]): ProjectGroup[] {
+const taskStatus: Record<string, string> = {
+  pending: '待开始',
+  running: '进行中',
+  review: '待验收',
+  done: '已完成',
+  abandoned: '已放弃'
+}
+
+export function groupConversations(conversations: Conversation[], tasks: Task[] = []): ProjectGroup[] {
   const groups = new Map<string, ProjectGroup>()
   for (const conversation of conversations) {
     const path = conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
@@ -338,13 +356,14 @@ export function groupConversations(conversations: Conversation[]): ProjectGroup[
       color: colors[groups.size % colors.length] ?? 'var(--accent)',
       chats: []
     }
+    const task = conversation.taskId ? tasks.find((each) => each.id === conversation.taskId) : undefined
     group.chats.push({
       id: conversation.id,
       title: conversation.title,
       projectId: path,
       agent: agentDescriptor(conversation.agent).label,
-      state: conversation.starting ? 'run' : conversation.lastTurn?.state === 'completed' ? 'ok' : conversation.lastTurn ? 'wait' : 'idle',
-      meta: conversation.taskId ? '任务' : '聊天'
+      state: task?.status === 'review' ? 'wait' : task?.status === 'running' || conversation.starting ? 'run' : conversation.lastTurn?.state === 'completed' ? 'ok' : conversation.lastTurn ? 'wait' : 'idle',
+      meta: task ? `任务 · ${taskStatus[task.status] ?? task.status}` : '聊天'
     })
     groups.set(path, group)
   }

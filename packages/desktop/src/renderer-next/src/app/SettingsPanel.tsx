@@ -20,6 +20,7 @@ export function SettingsPanel({ rpc, onClose }: { rpc: RpcConnection; onClose: (
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
 
   const load = async (refresh = false) => {
     setLoading(true)
@@ -57,6 +58,21 @@ export function SettingsPanel({ rpc, onClose }: { rpc: RpcConnection; onClose: (
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setInstalling(null)
+    }
+  }
+
+  const openTerminal = async (agent: (typeof AGENT_KINDS)[number]) => {
+    setOpening(agent)
+    try {
+      await rpc.call('terminals.open', {
+        command: agentDescriptor(agent).cli,
+        title: `${agentDescriptor(agent).label} 登录`
+      })
+      notify(`已在终端打开 ${agentDescriptor(agent).label}；在终端里完成登录`)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setOpening(null)
     }
   }
 
@@ -116,7 +132,17 @@ export function SettingsPanel({ rpc, onClose }: { rpc: RpcConnection; onClose: (
                       <button type="button" className="btn small" disabled={installing !== null} onClick={() => void install(agent)}>
                         {installing === agent ? '启动中…' : '安装'}
                       </button>
-                    ) : null}
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn ghost small"
+                        disabled={opening !== null}
+                        title="在终端里运行 CLI，完成登录或检查"
+                        onClick={() => void openTerminal(agent)}
+                      >
+                        {opening === agent ? '打开中…' : '终端'}
+                      </button>
+                    )}
                   </div>
                 </div>
               )

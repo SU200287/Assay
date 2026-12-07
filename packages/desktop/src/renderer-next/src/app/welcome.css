@@ -1,0 +1,19 @@
+.welcome { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 40px 24px; overflow: auto; }
+.welcome-inner { width: min(640px, 100%); display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.welcome-mark { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-bg); color: var(--accent); }
+.welcome h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -0.03em; font-weight: 600; text-wrap: balance; }
+.welcome-lede { margin: 0; max-width: 54ch; color: var(--text-2); font-size: 13px; line-height: 1.65; }
+.welcome-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0; }
+.welcome-actions .btn { padding: 7px 14px; }
+.welcome-recent { width: 100%; display: flex; flex-direction: column; gap: 7px; margin-top: 4px; }
+.welcome-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.welcome-project { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 9px 11px; text-align: left; color: var(--text-2); }
+.welcome-project:hover { border-color: var(--accent); color: var(--text); }
+.welcome-project > span { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; }
+.welcome-project small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
+.welcome-hint { color: var(--text-3); font-size: 10.5px; margin-top: 4px; }
+.welcome-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; margin: 6px 0 2px; }
+.welcome-feature { display: flex; flex-direction: column; gap: 4px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+.welcome-feature svg { color: var(--accent); }
+.welcome-feature strong { color: var(--text); font-size: 11.5px; font-weight: 600; }
+@media (max-width: 720px) { .welcome-features { grid-template-columns: 1fr; } }

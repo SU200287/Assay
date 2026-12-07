@@ -27,14 +27,28 @@ export function Sidebar() {
   const [picking, setPicking] = useState(false)
   const coreStatus = useCore((state) => state.status)
   const coreConversations = useCore((state) => state.conversations)
+  const tasks = useCore((state) => state.tasks)
   const rpc = useCore((state) => state.rpc)
   const coreActiveId = useCore((state) => state.activeId)
   const selectCore = useCore((state) => state.select)
   const rememberProject = useCore((state) => state.rememberProject)
+  const recentProjects = useCore((state) => state.recentProjects)
   const renameConversation = useCore((state) => state.renameConversation)
   const deleteConversation = useCore((state) => state.deleteConversation)
-  const real = coreStatus === 'connected' && coreConversations.length > 0
-  const source = real ? groupConversations(coreConversations) : projects
+  const real = coreStatus === 'connected'
+  // Connected: only real projects. Also show remembered folders that have no conversation yet.
+  const realProjects = groupConversations(coreConversations, tasks)
+  for (const path of recentProjects) {
+    if (!realProjects.some((project) => project.id === path)) {
+      realProjects.push({
+        id: path,
+        name: shortProjectName(path),
+        color: 'var(--text-3)',
+        chats: []
+      })
+    }
+  }
+  const source = real ? realProjects : projects
   const shownActiveId = real ? coreActiveId : activeChatId
   const conversationById = new Map(coreConversations.map((conversation) => [conversation.id, conversation]))
 
@@ -234,7 +248,10 @@ export function Sidebar() {
                 className="p-add"
                 title="在此项目新建聊天"
                 aria-label={`在${project.name}新建聊天`}
-                onClick={() => notify(`在「${project.name}」新建聊天（下一步接入）`)}
+                onClick={() => {
+                  setDraftProject(project.id)
+                  openDraft()
+                }}
               >
                 <Icon name="plus" size={12} />
               </button>
@@ -291,6 +308,9 @@ export function Sidebar() {
             </div>
           </section>
         ))}
+        {real && shown.length === 0 ? (
+          <div className="side-empty">还没有项目。点右上角的 + 选择一个文件夹。</div>
+        ) : null}
       </div>
 
       <div className="side-foot">
