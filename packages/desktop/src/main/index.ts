@@ -338,7 +338,17 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
     }
     return { action: 'deny' }
   })
-  if (process.env.ELECTRON_RENDERER_URL) {
+  // The new shell is the app now. --legacy-shell (or WORKBENCH_SHELL=legacy) opens the old
+  // renderer while it is still in the tree; without a built shell the old one loads as well. In
+  // dev the shell can be served by its own Vite entry through WORKBENCH_NEXT_URL.
+  const legacyShell = process.env.WORKBENCH_SHELL === 'legacy' || process.argv.includes('--legacy-shell')
+  const nextEntry = join(__dirname, '../renderer-next/index.html')
+  const nextUrl = process.env.WORKBENCH_NEXT_URL
+  const nextShell = !legacyShell && (Boolean(nextUrl) || existsSync(nextEntry))
+  if (nextShell) {
+    if (nextUrl) void win.loadURL(hash ? `${nextUrl}#${hash}` : nextUrl)
+    else void win.loadFile(nextEntry, hash ? { hash } : {})
+  } else if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(hash ? `${process.env.ELECTRON_RENDERER_URL}#${hash}` : process.env.ELECTRON_RENDERER_URL)
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})

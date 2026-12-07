@@ -50,15 +50,15 @@ export const useCore = create<CoreState>((set, get) => ({
   activeId: null,
 
   connect: async () => {
-    const existing = get().rpc
-    if (existing) return
+    if (get().rpc || get().status === 'connecting') return
     set({ status: 'connecting', error: null })
-    try {
-      const endpoint = await resolveEndpoint()
-      if (!endpoint) {
-        set({ status: 'demo' })
-        return
-      }
+
+    // Electron can open the window before core has written its endpoint. Retry while the bridge is
+    // present; in a plain browser a missing ?port=&token= is final.
+    const bridged = Boolean(window.antumi?.getCoreEndpoint)
+    const attempts = bridged ? 60 : 1
+
+    const open = async (endpoint: CoreEndpoint) => {
       const rpc = await connectRpc(coreUrl(endpoint))
 
       rpc.on('conversations.changed', ({ conversation }) => {
@@ -101,8 +101,28 @@ export const useCore = create<CoreState>((set, get) => ({
       set({ status: 'connected', rpc, conversations, activeId: null })
       const first = conversations[0]
       if (first) await get().select(first.id)
-    } catch (error) {
-      set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+    }
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const endpoint = await resolveEndpoint().catch(() => null)
+      if (!endpoint) {
+        if (attempt < attempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          continue
+        }
+        set({ status: 'demo' })
+        return
+      }
+      try {
+        await open(endpoint)
+        return
+      } catch (error) {
+        if (attempt < attempts - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          continue
+        }
+        set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+      }
     }
   },
 
