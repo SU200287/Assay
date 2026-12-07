@@ -172,6 +172,24 @@ describe('BrowserService', () => {
     await expect(service.click(CONV_A, opened.tab.id, { ref: 'e1' })).resolves.toBeDefined()
   })
 
+  it('resumes when the page says the field has been filled', async () => {
+    const connection = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(connection, CONV_A)
+    const done: string[] = []
+    service.onHandoffDone((_conversationId, handoff) => done.push(handoff.reason))
+    service.requestHandoff(connection, opened.tab.id, {
+      reason: 'input',
+      message: '请填写单据号',
+      resumeWhen: { fieldFilled: '#doc' }
+    })
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+    host.setResumeProbe(true)
+    await until(() => (service.tabOf(opened.tab.id)?.handoff?.state === 'done' ? true : undefined))
+    expect(done).toEqual(['input'])
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
   it('resumes a handoff when the user presses finish, even without a url condition', async () => {
     const connection = fakeConnection()
     const opened = await service.open(CONV_A, 'http://localhost:5173/')

@@ -159,3 +159,33 @@ export async function screenshot(page: Page, params: { fullPage?: boolean; ref?:
   }
   return page.screenshot(options)
 }
+
+export type HandoffProbe = {
+  fieldFilled?: string
+  selector?: string
+  selectorGone?: string
+  text?: string
+}
+
+// Whether the page satisfies a handoff's resume conditions. The script is a string because main's
+// tsconfig has no DOM lib; the browser evaluates it.
+export async function probeHandoff(page: Page, conditions: HandoffProbe): Promise<boolean> {
+  const script = `(() => {
+    const c = ${JSON.stringify(conditions)};
+    try {
+      if (c.fieldFilled) {
+        const field = document.querySelector(c.fieldFilled);
+        const value = field && ('value' in field ? field.value : field.textContent);
+        if (!value || !String(value).trim()) return false;
+      }
+      if (c.selector && !document.querySelector(c.selector)) return false;
+      if (c.selectorGone && document.querySelector(c.selectorGone)) return false;
+      if (c.text && !(document.body && document.body.innerText || '').includes(c.text)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  })()`
+  const result: unknown = await page.evaluate(script).catch(() => false)
+  return result === true
+}

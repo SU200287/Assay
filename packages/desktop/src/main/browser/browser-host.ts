@@ -389,6 +389,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       await registry.get(tabId).attachment.setViewport(viewport)
       return { ok: true }
     },
+    resumeProbe: async ({ tabId, cookie, ...conditions }) => {
+      const tab = registry.get(tabId)
+      registry.touch(tab)
+      const matched = await actions.probeHandoff(tab.page, conditions)
+      if (!matched || !cookie) return { matched }
+      const cookies = await tab.page.context().cookies().catch(() => [])
+      return { matched: cookies.some((each) => each.name === cookie) }
+    },
     snapshot: ({ tabId }) => act(tabId, async () => {}),
     screenshot: async ({ tabId, ...options }) => {
       const tab = registry.get(tabId)

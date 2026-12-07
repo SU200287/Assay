@@ -21,6 +21,7 @@ const handlers: HostHandlers = {
   devtools: unused,
   navigate: unused,
   viewport: unused,
+  resumeProbe: unused,
   snapshot: unused,
   screenshot: unused,
   click: unused,

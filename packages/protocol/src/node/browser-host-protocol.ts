@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { browserActions, BrowserCaptureOptions, BrowserConsole, BrowserNavigateTo, BrowserNavigationOutcome, BrowserPageContext, BrowserScreenshotOptions, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from '../browser'
+import { browserActions, BrowserCaptureOptions, BrowserConsole, BrowserHandoffResume, BrowserNavigateTo, BrowserNavigationOutcome, BrowserPageContext, BrowserScreenshotOptions, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from '../browser'
 import { BrowserDownload, BrowserDownloadAction, MAX_BROWSER_UPLOAD_BYTES, SnapshotRef } from '../browser'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from '../plugin-browser'
 
@@ -46,6 +46,9 @@ export const browserHostMethods = {
   // Holds the tab at a size, or lets it follow the panel again (null).
   viewport: { params: TabRef.extend({ viewport: BrowserViewport.nullable() }), result: Ok },
   snapshot: { params: TabRef, result: ActionResult },
+  // Whether the page now satisfies a handoff's resume conditions: a field has a value, an element
+  // appeared or went, text is visible, a cookie is set. All given conditions must hold.
+  resumeProbe: { params: TabRef.extend(BrowserHandoffResume.omit({ urlIncludes: true }).shape), result: z.object({ matched: z.boolean() }) },
   // A JPEG of the viewport (or the page, or one element), base64; core reads its size as it stores it.
   screenshot: { params: TabRef.extend(BrowserScreenshotOptions.shape), result: z.object({ tab: HostTab, jpeg: z.string() }) },
   click: { params: TabRef.extend(browserActions.click.shape), result: ActionResult },

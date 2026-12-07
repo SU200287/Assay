@@ -100,6 +100,7 @@ export class BrowserService {
   private readonly held = new Set<string>()
   private readonly acting = new Set<string>()
   private readonly handoffs = new Map<string, BrowserHandoff>()
+  private readonly probes = new Map<string, NodeJS.Timeout>()
   private handoffDone: ((conversationId: string, handoff: BrowserHandoff) => void) | null = null
   private readonly userBusy = new Set<string>()
   private sites: SiteAllowance | null = null
@@ -236,6 +237,7 @@ export class BrowserService {
     this.tabs = new Map(tabs.map((tab) => [tab.id, tab]))
     for (const id of gone) {
       this.stopDriving(id)
+      this.stopProbe(id)
       this.handoffs.delete(id)
     }
     // A URL condition is cheap and reliable; other conditions wait for the user's button.
@@ -398,6 +400,7 @@ export class BrowserService {
     this.markDriving(tabId)
     this.tabChanged(tabId)
     this.emit({ type: 'handoff', conversationId: tab.conversationId, tab: this.describe(tab), handoff })
+    this.startProbe(tabId)
     return this.describe(tab)
   }
 
@@ -407,6 +410,7 @@ export class BrowserService {
   }
 
   private completeHandoff(tab: HostTab): BrowserTab {
+    this.stopProbe(tab.id)
     const handoff = this.handoffs.get(tab.id)
     if (!handoff) throw new Rejection('browser-no-handoff', '这个标签页没有等待用户填写')
     const done: BrowserHandoff = { ...handoff, state: 'done', resumedAt: this.now() }
@@ -709,6 +713,38 @@ export class BrowserService {
 
   private navigation(result: { tab: HostTab; outcome: BrowserNavigation['outcome']; snapshot: string | null }): BrowserNavigation {
     return { tab: this.describe(result.tab), outcome: result.outcome, snapshot: result.snapshot === null ? null : clip(result.snapshot, MAX_SNAPSHOT_CHARS) }
+  }
+
+  // A condition on the page itself cannot be seen from the host's tab list; ask the page once a
+  // second while the handoff waits. URL conditions stay in setTabs, where they cost nothing.
+  private startProbe(tabId: string): void {
+    this.stopProbe(tabId)
+    const handoff = this.handoffs.get(tabId)
+    const when = handoff?.resumeWhen
+    if (!when || !(when.fieldFilled || when.selector || when.selectorGone || when.text || when.cookie)) return
+    const { urlIncludes: _url, ...probe } = when
+    const timer = setInterval(() => {
+      const current = this.handoffs.get(tabId)
+      const tab = this.tabs.get(tabId)
+      if (!current || current.state === 'done' || !tab) {
+        this.stopProbe(tabId)
+        return
+      }
+      void this.ensureLink()
+        .then((link) => link.request('resumeProbe', { tabId, ...probe }))
+        .then(({ matched }) => {
+          if (matched && this.handoffs.get(tabId)?.state !== 'done') this.completeHandoff(tab)
+        })
+        .catch(() => {})
+    }, 1000)
+    timer.unref()
+    this.probes.set(tabId, timer)
+  }
+
+  private stopProbe(tabId: string): void {
+    const timer = this.probes.get(tabId)
+    if (timer) clearInterval(timer)
+    this.probes.delete(tabId)
   }
 
   private describe(tab: HostTab): BrowserTab {

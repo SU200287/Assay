@@ -17,6 +17,7 @@ export function fakeBrowserHost() {
   const eventListeners = new Set<(event: BrowserHostEvent) => void>()
   const closeListeners = new Set<() => void>()
   let closed = false
+  let resumeProbe = false
 
   const emit = (event: BrowserHostEvent) => eventListeners.forEach((listener) => listener(event))
   const tabsEvent = () => emit({ event: 'tabs', tabs: [...tabs.values()] })
@@ -96,6 +97,7 @@ export function fakeBrowserHost() {
       tabsEvent()
       return { ok: true }
     },
+    resumeProbe: () => ({ matched: resumeProbe }),
     snapshot: ({ tabId }) => ({ tab: tab(tabId), snapshot: `- heading "${tab(tabId).title}" [ref=e1]` }),
     screenshot: ({ tabId }) => ({ tab: tab(tabId), jpeg: Buffer.from(pngBytes(16, 9)).toString('base64') }),
     click: ({ tabId, ref }) => ({ tab: tab(tabId), snapshot: `clicked ${ref}` }),
@@ -144,6 +146,7 @@ export function fakeBrowserHost() {
     checks,
     calls,
     emit,
+    setResumeProbe: (value: boolean) => { resumeProbe = value },
     // What the app writes to the host file while it is up.
     endpoint: (pid = 1): BrowserHostEndpoint => ({ port: 1, token: 't', pid, protocolVersion: BROWSER_HOST_PROTOCOL_VERSION }),
     connect: async (_endpoint?: BrowserHostEndpoint) => link,
