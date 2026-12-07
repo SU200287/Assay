@@ -1,13 +1,5 @@
 /* Workbench's shell tokens. The canonical table lives in DESIGN.md; the old renderer still keeps
    its own block in styles.css until it is retired, so these values are copied, not re-invented. */
-@font-face {
-  font-family: 'Geist';
-  src: url('../../../renderer/src/assets/fonts/Geist-Variable.woff2') format('woff2');
-  font-weight: 100 900;
-  font-style: normal;
-  font-display: swap;
-}
-
 :root {
   color-scheme: light;
   --bg: #f8f8f8;
@@ -37,7 +29,9 @@
   --radius: 8px;
   --radius-sm: 6px;
   --radius-xs: 4px;
-  --font: 'Geist', 'Microsoft YaHei UI', 'PingFang SC', system-ui, sans-serif;
+  /* Codex uses a licensed Söhne-like face; the system UI stack is the closest free match:
+     Segoe UI Variable on Windows, SF Pro on macOS, with the native Chinese face after them. */
+  --font: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Mono', ui-monospace, monospace;
   --shadow: 0 1px 2px rgb(0 0 0 / 4%);
   --shadow-float: 0 10px 30px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 6%);

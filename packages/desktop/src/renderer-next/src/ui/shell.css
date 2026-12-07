@@ -4,6 +4,8 @@ body {
   margin: 0;
   font-family: var(--font);
   font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: 0.002em;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
