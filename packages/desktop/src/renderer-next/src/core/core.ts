@@ -8,9 +8,11 @@ type CoreState = {
   error: string | null
   rpc: RpcConnection | null
   conversations: Conversation[]
+  recentProjects: string[]
   itemsByConversation: Record<string, ChatItem[]>
   activeId: string | null
   connect: () => Promise<void>
+  create: (projectPaths: string[], text: string) => Promise<string>
   select: (id: string) => Promise<void>
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
@@ -46,6 +48,7 @@ export const useCore = create<CoreState>((set, get) => ({
   error: null,
   rpc: null,
   conversations: [],
+  recentProjects: [],
   itemsByConversation: {},
   activeId: null,
 
@@ -97,8 +100,11 @@ export const useCore = create<CoreState>((set, get) => ({
         })
       })
 
-      const conversations = await rpc.call('conversations.list', { includeTasks: true, includeDelegates: false })
-      set({ status: 'connected', rpc, conversations, activeId: null })
+      const [conversations, recentProjects] = await Promise.all([
+        rpc.call('conversations.list', { includeTasks: true, includeDelegates: false }),
+        rpc.call('projects.recent', {}).catch(() => [])
+      ])
+      set({ status: 'connected', rpc, conversations, recentProjects, activeId: null })
       const first = conversations[0]
       if (first) await get().select(first.id)
     }
@@ -124,6 +130,26 @@ export const useCore = create<CoreState>((set, get) => ({
         set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
       }
     }
+  },
+
+  create: async (projectPaths, text) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const primary = projectPaths[0]
+    if (!primary) throw new Error('缺少项目路径')
+    const created = await rpc.call('conversations.create', {
+      agent: 'claude',
+      projectPaths,
+      allowBypass: false,
+      permissionMode: 'ask'
+    })
+    set((state) => ({
+      conversations: [created, ...state.conversations.filter((each) => each.id !== created.id)],
+      recentProjects: state.recentProjects.includes(primary) ? state.recentProjects : [primary, ...state.recentProjects]
+    }))
+    await get().select(created.id)
+    await rpc.call('conversations.send', { id: created.id, text })
+    return created.id
   },
 
   select: async (id) => {

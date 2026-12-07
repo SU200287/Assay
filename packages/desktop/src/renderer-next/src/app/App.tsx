@@ -48,19 +48,59 @@ function ChapterBar() {
   )
 }
 
+function shortProjectName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+}
+
 function Draft() {
   const openChat = useShell((state) => state.openChat)
   const notify = useShell((state) => state.notify)
+  const coreStatus = useCore((state) => state.status)
+  const recentProjects = useCore((state) => state.recentProjects)
+  const create = useCore((state) => state.create)
+  const live = coreStatus === 'connected'
+  const choices = live
+    ? recentProjects.map((path) => ({ id: path, name: shortProjectName(path), sub: path }))
+    : [
+        { id: '报表服务', name: '报表服务', sub: '横店东磁' },
+        { id: 'Workbench', name: 'Workbench', sub: '本机' },
+        { id: '无项目', name: '无项目', sub: '草稿' }
+      ]
   const [project, setProject] = useState('报表服务')
   const [text, setText] = useState('')
+  const [creating, setCreating] = useState(false)
 
-  const send = () => {
-    if (!text.trim()) {
+  // A real project can disappear from recent (or the shell can connect after the draft opened):
+  // keep the selection on one that exists.
+  useEffect(() => {
+    if (!live) return
+    if (!recentProjects.includes(project)) setProject(recentProjects[0] ?? '')
+  }, [live, recentProjects, project])
+
+  const send = async () => {
+    const body = text.trim()
+    if (!body) {
       notify('先写点什么再发送')
       return
     }
-    notify(`已创建聊天（示例）：${project}`)
-    openChat('export')
+    if (!live) {
+      notify(`已创建聊天（示例）：${project}`)
+      openChat('export')
+      return
+    }
+    if (!project) {
+      notify('先选择一个项目；还没有最近项目时，请先在旧界面打开一次')
+      return
+    }
+    setCreating(true)
+    try {
+      const id = await create([project], body)
+      openChat(id)
+    } catch (error) {
+      notify(`创建失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setCreating(false)
+    }
   }
 
   return (
@@ -70,17 +110,14 @@ function Draft() {
         <h2 className="draft-title">今天要做什么？</h2>
         <p className="draft-sub">选一个项目，或从草稿开始。发送后才会创建聊天；需要隔离和验收时，再一键转为任务。</p>
         <div className="draft-projects" role="group" aria-label="选择项目">
-          {[
-            { name: '报表服务', sub: '横店东磁' },
-            { name: 'Workbench', sub: '本机' },
-            { name: '无项目', sub: '草稿' }
-          ].map((choice) => (
+          {choices.map((choice) => (
             <button
-              key={choice.name}
+              key={choice.id}
               type="button"
               className="project-choice"
-              aria-pressed={project === choice.name}
-              onClick={() => setProject(choice.name)}
+              aria-pressed={project === choice.id}
+              onClick={() => setProject(choice.id)}
+              title={choice.sub}
             >
               <span>{choice.name}</span>
               <small>{choice.sub}</small>
@@ -90,6 +127,9 @@ function Draft() {
             + 项目
           </button>
         </div>
+        {live && choices.length === 0 ? (
+          <div className="note">core 里还没有最近项目。先在旧界面打开一个项目，或等下一步的文件夹选择器。</div>
+        ) : null}
         <div className="draft-composer">
           <textarea
             value={text}
@@ -111,7 +151,7 @@ function Draft() {
             <button type="button" className="select-chip">
               按项目权限 <Icon name="chevron" size={10} />
             </button>
-            <button type="button" className="send" aria-label="发送" onClick={send}>
+            <button type="button" className="send" aria-label="发送" onClick={() => void send()} disabled={creating}>
               <Icon name="send" size={14} />
             </button>
           </div>
