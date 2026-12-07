@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Conversation } from '@antumi/protocol'
+import type { Conversation, ConversationSearchHit } from '@antumi/protocol'
 import { projects } from '../app/demo'
 import { groupConversations, pickProjectFolder, useCore } from '../core/core'
 import { useShell } from '../app/store'
@@ -22,10 +22,12 @@ export function Sidebar() {
   const notify = useShell((state) => state.notify)
   const setDraftProject = useShell((state) => state.setDraftProject)
   const [query, setQuery] = useState('')
+  const [hits, setHits] = useState<ConversationSearchHit[]>([])
   const [menuId, setMenuId] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const coreStatus = useCore((state) => state.status)
   const coreConversations = useCore((state) => state.conversations)
+  const rpc = useCore((state) => state.rpc)
   const coreActiveId = useCore((state) => state.activeId)
   const selectCore = useCore((state) => state.select)
   const rememberProject = useCore((state) => state.rememberProject)
@@ -35,6 +37,30 @@ export function Sidebar() {
   const source = real ? groupConversations(coreConversations) : projects
   const shownActiveId = real ? coreActiveId : activeChatId
   const conversationById = new Map(coreConversations.map((conversation) => [conversation.id, conversation]))
+
+  // Message bodies are searched in core, debounced; the local title/project match still applies.
+  useEffect(() => {
+    const text = query.trim()
+    if (!real || !rpc || text.length < 2) {
+      setHits([])
+      return
+    }
+    let disposed = false
+    const timer = setTimeout(() => {
+      void rpc
+        .call('conversations.search', { query: text, includeTasks: true })
+        .then((found) => {
+          if (!disposed) setHits(found)
+        })
+        .catch(() => {
+          if (!disposed) setHits([])
+        })
+    }, 250)
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  }, [query, real, rpc])
 
   // The menu closes on a click elsewhere or Escape, including one on another chat's button.
   useEffect(() => {
@@ -119,12 +145,16 @@ export function Sidebar() {
   }
 
   const needle = query.trim().toLowerCase()
+  const hitById = new Map(hits.map((hit) => [hit.conversationId, hit.snippet]))
   const shown = source
     .map((project) => ({
       ...project,
       chats: needle
         ? project.chats.filter(
-            (chat) => chat.title.toLowerCase().includes(needle) || project.name.toLowerCase().includes(needle)
+            (chat) =>
+              chat.title.toLowerCase().includes(needle) ||
+              project.name.toLowerCase().includes(needle) ||
+              hitById.has(chat.id)
           )
         : project.chats
     }))
@@ -228,6 +258,7 @@ export function Sidebar() {
                         {chat.agent}
                         {chat.branch ? <span className="mono"> · {chat.branch}</span> : null} · {chat.meta}
                       </span>
+                      {hitById.get(chat.id) ? <span className="chat-snippet">{hitById.get(chat.id)}</span> : null}
                     </span>
                   </button>
                   {real ? (
