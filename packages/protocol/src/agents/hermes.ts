@@ -19,6 +19,7 @@ export const hermes: AgentDescriptor = {
     usageWhere: 'Check the provider console Hermes runs on'
   } },
   label: 'Hermes Agent',
+  tier: 'basic',
   cli: 'hermes',
   setup: 'account',
   modes: {

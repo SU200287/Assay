@@ -16,6 +16,7 @@ export const opencode: AgentDescriptor = {
     usageWhere: "Check with your model provider"
   } },
   label: 'OpenCode',
+  tier: 'full',
   cli: 'opencode',
   setup: 'provider',
   modes: {

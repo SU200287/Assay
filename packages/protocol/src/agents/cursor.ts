@@ -14,6 +14,7 @@ export const cursor: AgentDescriptor = {
     usageWhere: 'View in Cursor usage settings'
   } },
   label: 'Cursor',
+  tier: 'basic',
   cli: 'agent',
   setup: 'account',
   modes: {

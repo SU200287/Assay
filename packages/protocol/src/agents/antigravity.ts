@@ -24,6 +24,7 @@ export const antigravity: AgentDescriptor = {
     usageWhere: 'Send /usage in an Antigravity chat'
   } },
   label: 'Antigravity',
+  tier: 'basic',
   cli: 'agy',
   setup: 'first-use',
   modes: {

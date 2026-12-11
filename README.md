@@ -210,6 +210,7 @@ xattr -dr com.apple.quarantine /Applications/Assay.app
 | [**WorkBuddy**](docs/WORKBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 | ✓ | — | ✓ | ✓ |
 | [**MiniMax Code**](docs/MINIMAX-CODE.md) | 询问 · 自动 · 全部放行 | — | — | — | — |
 
+- 标为「基础」的 Agent 只保证启动、收发和交接；完整能力以选择器和设置页为准。
 - 「只读委派」为 — 的，只能以可改代码的方式被委派。
 - 你自己聊的会话里，「全部放行」不会默认选中。定时和预约这类无人值守运行，新安装默认「全部放行」，可在设置 → 权限改成更谨慎的「稳妥」。
 - ZCode 用桌面版（装在默认位置即可，不需要命令行）或 `zcode-app-cli`；Antigravity 在设置 → 外部智能体里下载。那一页还会列出 Assay 认识、但尚未接入的 Agent CLI。

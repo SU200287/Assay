@@ -22,6 +22,7 @@ export const omp: AgentDescriptor = {
     usageWhere: 'Check with your model provider'
   } },
   label: 'omp',
+  tier: 'basic',
   cli: 'omp',
   setup: 'provider',
   modes: {

@@ -17,6 +17,7 @@ export const zcode: AgentDescriptor = {
     usageWhere: 'Check in the Z.ai console'
   } },
   label: 'ZCode',
+  tier: 'basic',
   cli: 'zcode',
   setup: 'account',
   modes: {

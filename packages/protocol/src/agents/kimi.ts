@@ -18,6 +18,7 @@ export const kimi: AgentDescriptor = {
     usageWhere: 'Check in the Kimi Code console'
   } },
   label: 'Kimi Code',
+  tier: 'basic',
   cli: 'kimi',
   setup: 'account',
   proxyPolicy: 'noProxy',

@@ -3,6 +3,7 @@ import { GEMINI_PRICES } from './model-prices'
 
 export const gemini: AgentDescriptor = {
   label: 'Gemini CLI', cli: 'gemini', setup: 'account',
+  tier: 'basic',
   translations: { en: {
     modes: {
       ask: { label: 'Default', description: 'Ask before running tools that need approval' },

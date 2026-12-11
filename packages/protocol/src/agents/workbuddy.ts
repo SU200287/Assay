@@ -28,6 +28,7 @@ export const workbuddy: AgentDescriptor = {
     }
   } },
   label: 'WorkBuddy',
+  tier: 'basic',
   // The balance and, on the China site, the day's check-in, with a token the user gives an account (never one read from the app).
   accountCredits: { checkinEditions: ['china'] },
   accountMedia: ['image', 'video'],

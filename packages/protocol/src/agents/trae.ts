@@ -22,6 +22,7 @@ export const trae: AgentDescriptor = {
     accountSites: [{ id: 'cn', label: 'China (trae.cn)' }, { id: 'intl', label: 'International (trae.ai)' }]
   } },
   label: 'TRAE CLI',
+  tier: 'basic',
   cli: 'traecli',
   setup: 'account',
   accountSites: [{ id: 'cn', label: '国内版（trae.cn）' }, { id: 'intl', label: '国际版（trae.ai）' }],

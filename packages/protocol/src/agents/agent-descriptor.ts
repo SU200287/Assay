@@ -8,6 +8,10 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
+  // How completely Antumi supports it. full agents are held to the descriptor contract tests and
+  // get every capability they declare; basic ones are launch, send and handoff only, and clients
+  // say so instead of showing an empty capability matrix.
+  tier: 'full' | 'basic'
   translations?: { en: Partial<Pick<AgentDescriptor, 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string

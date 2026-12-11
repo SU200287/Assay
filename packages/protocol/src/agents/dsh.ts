@@ -4,6 +4,7 @@ const install = 'npm install -g @deepseek-ai/dsh'
 
 export const dsh: AgentDescriptor = {
   label: 'DeepSeek Harness',
+  tier: 'full',
   cli: 'dsh',
   setup: 'provider',
   modes: {

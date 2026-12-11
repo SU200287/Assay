@@ -255,6 +255,7 @@ export function AgentPicker({
                   <span className="select-menu-option-main">
                     <span className="agent-picker-option-line">
                       <strong>{agentDescriptor(agent).label}</strong>
+                      {agentDescriptor(agent).tier === 'basic' ? <span className="agent-picker-tier">基础</span> : null}
                       {current ? <span className="agent-picker-current">当前</span> : null}
                     </span>
                     <small>{agentStatusDetail(status, readiness.loading)}</small>

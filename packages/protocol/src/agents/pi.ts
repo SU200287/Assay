@@ -16,6 +16,7 @@ export const pi: AgentDescriptor = {
     usageWhere: 'Check with your model provider'
   } },
   label: 'Pi',
+  tier: 'basic',
   cli: 'pi',
   setup: 'provider',
   modes: {

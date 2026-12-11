@@ -40,6 +40,7 @@ descriptor 是纯数据，core、桌面端和手机端共用。
 1. 在 `packages/protocol/src/agent.ts` 的 `AGENT_KINDS` 末尾加上 id。id 用小写短名，定下后不要改：它会写进数据库和日志。
 2. 新建 `packages/protocol/src/agents/<id>.ts`，导出一个 `AgentDescriptor`。从 `kimi.ts` 复制改起最快。主要字段：
    - `label`、`cli`：显示名和用户自己在终端里运行的命令。
+   - `tier`：`'full'` 是要过描述符契约测试的一等 Agent；`'basic'` 只保证启动、收发和交接，选择器里会标「基础」。
    - `setup`：凭据来源，`'account'`（自己登录）、`'provider'`（模型服务商）或 `'first-use'`。
    - `modes`：Antumi 的权限模式（`ask`、`acceptEdits`、`plan`、`auto`、`readOnly`、`bypass`）里它有哪些，以及在它的用户眼里叫什么。没有的模式不写。
    - `startModes`、`defaultStartMode`：新会话可选的起始模式和默认模式。

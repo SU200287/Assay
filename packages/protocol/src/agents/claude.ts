@@ -24,6 +24,7 @@ export const claude: AgentDescriptor = {
     usageWhere: 'Use at claude.ai or in Claude Desktop Settings → Usage'
   } },
   label: 'Claude Code',
+  tier: 'full',
   builtInChatCommands: Object.values(CLAUDE_CHAT_COMMANDS),
   cli: 'claude',
   setup: 'account',

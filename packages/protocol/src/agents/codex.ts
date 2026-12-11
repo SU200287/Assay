@@ -22,6 +22,7 @@ export const codex: AgentDescriptor = {
     usageWhere: 'Use in Codex usage settings'
   } },
   label: 'Codex',
+  tier: 'full',
   inlineVisualizations: 'codex',
   builtInChatCommands: Object.values(CODEX_CHAT_COMMANDS),
   cli: 'codex',

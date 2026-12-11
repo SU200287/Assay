@@ -25,6 +25,7 @@ export const codearts: AgentDescriptor = {
     usageWhere: 'Check your plan in the CodeArts console on Huawei Cloud'
   } },
   label: 'CodeArts',
+  tier: 'basic',
   cli: 'codearts',
   setup: 'account',
   proxyPolicy: 'noProxy',

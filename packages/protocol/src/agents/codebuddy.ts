@@ -24,6 +24,7 @@ export const codebuddy: AgentDescriptor = {
     }
   } },
   label: 'CodeBuddy',
+  tier: 'basic',
   cli: 'codebuddy',
   setup: 'account',
   modes: {
