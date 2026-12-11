@@ -34,6 +34,7 @@ import { WorkflowService } from './workflow-service'
 import { fakeWorkflowAgents } from './workflow-fake-agents'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentMemoryService } from './agent-memory-service'
+import type { AgentMemoryReviews } from './agent-memory-review'
 import { AgentMemoryNotes } from './agent-memory-note'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
@@ -205,6 +206,8 @@ const sourceOwnersChanged = (): void => {
 }
 let server: RpcServer | null = null
 let awake: ComputerAwakeService | null = null
+// Built with the RPC handlers; a finished turn is fed to it here once it exists.
+let memoryReviews: AgentMemoryReviews | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
@@ -304,7 +307,14 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
-      if (ended) { profiles.tick(); squadCalls?.tick() }
+      if (ended) {
+        profiles.tick()
+        squadCalls?.tick()
+        // The turn's own work is what a pitfall, command or convention is drawn from; user
+        // messages alone miss what the agent actually had to run and work around.
+        const turn = event.items.find((item) => item.kind === 'turn')
+        if (turn) void memoryReviews?.turnEnded(event.conversationId, conversations.stageChatItems(event.conversationId, turn.stageId))
+      }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && agentResultCallIds(item).length > 0)) delegationDelivery?.tick()
@@ -1408,7 +1418,7 @@ server = await startRpcServer({
         if (visible.length > 0) connection.notify('pullRequests.automationChanged', { taskId, states: visible })
       }),
       ready: (service) => { pullRequests.current = service }
-    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs, diagnostics)
+    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs, diagnostics, (reviews) => { memoryReviews = reviews })
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 channels.start()

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { AgentCall, AgentProfile, Conversation, type AgentMemory, type ConversationMessage } from '@antumi/protocol'
+import { AgentCall, AgentProfile, ChatItem, Conversation, type AgentMemory, type ConversationMessage } from '@antumi/protocol'
 import { AgentMemoryReviews, CALL_FEEDBACK_MESSAGES, CALL_FEEDBACK_MS, REVIEW_BATCH, REVIEW_QUIET_MS, parseProposals, reviewPrompt, type ReviewDeps } from './agent-memory-review'
 import type { ReviewBasis, ReviewProposal } from './agent-memory-service'
 import { Rejection } from './rejection'
@@ -20,6 +20,7 @@ describe('the memory review', () => {
   let asked: { conversationId: string; prompt: string }[]
   let answer: () => Promise<string>
   let proposed: { basis: ReviewBasis; source: unknown; said: readonly string[]; proposals: readonly ReviewProposal[] }[]
+  let proposedWork: { basis: ReviewBasis; source: unknown; quotes: readonly string[]; proposals: readonly ReviewProposal[] }[]
   let bases: { profileId: string; place: string }[]
   let failures: unknown[]
   let reviews: AgentMemoryReviews
@@ -47,7 +48,7 @@ describe('the memory review', () => {
 
   beforeEach(() => {
     conversations = new Map(); messages = new Map(); calls = new Map(); owners = new Map()
-    timers = []; asked = []; proposed = []; bases = []; failures = []
+    timers = []; asked = []; proposed = []; proposedWork = []; bases = []; failures = []
     answer = async () => '{"ops":[{"op":"add","text":"测试连真实数据库","scope":"project","quote":"以后都要连真库跑"}]}'
     const deps: ReviewDeps = {
       memories: {
@@ -58,7 +59,8 @@ describe('the memory review', () => {
           const name = [reviewer, planner].find((each) => each.id === profileId)?.name ?? '?'
           return { profileId, name, project: '/repo', epoch: 0, entries: [], dismissed: [], room: 5 }
         },
-        proposed: (basis, source, said, proposals) => { proposed.push({ basis, source, said, proposals }); return [] satisfies AgentMemory[] }
+        proposed: (basis, source, said, proposals) => { proposed.push({ basis, source, said, proposals }); return [] satisfies AgentMemory[] },
+        proposedFromWork: (basis, source, quotes, proposals) => { proposedWork.push({ basis, source, quotes, proposals }); return [] satisfies AgentMemory[] }
       },
       chats: {
         get: (id) => { const found = conversations.get(id); if (!found) throw new Rejection('conversation-not-found'); return found },
@@ -96,6 +98,28 @@ describe('the memory review', () => {
       said: ['以后都要连真库跑，不要 mock', '另外提交信息写英文'],
       proposals: [{ op: 'add', text: '测试连真实数据库', scope: 'project', quote: '以后都要连真库跑' }]
     }])
+  })
+
+  it('reviews a finished turn from the reply and tools, and quotes only the reply', async () => {
+    const id = conversation()
+    owners.set(id, reviewer.id)
+    answer = async () => '{"ops":[{"op":"add","text":"测试用 npm","scope":"project","quote":"CI 用的是 npm"}]}'
+    const items = [
+      ChatItem.parse({ id: 'u1', stageId: 'stage-1', revision: 1, at: 1, kind: 'user', text: '把测试跑通', images: [] }),
+      ChatItem.parse({ id: 'a1', stageId: 'stage-1', revision: 1, at: 2, kind: 'assistant', text: 'CI 用的是 npm，所以我把 pnpm 换成了 npm', streaming: false }),
+      ChatItem.parse({ id: 't1', stageId: 'stage-1', revision: 1, at: 3, kind: 'tool', name: 'Bash', title: 'pnpm test', description: null, input: null, status: 'done', output: 'command not found: pnpm', diffs: [] }),
+      ChatItem.parse({ id: 'turn1', stageId: 'stage-1', revision: 1, at: 4, kind: 'turn', state: 'completed', error: null, durationMs: 1000 })
+    ]
+    await reviews.turnEnded(id, items)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.prompt).toContain('CI 用的是 npm，所以我把 pnpm 换成了 npm')
+    expect(asked[0]?.prompt).toContain('command not found: pnpm')
+    expect(asked[0]?.prompt).toContain('不能从 <tools> 里摘')
+    expect(proposedWork).toHaveLength(1)
+    expect(proposedWork[0]?.quotes).toContain('CI 用的是 npm，所以我把 pnpm 换成了 npm')
+    expect(proposedWork[0]?.proposals).toEqual([{ op: 'add', text: '测试用 npm', scope: 'project', quote: 'CI 用的是 npm' }])
+    await reviews.turnEnded(id, items)
+    expect(asked).toHaveLength(1)
   })
 
   it('asks nothing for a word or two, nor where no agent with a memory is spoken to or of', async () => {

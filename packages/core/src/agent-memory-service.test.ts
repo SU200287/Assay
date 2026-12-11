@@ -957,6 +957,16 @@ describe('a saved agent\'s memory', () => {
       expect(changed).toEqual([reviewer.id, reviewer.id])
     })
 
+    it('keeps a turn-work proposal that quotes the agent reply, not tool output', async () => {
+      const id = asReviewer()
+      const basis = await memories.reviewBasis(reviewer.id, id)
+      const work = ['我先把 pnpm 换成了 npm，因为 CI 用的是 npm', '命令：npm test']
+      const kept = memories.proposedFromWork(basis!, { conversationId: id }, work, [add('测试用 npm，不用 pnpm', 'CI 用的是 npm')])
+      expect(kept.map((each) => [each.text, each.origin, each.status, each.quote])).toEqual([
+        ['测试用 npm，不用 pnpm', 'review', 'pending', 'CI 用的是 npm']
+      ])
+    })
+
     it('drops what quotes nothing the user said, quotes too little, or is no entry', async () => {
       const basis = await memories.reviewBasis(reviewer.id, asReviewer())
       const kept = memories.proposed(basis!, { conversationId: randomUUID() }, said, [

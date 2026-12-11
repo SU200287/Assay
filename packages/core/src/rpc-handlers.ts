@@ -179,7 +179,9 @@ export function createRpcHandlers(
   computerAudit?: ComputerUseAudit,
   computerUseSettings?: ComputerUseSettings,
   tfs?: TfsService,
-  diagnostics?: DiagnosticsService
+  diagnostics?: DiagnosticsService,
+  // Called once the review service exists, so main can feed it finished turns.
+  onMemoryReviews?: (reviews: AgentMemoryReviews) => void
 ): RpcHandlers {
   const envService = (): AppEnvironmentService => {
     if (!appEnvironments) throw new Rejection('environment-unavailable')
@@ -422,6 +424,7 @@ export function createRpcHandlers(
     },
     failed: (error) => console.error('[antumi-core] memory review failed', error)
   }) : null
+  if (reviews) onMemoryReviews?.(reviews)
   const formatSuggestions = new FormatSuggestions(quick)
   const danmaku = danmakuCorpus ? new DanmakuService({
     quick,

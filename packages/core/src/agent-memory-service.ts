@@ -225,9 +225,19 @@ export class AgentMemoryService {
   // rewrite, names an entry in use the user did not write and nobody changed since the basis was
   // read. Nothing is kept once the user cleared the memory or turned it or the review off.
   proposed(basis: ReviewBasis, source: AgentMemorySource, said: readonly string[], proposals: readonly ReviewProposal[]): AgentMemory[] {
+    return this.keepProposals(basis, source, said, proposals)
+  }
+
+  // The same, for a review that read the turn the agent just finished: it quotes the agent's own
+  // reply or the user's message, never tool output, and the entry still waits for the user.
+  proposedFromWork(basis: ReviewBasis, source: AgentMemorySource, quotes: readonly string[], proposals: readonly ReviewProposal[]): AgentMemory[] {
+    return this.keepProposals(basis, source, quotes, proposals)
+  }
+
+  private keepProposals(basis: ReviewBasis, source: AgentMemorySource, quotes: readonly string[], proposals: readonly ReviewProposal[]): AgentMemory[] {
     const settings = this.store.settings(basis.profileId)
     if (!this.deps.profiles.saved(basis.profileId) || !settings.enabled || !settings.review || settings.epoch !== basis.epoch) return []
-    const heard = said.map(flat)
+    const heard = quotes.map(flat)
     const dismissed = new Set(this.store.dismissed(basis.profileId))
     const kept: AgentMemory[] = []
     for (const proposal of proposals) {
