@@ -1,0 +1,500 @@
+<title>执行步骤时间线</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f1f3f5;
+    --surface: #fafbfc;
+    --raised: #ffffff;
+    --line: #e3e5e8;
+    --line-2: #d5d8dc;
+    --text: #1b1e22;
+    --text-2: #555b63;
+    --text-3: #687078;
+    --accent: #b94f2b;
+    --accent-bg: rgb(185 79 43 / 10%);
+    --ok: #2f7a4c;
+    --ok-bg: rgb(47 122 76 / 10%);
+    --warn: #926804;
+    --warn-bg: rgb(146 104 4 / 10%);
+    --fill: rgb(20 24 28 / 4%);
+    --fill-2: rgb(20 24 28 / 7%);
+    --bubble: #f7ece6;
+    --bubble-line: #ecd9cf;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    --radius: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #111315;
+      --surface: #181a1d;
+      --raised: #202327;
+      --line: #2a2d31;
+      --line-2: #373b40;
+      --text: #ffffff;
+      --text-2: #b8bdc4;
+      --text-3: #858c94;
+      --accent: #e2875e;
+      --accent-bg: rgb(226 135 94 / 16%);
+      --ok: #46c98c;
+      --ok-bg: rgb(70 201 140 / 13%);
+      --warn: #efbd28;
+      --warn-bg: rgb(239 189 40 / 12%);
+      --fill: rgb(255 255 255 / 6%);
+      --fill-2: rgb(255 255 255 / 10%);
+      --bubble: #2b2320;
+      --bubble-line: #443630;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111315;
+    --surface: #181a1d;
+    --raised: #202327;
+    --line: #2a2d31;
+    --line-2: #373b40;
+    --text: #ffffff;
+    --text-2: #b8bdc4;
+    --text-3: #858c94;
+    --accent: #e2875e;
+    --accent-bg: rgb(226 135 94 / 16%);
+    --ok: #46c98c;
+    --ok-bg: rgb(70 201 140 / 13%);
+    --warn: #efbd28;
+    --warn-bg: rgb(239 189 40 / 12%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --bubble: #2b2320;
+    --bubble-line: #443630;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 40px max(20px, env(safe-area-inset-left)) 56px max(20px, env(safe-area-inset-right));
+  }
+  .mast { display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; }
+  .eyebrow {
+    font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--accent); font-weight: 600;
+  }
+  h1 { margin: 0; font-size: clamp(25px, 4vw, 36px); line-height: 1.15; letter-spacing: -.02em; }
+  .mast p { margin: 0; color: var(--text-2); max-width: 68ch; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+
+  /* ---------- chat stage ---------- */
+  .stage {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgb(15 20 25 / 5%), 0 18px 40px rgb(10 15 20 / 6%);
+    overflow: hidden;
+  }
+  .stage-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 11px 16px; border-bottom: 1px solid var(--line);
+    color: var(--text-3); font-size: 11px;
+  }
+  .stage-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .stage-body { padding: 20px 18px 16px; display: flex; flex-direction: column; gap: 18px; }
+  .user-row { display: flex; justify-content: flex-end; }
+  .user-msg {
+    max-width: 88%; background: var(--bubble); border: 1px solid var(--bubble-line);
+    border-radius: 12px 12px 4px 12px; padding: 9px 13px; font-size: 13px; line-height: 1.6;
+  }
+  .agent-text { color: var(--text); font-size: 13px; }
+
+  .timeline { display: flex; flex-direction: column; }
+  .step { position: relative; padding-left: 30px; padding-bottom: 4px; }
+  .step::before {
+    content: ""; position: absolute; left: 10px; top: 22px; bottom: -2px; width: 1px;
+    background: var(--line-2);
+  }
+  .step:last-child::before { display: none; }
+  .step-head {
+    display: flex; align-items: flex-start; gap: 9px; width: 100%;
+    border: 0; background: transparent; color: inherit; text-align: left;
+    padding: 2px 4px 8px; cursor: pointer; border-radius: 7px;
+  }
+  .step-head:hover { background: var(--fill); }
+  .step-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .node {
+    position: absolute; left: 4px; top: 4px;
+    width: 13px; height: 13px; border-radius: 50%;
+    border: 1.5px solid var(--line-2); background: var(--surface);
+    display: grid; place-items: center; color: var(--text-3);
+  }
+  .step.completed .node { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+  .step.active .node { border-color: var(--accent); background: var(--accent-bg); }
+  .node .pulse {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    animation: pulse 1.5s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.75); } }
+  .step-main { min-width: 0; flex: 1; }
+  .step-title { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text-2); }
+  .step.active .step-title { color: var(--text); font-weight: 600; }
+  .step.completed .step-title { color: var(--text-3); }
+  .step-time { margin-left: auto; font: 10.5px var(--mono); color: var(--text-3); white-space: nowrap; }
+  .step-summary { margin-top: 2px; font-size: 10.5px; color: var(--text-3); display: flex; gap: 6px; }
+  .chev { color: var(--text-3); font-size: 9px; transition: transform .16s ease; margin-top: 4px; }
+  .step.collapsed .chev { transform: rotate(-90deg); }
+  .step.active .chev { transform: rotate(0); }
+
+  .children { display: flex; flex-direction: column; gap: 2px; padding: 1px 0 12px 0; }
+  .step.collapsed .children { display: none; }
+
+  /* child rows share the rail language of the chat's tool rows */
+  .child {
+    position: relative; display: flex; align-items: flex-start; gap: 8px;
+    padding: 4px 6px 4px 25px; border-radius: 6px; color: var(--text-2); font-size: 12px;
+  }
+  .child::before {
+    content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 1px; background: var(--line);
+  }
+  .child:last-child::before { bottom: 50%; }
+  .child-icon {
+    position: absolute; left: 1px; top: 5px; width: 13px; height: 13px; border-radius: 4px;
+    display: grid; place-items: center; background: var(--surface); color: var(--text-3); font-size: 8px;
+    border: 1px solid var(--line);
+  }
+  .child-main { min-width: 0; flex: 1; }
+  .child-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+  .child-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .child-time { margin-left: auto; font: 10px var(--mono); color: var(--text-3); white-space: nowrap; }
+  .child-detail { margin-top: 2px; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+  .child.command .child-icon { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .child.command .child-label { font-family: var(--mono); font-size: 11px; color: var(--text-2); }
+  .child.command.running { background: var(--fill); }
+  .child.command.running .child-label { color: var(--text); }
+  .child.file .child-icon { color: var(--ok); }
+  .add { color: var(--ok); font: 10px var(--mono); }
+  .del { color: var(--danger, #b3261e); font: 10px var(--mono); }
+  .stop {
+    border: 0; background: transparent; color: var(--text-3); font-size: 10px;
+    padding: 1px 5px; border-radius: 5px; cursor: pointer;
+  }
+  .stop:hover { background: var(--fill-2); color: var(--text); }
+  .thinking > .child-label { color: var(--text-3); }
+  .thought {
+    margin: 3px 0 0 21px; padding-left: 9px; border-left: 1px solid var(--line);
+    color: var(--text-3); font-size: 11.5px; line-height: 1.65;
+  }
+  .thought .cursor { display: inline-block; width: 5px; height: 11px; margin-left: 2px; background: var(--accent); vertical-align: -1px; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* subagent fan-out */
+  .fanout { margin: 5px 0 2px 21px; display: flex; flex-direction: column; gap: 4px; }
+  .agents { display: flex; flex-direction: column; gap: 4px; position: relative; padding-left: 16px; }
+  .agents::before { content: ""; position: absolute; left: 4px; top: 4px; bottom: 10px; border-left: 1px dashed var(--line-2); }
+  .agent {
+    position: relative; display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+    padding: 6px 8px; font-size: 11px; color: var(--text-2);
+  }
+  .agent::before {
+    content: ""; position: absolute; left: -13px; top: 50%; width: 12px;
+    border-top: 1px dashed var(--line-2);
+  }
+  .agent.running::before { border-color: var(--accent); animation: flow 1.2s linear infinite; }
+  @keyframes flow { 50% { opacity: .35; } }
+  .agent-name { font-weight: 550; color: var(--text); }
+  .agent-state { margin-left: auto; font: 10px var(--mono); color: var(--text-3); }
+  .agent.running .agent-state { color: var(--accent); }
+  .agent.done .agent-state { color: var(--ok); }
+
+  /* changed files */
+  .changes {
+    border: 1px solid var(--line); border-radius: 11px; background: var(--surface);
+    overflow: hidden;
+  }
+  .changes-head {
+    display: flex; align-items: center; gap: 8px; padding: 9px 11px;
+    color: var(--text-2); font-size: 11px; border-bottom: 1px solid var(--line);
+  }
+  .changes-head .totals { margin-left: auto; font: 10px var(--mono); color: var(--text-3); }
+  .changes-toggle {
+    border: 1px solid var(--line-2); background: transparent; color: var(--text-2);
+    font-size: 10px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  }
+  .changes-toggle:hover { background: var(--fill); }
+  .change-list { display: none; flex-direction: column; padding: 4px 6px 6px; }
+  .changes.open .change-list { display: flex; }
+  .change {
+    display: flex; align-items: center; gap: 8px; padding: 5px 7px;
+    border-radius: 6px; color: var(--text-2); font-size: 11.5px;
+  }
+  .change:hover { background: var(--fill); }
+  .change .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .change .stats { margin-left: auto; display: flex; gap: 6px; font: 10px var(--mono); }
+  .changes-foot { padding: 7px 11px; border-top: 1px solid var(--line); color: var(--text-3); font-size: 10.5px; display: flex; gap: 8px; align-items: center; }
+  .changes-foot a { margin-left: auto; color: var(--accent); text-decoration: none; }
+
+  /* ---------- notes ---------- */
+  .notes { display: flex; flex-direction: column; gap: 12px; }
+  .note {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px;
+  }
+  .note h2 { margin: 0 0 6px; font-size: 12px; letter-spacing: .02em; }
+  .note p { margin: 0; color: var(--text-2); font-size: 12px; }
+  .note ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); font-size: 12px; }
+  .note li { margin: 3px 0; }
+  .demo {
+    display: flex; gap: 8px; align-items: center; margin-top: 10px;
+  }
+  .demo button {
+    border: 1px solid var(--line-2); background: var(--raised); color: var(--text);
+    border-radius: 8px; padding: 6px 10px; font: 11px var(--sans); cursor: pointer;
+  }
+  .demo button:hover { border-color: var(--accent); color: var(--accent); }
+  .demo span { color: var(--text-3); font-size: 10.5px; }
+  .legend { display: flex; flex-direction: column; gap: 7px; font-size: 11.5px; color: var(--text-2); }
+  .legend div { display: flex; gap: 8px; align-items: baseline; }
+  .legend i { font-style: normal; color: var(--accent); width: 14px; text-align: center; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+
+<div class="wrap">
+  <header class="mast">
+    <span class="eyebrow">Assay · 执行过程提案</span>
+    <h1>让每一步都看得见</h1>
+    <p>等待不该是空白：步骤是主线，命令、读取、修改和子 Agent 都是步骤下面可展开的细节；正在发生的事实时更新，完成后自动收起。</p>
+  </header>
+
+  <div class="grid">
+    <section class="stage" aria-label="会话中的执行步骤示例">
+      <div class="stage-head"><span class="dot"></span> Workbench · 执行全量回归</div>
+      <div class="stage-body">
+        <div class="user-row">
+          <div class="user-msg">跑一遍全量测试，失败就修，修完再跑一次。</div>
+        </div>
+
+        <div class="agent-text">我先看一下测试脚本，然后按步骤执行。</div>
+
+        <div class="timeline" id="timeline">
+          <section class="step completed collapsed" data-step="1">
+            <button class="step-head" type="button">
+              <span class="node">✓</span>
+              <span class="step-main">
+                <span class="step-title">读取项目结构与测试脚本 <span class="step-time">3.2s</span></span>
+                <span class="step-summary">2 条命令 · 1 个文件</span>
+              </span>
+              <span class="chev">▾</span>
+            </button>
+            <div class="children">
+              <div class="child command">
+                <span class="child-icon">⌘</span>
+                <span class="child-main"><span class="child-line"><span class="child-label">ls -la</span><span class="child-time">0.8s</span></span></span>
+              </div>
+              <div class="child command">
+                <span class="child-icon">⌘</span>
+                <span class="child-main"><span class="child-line"><span class="child-label">cat package.json</span><span class="child-time">0.6s</span></span></span>
+              </div>
+              <div class="child file">
+                <span class="child-icon">✎</span>
+                <span class="child-main"><span class="child-line"><span class="child-label">读取 vitest.config.ts</span><span class="child-time">0.4s</span></span></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="step active" data-step="2">
+            <button class="step-head" type="button">
+              <span class="node"><span class="pulse"></span></span>
+              <span class="step-main">
+                <span class="step-title">运行全量测试 <span class="step-time" id="stepClock">18.4s</span></span>
+                <span class="step-summary">正在执行 · 1 个子 Agent</span>
+              </span>
+              <span class="chev">▾</span>
+            </button>
+            <div class="children">
+              <div class="child thinking">
+                <span class="child-icon">✦</span>
+                <span class="child-main">
+                  <span class="child-line"><span class="child-label">思考了 2.1s</span><span class="child-time">2.1s</span></span>
+                  <div class="thought">先跑全量，失败信息按文件分组；如果只是快照过期，更新后重跑。<span class="cursor"></span></div>
+                </span>
+              </div>
+              <div class="child command running">
+                <span class="child-icon">⌘</span>
+                <span class="child-main">
+                  <span class="child-line"><span class="child-label">npm test -- --run</span><span class="child-time" id="cmdClock">18.2s</span><button class="stop" type="button">停止</button></span>
+                </span>
+              </div>
+              <div class="child file">
+                <span class="child-icon">✎</span>
+                <span class="child-main"><span class="child-line"><span class="child-label">vitest.config.ts</span><span class="add">+2</span><span class="del">−1</span><span class="child-time">0.8s</span></span></span>
+              </div>
+              <div class="fanout">
+                <div class="child child-line" style="padding-left:0">
+                  <span class="child-icon">⌘</span>
+                  <span class="child-main"><span class="child-line"><span class="child-label">委派 2 个子 Agent</span><span class="child-time">并行</span></span></span>
+                </div>
+                <div class="agents">
+                  <div class="agent running">
+                    <span class="agent-name">检查失败用例</span>
+                    <span class="agent-state">运行 12.4s</span>
+                  </div>
+                  <div class="agent done">
+                    <span class="agent-name">核对快照</span>
+                    <span class="agent-state">✓ 已回传</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="step" data-step="3">
+            <button class="step-head" type="button">
+              <span class="node"></span>
+              <span class="step-main">
+                <span class="step-title">修复失败用例 <span class="step-time"></span></span>
+                <span class="step-summary">等待上一步</span>
+              </span>
+              <span class="chev">▾</span>
+            </button>
+            <div class="children"></div>
+          </section>
+
+          <section class="step" data-step="4">
+            <button class="step-head" type="button">
+              <span class="node"></span>
+              <span class="step-main">
+                <span class="step-title">重新运行验证 <span class="step-time"></span></span>
+                <span class="step-summary">等待上一步</span>
+              </span>
+              <span class="chev">▾</span>
+            </button>
+            <div class="children"></div>
+          </section>
+        </div>
+
+        <div class="changes" id="changes">
+          <div class="changes-head">
+            <span>本轮交付 · 16 个已更改文件</span>
+            <span class="totals"><span class="add">+852</span> <span class="del">−51</span></span>
+            <button class="changes-toggle" type="button" id="changesToggle">展开全部</button>
+          </div>
+          <div class="change-list" id="changeList">
+            <div class="change"><span class="path">src/app/SettingsRedesign.tsx</span><span class="stats"><span class="add">+268</span><span class="del">−1</span></span></div>
+            <div class="change"><span class="path">src/conversation/RealThread.tsx</span><span class="stats"><span class="add">+177</span><span class="del">−0</span></span></div>
+            <div class="change"><span class="path">src/ui/field-select.css</span><span class="stats"><span class="add">+99</span><span class="del">−1</span></span></div>
+            <div class="change"><span class="path">src/ui/FieldSelect.tsx</span><span class="stats"><span class="add">+87</span><span class="del">−1</span></span></div>
+            <div class="change"><span class="path">src/app/keybindings.ts</span><span class="stats"><span class="add">+41</span><span class="del">−0</span></span></div>
+            <div class="change"><span class="path">src/app/KeybindingsSettings.tsx</span><span class="stats"><span class="add">+24</span><span class="del">−7</span></span></div>
+            <div class="change"><span class="path">src/app/SettingsRedesign.css</span><span class="stats"><span class="add">+8</span><span class="del">−1</span></span></div>
+            <div class="change"><span class="path">src/app/settings-search.ts</span><span class="stats"><span class="add">+3</span><span class="del">−3</span></span></div>
+            <div class="change"><span class="path">… 还有 8 个文件</span><span class="stats"></span></div>
+          </div>
+          <div class="changes-foot"><span>23m28s · ↑8676k ↓59.8k</span><a href="#" onclick="return false">在 Git 中查看</a></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="notes">
+      <div class="note">
+        <h2>步骤是主线</h2>
+        <p>清单里的每一步是一个节点；命令、读取、修改、思考和子 Agent 都是它下面的子行，不再和步骤平级。</p>
+      </div>
+      <div class="note">
+        <h2>正在发生什么</h2>
+        <ul>
+          <li>当前步骤：节点呼吸、秒数实时走。</li>
+          <li>思考内容保留展开，末尾有光标。</li>
+          <li>运行中的命令有实时秒数和停止。</li>
+          <li>新的文件修改滑入，带 +/− 统计。</li>
+          <li>子 Agent 用虚线连到父步骤，完成后变实线并回传结果。</li>
+        </ul>
+      </div>
+      <div class="note">
+        <h2>完成后自动收起</h2>
+        <p>一步完成时，节点变成勾、进度线前进，子行折叠成一行“2 条命令 · 1 个文件”，随时可展开回看。</p>
+        <div class="demo">
+          <button type="button" id="advance">模拟完成这一步</button>
+          <span id="demoHint">看步骤 2 → 3</span>
+        </div>
+      </div>
+      <div class="note">
+        <h2>图例</h2>
+        <div class="legend">
+          <div><i>✓</i> 已完成，子行收起</div>
+          <div><i>◉</i> 正在执行，子行展开</div>
+          <div><i>○</i> 等待中，无子行</div>
+          <div><i>⌘</i> 命令 / 读取</div>
+          <div><i>✎</i> 文件修改</div>
+          <div><i>✦</i> 思考</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const steps = [...document.querySelectorAll('.step')]
+  const stepClock = document.getElementById('stepClock')
+  const cmdClock = document.getElementById('cmdClock')
+  const stepStarted = Date.now() - 18400
+  const cmdStarted = Date.now() - 18200
+
+  const clock = (ms) => {
+    const total = Math.max(0, Math.floor(ms / 1000))
+    const m = String(Math.floor(total / 60)).padStart(2, '0')
+    const s = String(total % 60).padStart(2, '0')
+    return `${m}:${s}`
+  }
+  const short = (ms) => ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : clock(ms)
+
+  const live = (element) => Boolean(element?.closest('.step')?.classList.contains('active'))
+  const tick = () => {
+    if (live(stepClock)) stepClock.textContent = short(Date.now() - stepStarted)
+    if (live(cmdClock)) cmdClock.textContent = short(Date.now() - cmdStarted)
+  }
+  tick()
+  setInterval(tick, 250)
+
+  for (const step of steps) {
+    step.querySelector('.step-head').addEventListener('click', () => {
+      if (step.classList.contains('active')) return
+      step.classList.toggle('collapsed')
+    })
+  }
+
+  const changes = document.getElementById('changes')
+  const toggle = document.getElementById('changesToggle')
+  toggle.addEventListener('click', () => {
+    changes.classList.toggle('open')
+    toggle.textContent = changes.classList.contains('open') ? '收起' : '展开全部'
+  })
+
+  document.getElementById('advance').addEventListener('click', () => {
+    const two = document.querySelector('.step[data-step="2"]')
+    const three = document.querySelector('.step[data-step="3"]')
+    if (two.classList.contains('completed')) {
+      two.classList.remove('completed', 'collapsed')
+      two.classList.add('active')
+      two.querySelector('.node').innerHTML = '<span class="pulse"></span>'
+      two.querySelector('.step-title .step-time').textContent = '18.4s'
+      three.classList.remove('active')
+      return
+    }
+    two.classList.remove('active')
+    two.classList.add('completed', 'collapsed')
+    two.querySelector('.node').textContent = '✓'
+    two.querySelector('.step-title .step-time').textContent = '24.1s'
+    two.querySelector('.step-summary').textContent = '2 条命令 · 1 个文件 · 1 个子 Agent'
+    three.classList.add('active')
+    three.querySelector('.node').innerHTML = '<span class="pulse"></span>'
+    three.querySelector('.step-title').textContent = '修复失败用例'
+    three.querySelector('.step-summary').textContent = '正在执行'
+  })
+</script>

@@ -1,0 +1,158 @@
+<title>执行卡片对比</title>
+<style>
+  :root {
+    --bg: #f3f1ec;
+    --card: #fbfaf7;
+    --ink: #1d1c19;
+    --muted: #6d6a62;
+    --line: #ddd8cd;
+    --accent: #b64d2c;
+    --accent-soft: #f3e2da;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #11110f;
+      --card: #1a1916;
+      --ink: #f1eee6;
+      --muted: #9c978c;
+      --line: #2d2a25;
+      --accent: #e37a54;
+      --accent-soft: #2b1c16;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", "Noto Sans SC", sans-serif;
+    line-height: 1.6;
+  }
+  .page { max-width: 1380px; margin: 0 auto; padding: 56px 32px 80px; }
+  .eyebrow { color: var(--accent); font-size: 12px; letter-spacing: .16em; font-weight: 700; }
+  h1 { margin: 12px 0 10px; font-size: clamp(34px, 5vw, 56px); line-height: 1.02; letter-spacing: -.04em; }
+  .lede { max-width: 760px; color: var(--muted); font-size: 15px; line-height: 1.75; margin: 0; }
+  .meta { margin-top: 20px; color: var(--muted); font-size: 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+  .meta b { color: var(--ink); font-weight: 600; }
+  section { margin-top: 54px; }
+  .section-head { display: flex; align-items: baseline; gap: 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; margin-bottom: 20px; }
+  .section-head h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+  .section-head span { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; gap: 16px; }
+  .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; min-width: 0;
+  }
+  .card-head { padding: 14px 16px 12px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+  .card-head h3 { margin: 0; font-size: 14px; }
+  .tag { margin-left: auto; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; font-size: 10px; }
+  .shot { display: block; width: 100%; background: #0f0f0f; cursor: zoom-in; }
+  .shot img { display: block; width: 100%; height: auto; }
+  .notes { padding: 12px 16px 16px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+  .notes b { color: var(--ink); }
+  .wide .shot { max-height: 680px; overflow: hidden; }
+  .wide .shot img { max-height: 680px; object-fit: contain; object-position: top; }
+  .note-box {
+    margin-top: 16px; padding: 16px 18px; border-left: 3px solid var(--accent);
+    background: var(--accent-soft); border-radius: 0 8px 8px 0; font-size: 13px; line-height: 1.75;
+  }
+  .decision { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 22px; }
+  .choice { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--card); }
+  .choice strong { display: block; font-size: 13px; margin-bottom: 4px; }
+  .choice span { color: var(--muted); font-size: 12px; line-height: 1.6; }
+  .overlay { position: fixed; inset: 0; z-index: 10; display: none; align-items: center; justify-content: center; padding: 20px; background: rgb(0 0 0 / 88%); }
+  .overlay.open { display: flex; }
+  .overlay img { max-width: 96vw; max-height: 92vh; object-fit: contain; }
+  .overlay button { position: fixed; top: 18px; right: 22px; border: 0; background: transparent; color: #fff; font: inherit; font-size: 14px; }
+  @media (max-width: 1000px) {
+    .grid.three { grid-template-columns: 1fr; }
+    .grid.two { grid-template-columns: 1fr; }
+    .decision { grid-template-columns: 1fr; }
+    .page { padding: 36px 18px 56px; }
+  }
+</style>
+<div class="page">
+  <div class="eyebrow">ASSAY · DESIGN REVIEW</div>
+  <h1>执行过程与委派卡片</h1>
+  <p class="lede">同一段 Agent 工作需要回答三个问题：正在做什么、做了多久、哪些步骤值得展开。下面是 Assay、Antumi 旧壳和 Orca 的真实界面截图，最后给出可选方向。</p>
+  <div class="meta"><span>截图日期 <b>2026-12-07</b></span><span>Assay <b>当前工作区</b></span><span>Orca <b>1.4.259 官方截图</b></span><span>Antumi <b>旧壳真实会话</b></span></div>
+
+  <section>
+    <div class="section-head"><h2>一、输出与步骤</h2><span>三种把长过程收起来的方式</span></div>
+    <div class="grid three">
+      <article class="card">
+        <div class="card-head"><h3>Assay</h3><span class="tag">当前实现</span></div>
+        <a class="shot" data-full="assay-output.png"><img src="assay-output.png" alt="Assay 步骤摘要"></a>
+        <div class="notes"><b>一轮一条摘要</b>：如「3 步 · 8s」，运行中展开，结束后收成摘要；点开是工具时间线。</div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h3>Antumi</h3><span class="tag">旧壳</span></div>
+        <a class="shot" data-full="antumi-output.png"><img src="antumi-output.png" alt="Antumi 步骤摘要"></a>
+        <div class="notes"><b>同样是一轮一条摘要</b>：如「12 步 · 52 秒」，下面是最终回答；展开后才是工具步骤。</div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h3>Orca</h3><span class="tag">官方截图</span></div>
+        <a class="shot" data-full="orca-output.webp"><img src="orca-output.webp" alt="Orca 输出摘要"></a>
+        <div class="notes"><b>「Worked for 2m 14s」</b>一行收起过程，下面直接给结论；工具箱/工作树在侧栏。</div>
+      </article>
+    </div>
+    <div class="note-box"><b>结论：</b>三家的共同点不是「每步一张卡」，而是<b>一轮一条摘要 + 可展开细节</b>。Assay 已按这个方向改，避免多个步骤卡来回展开/折叠。</div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>二、Assay 展开后的工具时间线</h2><span>用于确认展开态是否足够清楚</span></div>
+    <div class="card wide">
+      <div class="card-head"><h3>工具节点、工具行、耗时、输出折叠</h3><span class="tag">Assay</span></div>
+      <a class="shot" data-full="assay-expanded.png"><img src="assay-expanded.png" alt="Assay 展开的工具时间线"></a>
+      <div class="notes">节点和工具行始终可见；输出、思考正文各自折叠。当前耗时是运行中实时计时，完成后不伪造历史时长。</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>三、委派与并行</h2><span>扇出卡片 vs 工作树列表</span></div>
+    <div class="grid two">
+      <article class="card">
+        <div class="card-head"><h3>Assay：主执行 + 连线子卡</h3><span class="tag">演示数据</span></div>
+        <a class="shot" data-full="assay-delegation.png"><img src="assay-delegation.png" alt="Assay 委派卡片"></a>
+        <div class="notes">一张主卡，右侧并列子 Agent 卡片，虚线连到各自位置；运行中有呼吸点，完成后变勾。</div>
+      </article>
+      <article class="card">
+        <div class="card-head"><h3>Orca：并行工作树列表</h3><span class="tag">官方截图</span></div>
+        <a class="shot" data-full="orca-worktrees.webp"><img src="orca-worktrees.webp" alt="Orca 并行工作树"></a>
+        <div class="notes">不用扇出图，侧栏按 worktree/分支并列；点开某个线程继续。更偏「多任务管理」，不是「一条主线的委派图」。</div>
+      </article>
+    </div>
+    <div class="note-box"><b>Antumi 的委派：</b>当前真实会话里没有可截图的委派调用；它的旧壳是 Agent 卡片 + 任务列表，不使用连线扇出。若需要，我可以再构造一个真实委派会话补图。</div>
+    <div class="decision">
+      <div class="choice"><strong>A · 保持扇出连线</strong><span>最直观表达“谁派了谁、谁还在跑”；适合单会话内的委派，视觉最像 Antumi 演示卡。</span></div>
+      <div class="choice"><strong>B · 改成 Orca 工作树列表</strong><span>更适合并行任务和跨项目，表达“有几个分支在跑”，但弱化主从关系。</span></div>
+      <div class="choice"><strong>C · 摘要行 + 展开扇出</strong><span>默认只占一行「3 个委派 · 1 个运行中」，点开才显示连线卡片，控制长会话高度。</span></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>四、Orca 的其他卡片参考</h2><span>任务/Issue 列表与富内容输出</span></div>
+    <div class="grid two">
+      <article class="card"><div class="card-head"><h3>Orca：任务 / Issue 行</h3><span class="tag">列表密度</span></div><a class="shot" data-full="orca-issues.webp"><img src="orca-issues.webp" alt="Orca Issue 列表"></a></article>
+      <article class="card"><div class="card-head"><h3>Orca：富过程输出</h3><span class="tag">步骤与变更</span></div><a class="shot" data-full="orca-bots.webp"><img src="orca-bots.webp" alt="Orca 富输出"></a></article>
+    </div>
+  </section>
+</div>
+
+<div class="overlay" id="overlay"><button type="button" id="close">关闭 Esc</button><img id="full" alt=""></div>
+<script>
+  const overlay = document.getElementById('overlay');
+  const full = document.getElementById('full');
+  document.querySelectorAll('[data-full]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      full.src = link.dataset.full;
+      overlay.classList.add('open');
+    });
+  });
+  const close = () => { overlay.classList.remove('open'); full.src = ''; };
+  overlay.addEventListener('click', close);
+  document.getElementById('close').addEventListener('click', close);
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+</script>

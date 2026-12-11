@@ -117,7 +117,7 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 **托管的识别**（`pull-request-remote.ts`）：读 `remote.origin.url`（`insteadOf` 改写之前的），接受 `git@host:路径`、`ssh://`、`http(s)://` 带端口和任意层级路径；ssh 主机别名（`git@github-personal:o/r`）用 `ssh -G` 解析出真实 hostname。github.com 按原来的规则；gitlab.com 直接认；其他主机只有在某个插件实例的 `baseUrl` 与之同主机（https 还要同端口、路径以实例子路径开头，去掉后才是项目路径；ssh 只比主机）或 glab 有这个主机的 token 时才算 GitLab。陌生主机一律不认，从不拿 token 去试。
 
-**创建**（`pullRequests.check` → `draft` → `create`）：先按序检查 origin 是否在支持的托管上（blocker 仍叫 `not-github`）、是否检出分支、有没有该托管的凭据、分支是否就是默认分支、分支是否已有 PR、有没有未提交的改动、有没有新提交、起点分支在不在远端（依赖任务的分支没推送时改为合入默认分支并说明）。base 取任务分支的起点（`TaskRepo.start.ref` 去掉 `origin/`），项目的 `.antumi/project.json` 可用 `pullRequest.base`、`pullRequest.draft` 改默认值（不算进信任哈希）。标题和说明由小模型拟（`pull-request-draft.ts`，用量记为 `pullRequest`）：读分支提交、diffstat、任务标题/详情/方案、`.github/pull_request_template.md`（GitLab 先找 `.gitlab/merge_request_templates/Default.md`）和 AGENTS/CONTRIBUTING 里关于 PR/MR 的一节，全部围在标签里当作要描述的内容而不是指令；从同一仓库的 GitHub issue 导入的任务，说明末尾加 `Fixes owner/repo#n`，同一项目的 GitLab issue（键是 `<项目完整路径>#<iid>`）加 `Closes group/project#n`。GitLab 的草稿是标题前加 `Draft: `。创建前远端没有分支的提交就先推送（走 `pushBranch`，带仓库锁和 Agent 空闲检查），对话框里看到的分支和当前不符会拒绝（`git-branch-changed`）。多项目任务每个仓库各开一个，说明里互相链接。
+**创建**（`pullRequests.check` → `draft` → `create`）：先按序检查 origin 是否在支持的托管上（blocker 仍叫 `not-github`）、是否检出分支、有没有该托管的凭据、分支是否就是默认分支、分支是否已有 PR、有没有未提交的改动、有没有新提交、起点分支在不在远端（依赖任务的分支没推送时改为合入默认分支并说明）。base 取任务分支的起点（`TaskRepo.start.ref` 去掉 `origin/`），项目的 `.workbench/project.json` 可用 `pullRequest.base`、`pullRequest.draft` 改默认值（不算进信任哈希）。标题和说明由小模型拟（`pull-request-draft.ts`，用量记为 `pullRequest`）：读分支提交、diffstat、任务标题/详情/方案、`.github/pull_request_template.md`（GitLab 先找 `.gitlab/merge_request_templates/Default.md`）和 AGENTS/CONTRIBUTING 里关于 PR/MR 的一节，全部围在标签里当作要描述的内容而不是指令；从同一仓库的 GitHub issue 导入的任务，说明末尾加 `Fixes owner/repo#n`，同一项目的 GitLab issue（键是 `<项目完整路径>#<iid>`）加 `Closes group/project#n`。GitLab 的草稿是标题前加 `Draft: `。创建前远端没有分支的提交就先推送（走 `pushBranch`，带仓库锁和 Agent 空闲检查），对话框里看到的分支和当前不符会拒绝（`git-branch-changed`）。多项目任务每个仓库各开一个，说明里互相链接。
 
 **识别**：Agent 用 `gh pr create` / `glab mr create` 自己开的、或者手动开的，按分支查到后同样记为任务的（GitHub 用 `head=owner:branch`，GitLab 用 `source_branch` 并排除来自 fork 的 MR）：执行中或待验收的任务每次变化（Agent 每轮结束都会）时，分支还没有 PR 就查一次，每个任务两分钟最多一次；用户「移除 PR 关联」后那个编号进 `suppressed`，不再自动关联。分支领先 PR 时，PR 页提示还没推送的提交并给出「推送」，推完显式刷新。PR 存在 SQLite 的 `pull_requests` 表（每个任务每个仓库一行，随任务删除），客户端连上时 `pullRequests.listAll` 取一次，之后由 `pullRequests.changed` 推送。
 
@@ -869,7 +869,7 @@ Claude Code、Codex 和 CodeBuddy 可以用多个账号（描述符的 `capabili
 ## 5. 内置浏览器
 
 
-聊天界面里的 Agent 可以用 Antumi 托管的浏览器看页面：Antumi 的 MCP 服务给每个聊天会话提供一组 `browser_*` 工具——`browser_navigate` 打开页面，`browser_snapshot` 读无障碍树快照（每个可交互元素带 ref），`browser_click` / `browser_type` / `browser_press` / `browser_hover` / `browser_scroll` / `browser_select` 按 ref 操作，`browser_wait` 等待，`browser_screenshot` 截图，`browser_console` 读控制台、失败的请求和最近网络记录（含 HTTP 4xx/5xx，可传 `requestId` 按需读取请求和响应详情），`browser_tabs` 管标签页，`browser_bookmarks` 在用户的收藏里找地址。截图会显示在对话的卡片里。
+聊天界面里的 Agent 可以用 Antumi 托管的浏览器看页面：Antumi 的 MCP 服务给每个聊天会话提供一组 `browser_*` 工具——`browser_navigate` 打开页面，`browser_snapshot` 读无障碍树快照（每个可交互元素带 ref），`browser_click` / `browser_type` / `browser_press` / `browser_hover` / `browser_scroll` / `browser_select` 按 ref 操作，`browser_wait` 等待，`browser_screenshot` 截图，`browser_console` 读控制台、失败的请求和最近网络记录（含 HTTP 4xx/5xx，可传 `requestId` 按需读取请求和响应详情），`browser_tabs` 管标签页，`browser_bookmarks` 在用户的收藏里找地址。截图会显示在对话的卡片里。验证功能时从项目入口用菜单逐级点击进入，不直接把目标页或弹窗地址填进地址栏：父级页面带入的数据、筛选条件和会话状态会丢。
 
 - **运行位置**：浏览器就是 Antumi 应用自带的 Chromium，标签页由桌面端主进程持有：关窗口、刷新界面都不影响它，退出应用才结束。应用没开时，Agent 的浏览器工具会提示先打开 Antumi。不用下载任何东西。
 - **下载与上传**：主进程监听浏览器分区的 `will-download`，文件保存到系统下载目录下的 `Antumi`，以独占创建预留重名后缀，避免覆盖已有文件。地址栏「下载」显示字节数与进度，可取消、打开文件或显示文件位置；没有标签页时仍能查看，最近 100 条已结束记录保留到应用退出，进行中的记录不裁剪。状态经宿主事件、core 通知送到正在看浏览器面板的客户端；`browser_downloads` 只返回当前会话发起的下载，可按标签页筛选。`browser_upload` 接受文件输入框或上传按钮的 ref 和 core 所在机器的绝对路径，最多 10 个普通文件、总计 20 MiB；core 校验并有界读取字节，发给宿主后由 Playwright 设置文件，支持点击按钮动态创建的文件选择器。上传遵守标签页归属、用户控制权和并发规则，只读模式不提供上传。文件内容通过宿主线路传递，桌面端不必访问 core 的本地路径；下载路径则在浏览器所在机器上。
@@ -912,27 +912,30 @@ Claude Code、Codex 和 CodeBuddy 可以用多个账号（描述符的 `capabili
 
 可以在项目或任务 worktree 的 `.antumi/ports.json` 中给端口命名：`{"ports":[{"port":3000,"label":"Frontend"},{"port":8080,"label":"API"}]}`。配置只给已发现的端口加标签，修改后自动生效，格式有误时仍显示端口。端口面板不分配端口，也不提供远程转发。
 
-### 项目配置：setup 与 check
+### 项目配置：setup、check 与运行方式
 
-项目可以在仓库里提交 `.antumi/project.json`，三个字段都可选：
+项目可以在项目根目录提交 `.workbench/project.json`（旧版仍读 `.antumi/project.json`），字段都可选。根目录是 Git 仓库的顶层；不是 Git 仓库时就是项目文件夹本身，这样已由 IIS 等外部服务运行的项目也能告诉 Agent 页面地址：
 
 ```json
-{ "copy": [".env", "apps/web/.env.local"], "setup": "pnpm install", "check": "pnpm typecheck && pnpm test" }
+{ "copy": [".env", "apps/web/.env.local"], "setup": "pnpm install", "check": "pnpm typecheck && pnpm test", "dev": "pnpm dev", "url": "http://localhost:{port}" }
 ```
 
 - `copy`：新建 worktree 时，从项目里复制到 worktree 的文件或目录，只认相对路径。默认不复制任何东西，也不按 gitignore 复制，因为被忽略的文件里还有缓存、构建产物和本机凭据。源头缺失的路径跳过，worktree 里已有的不覆盖，指向项目外（`..`、符号链接）的路径不复制。
 - `setup`：复制完成后，在新建的 worktree 里运行。只在这次启动新建 worktree 时运行一次，复用已有 worktree 不再运行。任务的 Agent 等 setup 结束后才收到第一条消息；setup 失败不阻止启动，失败输出的末尾会附在第一条消息里。在 worktree 里开始的会话同样会先运行 setup。
 - `check`：用户提交验收时，在每个 worktree 里运行。全部通过后任务才进入待验收；任何一个失败，任务保持执行中，输出末尾发给 Agent 修复。团队任务暂不运行 check。
+- `dev` / `url` / `ready` / `env`：开发服务器怎么启动、页面在哪、怎么算就绪，以及启动时的额外环境变量。`dev` 在会话自己的终端里运行，core 等端口就绪后把地址交给 Agent；`url` 支持 `{port}`。没有 `dev` 但填了 `url` 时，视为页面已由外部服务（IIS、已部署站点）运行：core 只探测该地址是否可达，`external` 标为真，停止时只关闭记录，不会结束外部进程。`url` 里的 `{port}` 只能配 `dev` 使用。
 
 桌面端新建普通和 worktree 会话使用 `deferStart + deferWorkspace`（core 声明 `deferred-workspace`）：先保存会话并进入聊天页、显示首条消息，再由 `conversations.continue` 校验模型、解析项目路径并读取 Git 起点；需要时切换项目分支，或创建 worktree、确认配置并运行初始化，最后启动 Agent 和发送消息。准备计划保存在 `conversations.workspace_preparation`，重启或重试仍使用同一工作区；准备与 Agent 启动共用启动锁，不能在源项目中提前启动。配置确认可以选「本次不运行，继续」，这次跳过复制与 setup，不记为已信任，也不影响其他会话或后续验收检查。
 
 配置始终从项目本身的 checkout 读取，不读 worktree，所以 Agent 改 worktree 里那份不会改变要运行的命令。命令由用户的登录 shell 执行，cwd 是 worktree 根目录，另有环境变量 `ANTUMI_ROOT_PATH`（项目）和 `ANTUMI_WORKTREE_PATH`。命令显示在终端面板的独立标签里（`Terminal.purpose`），Agent 也能用 `terminal_read` 读取；用户可以在面板里停止。
 
-命令来自仓库，不一定是用户写的，所以第一次运行前要用户确认：core 在 `~/.antumi/project-trust.json` 里按仓库记下 setup 和 check 的哈希，哈希对不上时拒绝启动或提交（`project-config-untrusted`）。桌面端随后显示这些命令，用户允许后再试一次。只改 `copy` 不需要重新确认。文件格式有误时同样拒绝（`project-config-invalid`），不会悄悄跳过 setup。
+命令来自项目，不一定是用户写的，所以第一次运行前要用户确认：core 在 `~/.antumi/project-trust.json` 里按项目根目录记下 setup、check、dev、ready 和 env 的哈希，哈希对不上时拒绝启动或提交（`project-config-untrusted`）。桌面端随后显示这些命令，用户允许后再试一次。只改 `copy` 不需要重新确认；只有 `url`、没有命令的配置也不需要信任，因为不会运行任何东西。文件格式有误时同样拒绝（`project-config-invalid`），不会悄悄跳过 setup。
 
-这个文件也可以在应用里填：设置 → 项目，每个最近用过的项目一行，显示配置了哪几项，「项目配置」打开表单（复制的文件每行一个，setup 和 check 各一个文本框）。保存由 core 写回项目里的 `.antumi/project.json`（`projects.writeConfig`，格式化后写，空项不写，全部清空则删除文件；原文件损坏也直接覆盖），并把写入的命令记为已允许：是用户自己填的，不必再确认。不是 Git 仓库的目录用不到 worktree，拒绝写入。表单上的「按项目填入建议」请 core 看项目根目录（`projects.suggestConfig`）：已有给 Superset（`.superset/config.json`）或 Conductor（`conductor.json`）写的 setup 就沿用；否则按清单文件认项目类型——Node 按锁文件选 pnpm、yarn、bun 或 npm，check 用 package.json 里的 typecheck 和 test 脚本；Go、Cargo、uv / Poetry / pip、Maven / Gradle、Bundler、Composer 各有一套命令，认出几种就依次串起来；根目录下的 `.env`、`.env.local` 这类本地文件列进复制。只填表单里还空着的项，不改用户已经写的；只看根目录，子目录里的项目（如 `server/go.mod`）认不出来。
+这个文件也可以在应用里填：设置 → 项目，每个最近用过的项目一行，显示配置了哪几项，「项目配置」打开表单（复制的文件每行一个，setup 和 check 各一个文本框）；环境栏的「编辑配置」填 dev、url 和 ready。保存由 core 写回项目根目录的 `.workbench/project.json`（`projects.writeConfig`，格式化后写，空项不写，全部清空则删除文件；原文件损坏也直接覆盖），并把写入的命令记为已允许：是用户自己填的，不必再确认。不是 Git 仓库的项目也照常读写，只是没有 worktree；表单上的「按项目填入建议」请 core 看项目根目录（`projects.suggestConfig`）：已有给 Superset（`.superset/config.json`）或 Conductor（`conductor.json`）写的 setup 就沿用；否则按清单文件认项目类型——Node 按锁文件选 pnpm、yarn、bun 或 npm，check 用 package.json 里的 typecheck 和 test 脚本；Go、Cargo、uv / Poetry / pip、Maven / Gradle、Bundler、Composer 各有一套命令，认出几种就依次串起来；根目录下的 `.env`、`.env.local` 这类本地文件列进复制。只填表单里还空着的项，不改用户已经写的；只看根目录，子目录里的项目（如 `server/go.mod`）认不出来。
 
-第一版不做服务启动编排、拆除和端口自动分配，这些和端口面板、浏览器的职责重叠。
+没有 `dev` 命令时，环境栏仍可填一个已运行页面的 `url`；保存并启动后 core 探测地址，成功时向会话发一条「运行配置已就绪」的消息让 Agent 接着验证，Agent 用 `env_open` 和浏览器工具直接检查，界面上停止按钮变成「关闭」，只清掉跟踪记录。`url` 填应用入口（登录后的首页或菜单），不要填具体功能页：Agent 从入口用 `browser_click` 逐级进入，弹窗和父级页面带入的数据、筛选条件和会话状态才会在；直接打开子页或弹窗地址只用于确认可达。
+
+`dev` 由 core 在会话终端里启动并等待端口，不负责端口自动分配；外部 `url` 模式只探测可达性，不启动也不停止对方进程。
 
 ## 7. 从源码运行
 
