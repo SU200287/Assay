@@ -126,6 +126,7 @@ import { ChannelStore } from './channel-store'
 import { ChannelService } from './channel-service'
 import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
+import { backupDatabase } from './database-backup'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
@@ -141,6 +142,18 @@ await mkdir(paths.attachments, { recursive: true, mode: 0o700 })
 await mkdir(paths.sessions, { recursive: true, mode: 0o700 })
 await mkdir(paths.browser, { recursive: true, mode: 0o700 })
 await mkdir(paths.skills, { recursive: true, mode: 0o700 })
+
+// Back up and check the durable database before any store opens it. A corrupt file is never
+// recreated: the path and the backups are the only evidence the user has.
+const backups = path.join(paths.home, 'backups')
+try {
+  const backup = await backupDatabase(paths.database, backups)
+  if (backup) console.log(`[antumi-core] backed up ${paths.database} to ${backup}`)
+} catch (error) {
+  console.error(`[antumi-core] cannot open ${paths.database}: ${error instanceof Error ? error.message : String(error)}`)
+  console.error(`[antumi-core] the database was left unchanged; backups are in ${backups}`)
+  process.exit(1)
+}
 
 // Before anything opens it: no database yet means this home has never run Antumi.
 const freshInstall = (await stat(paths.database).catch(() => null)) === null
