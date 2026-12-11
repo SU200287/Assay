@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // A small control surface outside the app: read core's state, and create or move chats and tasks.
 // It speaks the same loopback RPC as the desktop client, with the token from core.json.
-import { readFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { connect as connectTcp } from 'node:net'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import WebSocket from 'ws'
 
 const PROTOCOL_VERSION = 20
@@ -54,6 +58,8 @@ function connect(endpoint) {
 function usage() {
   console.log(`assay — 控制正在运行的 Assay core
 
+  assay export [--out <目录>] [--full]
+  assay import <目录> --yes [--force]
   assay status
   assay chats [--all]
   assay chats new --agent <kind> --project <path> [--title <title>] [--text <text>]
@@ -173,9 +179,305 @@ async function readQueue(client, conversationId) {
   }
 }
 
+// 导出/导入只处理本机数据，不经过 core：导出可以在 core 运行时做，导入必须先停 core。
+const DATA_FILES = [
+  'chat-settings.json',
+  'sources.json',
+  'credentials.json',
+  'mcp-servers.json',
+  'model-providers.json',
+  'agent-accounts.json',
+  'project-trust.json',
+  'awake.json',
+  'worktree-roots.json'
+]
+const DATA_DIRS = ['sessions', 'attachments', 'agent-accounts']
+const EXPORT_FILES = new Set(['antumi.db', ...DATA_FILES])
+const EXPORT_FORMAT = 'assay-export'
+const EXPORT_FORMAT_VERSION = 1
+
+function assayHome() {
+  return process.env.ANTUMI_HOME ?? join(homedir(), '.workbench')
+}
+
+function sqliteLiteral(value) {
+  return `'${value.replaceAll("'", "''")}'`
+}
+
+async function sha256(file) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+async function fileRecord(file, path) {
+  const info = await stat(file)
+  return { path, bytes: info.size, sha256: await sha256(file) }
+}
+
+function quickCheck(db) {
+  const problem = db.prepare('PRAGMA quick_check').all().find((row) => row.quick_check !== 'ok')
+  if (problem) throw new Error(`数据库检查失败：${problem.quick_check}`)
+}
+
+async function directoryRecord(dir, path) {
+  let files = 0
+  let bytes = 0
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      const child = await directoryRecord(full, path)
+      files += child.files
+      bytes += child.bytes
+    } else if (entry.isFile()) {
+      files += 1
+      bytes += (await stat(full)).size
+    }
+  }
+  return { path, files, bytes }
+}
+
+async function exportData(args) {
+  const flags = parseFlags(args)
+  const home = assayHome()
+  const source = join(home, 'antumi.db')
+  if (!(await stat(source).catch(() => null))?.isFile()) throw new Error(`没有找到 ${source}`)
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const out = resolve(flagValue(flags, 'out') ?? join(process.cwd(), `assay-export-${stamp}`))
+  const existing = await stat(out).catch(() => null)
+  if (existing) {
+    if (!existing.isDirectory()) throw new Error(`${out} 不是目录`)
+    if ((await readdir(out)).length > 0) throw new Error(`${out} 不是空目录，请换一个位置`)
+  } else {
+    await mkdir(out, { recursive: true, mode: 0o700 })
+  }
+
+  const db = new DatabaseSync(source)
+  let userVersion
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    quickCheck(db)
+    userVersion = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+    db.exec(`VACUUM INTO ${sqliteLiteral(join(out, 'antumi.db'))}`)
+  } finally {
+    db.close()
+  }
+
+  const copy = new DatabaseSync(join(out, 'antumi.db'), { readOnly: true })
+  try {
+    quickCheck(copy)
+  } finally {
+    copy.close()
+  }
+  await chmod(join(out, 'antumi.db'), 0o600)
+
+  const files = []
+  for (const name of DATA_FILES) {
+    const file = join(home, name)
+    if (!(await stat(file).catch(() => null))?.isFile()) continue
+    await copyFile(file, join(out, name))
+    await chmod(join(out, name), 0o600)
+    files.push(await fileRecord(join(out, name), name))
+  }
+
+  // 会话日志是聊天内容本体，默认一起导出；附件和账号目录可能很大，放在 --full。
+  const dirs = ['sessions', ...(args.includes('--full') ? ['attachments', 'agent-accounts'] : [])]
+  const directories = []
+  for (const name of dirs) {
+    const dir = join(home, name)
+    if (!(await stat(dir).catch(() => null))?.isDirectory()) continue
+    await cp(dir, join(out, name), { recursive: true })
+    directories.push(await directoryRecord(join(out, name), name))
+  }
+
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const database = await fileRecord(join(out, 'antumi.db'), 'antumi.db')
+  const manifest = {
+    format: EXPORT_FORMAT,
+    formatVersion: EXPORT_FORMAT_VERSION,
+    createdAt: Date.now(),
+    appVersion: pkg.version,
+    protocolVersion: PROTOCOL_VERSION,
+    database: { file: 'antumi.db', bytes: database.bytes, sha256: database.sha256, userVersion },
+    files,
+    directories
+  }
+  await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
+  console.log(`已导出到 ${out}`)
+  console.log(`antumi.db user_version=${userVersion}，配置 ${files.length} 个，目录 ${directories.map((entry) => entry.path).join('、') || '无'}`)
+}
+
+async function coreIsRunning(home) {
+  const text = await readFile(join(home, 'core.json'), 'utf8').catch(() => null)
+  if (!text) return false
+  let endpoint
+  try {
+    endpoint = JSON.parse(text)
+  } catch {
+    return false
+  }
+  if (!Number.isInteger(endpoint.port)) return false
+  return await new Promise((done) => {
+    const socket = connectTcp({ host: '127.0.0.1', port: endpoint.port })
+    let settled = false
+    const finish = (running) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      done(running)
+    }
+    socket.setTimeout(500)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
+
+async function readExport(dir) {
+  const text = await readFile(join(dir, 'manifest.json'), 'utf8').catch(() => null)
+  if (!text) throw new Error(`${dir} 不是 Assay 导出目录（缺少 manifest.json）`)
+  let manifest
+  try {
+    manifest = JSON.parse(text)
+  } catch {
+    throw new Error('manifest.json 不是有效的 JSON')
+  }
+  if (manifest?.format !== EXPORT_FORMAT || manifest.formatVersion !== EXPORT_FORMAT_VERSION) throw new Error('不支持的导出格式')
+  if (!Number.isInteger(manifest.protocolVersion)) throw new Error('导出清单缺少协议版本')
+  const database = manifest.database
+  if (
+    !database || database.file !== 'antumi.db'
+    || !Number.isInteger(database.bytes) || typeof database.sha256 !== 'string'
+    || !Number.isInteger(database.userVersion) || database.userVersion < 0
+  ) {
+    throw new Error('导出清单的数据库信息无效')
+  }
+  if (!Array.isArray(manifest.files)) throw new Error('导出清单缺少文件列表')
+  for (const record of manifest.files) {
+    if (!EXPORT_FILES.has(record.path) || record.path === 'antumi.db') throw new Error(`不支持的导出文件：${record.path}`)
+    if (!Number.isInteger(record.bytes) || typeof record.sha256 !== 'string') throw new Error(`导出清单的 ${record.path} 无效`)
+  }
+  if (!Array.isArray(manifest.directories)) throw new Error('导出清单缺少目录列表')
+  for (const record of manifest.directories) {
+    if (!DATA_DIRS.includes(record.path)) throw new Error(`不支持的导出目录：${record.path}`)
+    if (!Number.isInteger(record.files) || !Number.isInteger(record.bytes)) throw new Error(`导出清单的 ${record.path} 无效`)
+  }
+  return manifest
+}
+
+async function verifyExportFile(dir, record) {
+  const file = join(dir, record.path)
+  const info = await stat(file).catch(() => null)
+  if (!info?.isFile()) throw new Error(`导出缺少 ${record.path}`)
+  if (info.size !== record.bytes) throw new Error(`${record.path} 大小不一致`)
+  if (await sha256(file) !== record.sha256) throw new Error(`${record.path} 校验失败`)
+}
+
+async function importData(args) {
+  if (!args.includes('--yes')) throw new Error('导入会替换当前数据；确认后加 --yes 再执行')
+  const sourceArg = args.find((arg) => !arg.startsWith('--'))
+  if (!sourceArg) throw new Error('用法：assay import <导出目录> --yes [--force]')
+  const force = args.includes('--force')
+  const home = assayHome()
+  if (await coreIsRunning(home)) throw new Error('Assay/core 正在运行；请先完全退出再导入')
+  const source = resolve(sourceArg)
+  const manifest = await readExport(source)
+  if (manifest.protocolVersion > PROTOCOL_VERSION && !force) {
+    throw new Error(`导出由更新的 Assay 生成（协议 ${manifest.protocolVersion}，当前 ${PROTOCOL_VERSION}）；升级后再导入，或加 --force`)
+  }
+
+  await verifyExportFile(source, { path: 'antumi.db', bytes: manifest.database.bytes, sha256: manifest.database.sha256 })
+  for (const record of manifest.files) await verifyExportFile(source, record)
+  for (const record of manifest.directories) {
+    const actual = await directoryRecord(join(source, record.path), record.path)
+    if (actual.files !== record.files || actual.bytes !== record.bytes) throw new Error(`${record.path} 与清单不一致`)
+  }
+
+  const importedDb = join(source, 'antumi.db')
+  const imported = new DatabaseSync(importedDb, { readOnly: true })
+  let importedVersion
+  try {
+    quickCheck(imported)
+    importedVersion = Number(imported.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+  } finally {
+    imported.close()
+  }
+  if (importedVersion !== manifest.database.userVersion) throw new Error('导出清单与数据库版本不一致')
+
+  const currentDb = join(home, 'antumi.db')
+  const currentInfo = await stat(currentDb).catch(() => null)
+  if (currentInfo?.isFile() && !force) {
+    const current = new DatabaseSync(currentDb, { readOnly: true })
+    try {
+      const currentVersion = Number(current.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+      if (importedVersion > currentVersion) throw new Error(`导出的数据库版本 ${importedVersion} 比当前 ${currentVersion} 新；升级后再导入，或加 --force`)
+    } finally {
+      current.close()
+    }
+  }
+
+  await mkdir(home, { recursive: true, mode: 0o700 })
+  const backup = join(home, 'backups', `pre-import-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  await mkdir(backup, { recursive: true, mode: 0o700 })
+  try {
+    if (currentInfo?.isFile()) {
+      const current = new DatabaseSync(currentDb)
+      try {
+        current.exec(`VACUUM INTO ${sqliteLiteral(join(backup, 'antumi.db'))}`)
+      } finally {
+        current.close()
+      }
+    }
+    for (const name of DATA_FILES) {
+      const file = join(home, name)
+      if ((await stat(file).catch(() => null))?.isFile()) await copyFile(file, join(backup, name))
+    }
+    for (const record of manifest.directories) {
+      const target = join(home, record.path)
+      if ((await stat(target).catch(() => null))?.isDirectory()) await rename(target, join(backup, basename(target)))
+      await cp(join(source, record.path), target, { recursive: true })
+    }
+
+    for (const suffix of ['', '-wal', '-shm']) await rm(`${currentDb}${suffix}`, { force: true })
+    await copyFile(importedDb, `${currentDb}.importing`)
+    const copied = new DatabaseSync(`${currentDb}.importing`, { readOnly: true })
+    try {
+      quickCheck(copied)
+    } finally {
+      copied.close()
+    }
+    await chmod(`${currentDb}.importing`, 0o600)
+    await rename(`${currentDb}.importing`, currentDb)
+    for (const record of manifest.files) {
+      const target = join(home, record.path)
+      const temporary = `${target}.importing`
+      await copyFile(join(source, record.path), temporary)
+      await chmod(temporary, 0o600)
+      await rename(temporary, target)
+    }
+  } catch (error) {
+    throw new Error(`导入失败；导入前的数据在 ${backup}：${error instanceof Error ? error.message : String(error)}`)
+  }
+
+  console.log(`已导入 ${source}`)
+  console.log(`导入前的数据保存在 ${backup}`)
+  console.log('启动 Assay；core 会先检查并再备份一次。')
+}
+
 const [command, ...args] = process.argv.slice(2)
 if (!command || command === '-h' || command === '--help') {
   usage()
+  process.exit(0)
+}
+
+if (command === 'export' || command === 'import') {
+  try {
+    if (command === 'export') await exportData(args)
+    else await importData(args)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
   process.exit(0)
 }
 

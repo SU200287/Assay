@@ -24,6 +24,10 @@ core 的数据全部在 `ANTUMI_HOME` 下，默认是 `~/.workbench`。本文说
 
 `worktrees/` 下是任务和会话的 Git worktree。它可能保存着 Agent 唯一的工作副本，不属于普通数据目录，不能当成缓存删除；清理规则见 `AGENTS.md` 的 Safety 一节。
 
+## schema 版本
+
+`antumi.db` 只有一个 schema 版本：`PRAGMA user_version`，由 `TaskStore` 的 append-only 迁移推进。其他 store 共用这个文件，不各自维护版本；它们依赖 TaskStore 先建表和迁移。少数较早的列由 `ConversationStore` 在打开时按 `pragma_table_info` 幂等补齐，属于兼容旧库的兜底，不是第二套版本号。
+
 ## 启动备份
 
 core 在打开 `antumi.db` 之前：
@@ -36,6 +40,24 @@ core 在打开 `antumi.db` 之前：
 备份文件权限为 0600，备份目录为 0700。`VACUUM INTO` 会包含 WAL 中已提交的内容，所以上一次异常退出不会丢掉尾部写入。
 
 只备份 `antumi.db`。`sessions/`、`attachments/` 和 JSON 设置目前不在自动备份范围内；需要完整迁移时，停止 core 后整体复制 `ANTUMI_HOME`。
+
+## 导出与导入
+
+`assay` 命令行可以导出和恢复数据库、设置和会话日志：
+
+```bash
+assay export [--out <目录>] [--full]
+assay import <目录> --yes [--force]
+```
+
+- `export` 默认包含 `antumi.db`、上面列出的 JSON 设置和 `sessions/`；`--full` 再加上 `attachments/` 和 `agent-accounts/`。导出时 Assay 可以继续运行，数据库用 `VACUUM INTO` 取一致性快照。
+- 导出目录里的 `manifest.json` 记录格式版本、App/协议版本、数据库 `user_version`，以及每个文件的字节数和 SHA-256。
+- 导出目录包含 `credentials.json`、`agent-accounts.json` 等敏感文件，按敏感数据处理；不要上传到公开位置。
+- `import` 必须先完全退出 Assay/core。它会先校验清单和校验和，把当前数据库、设置、`sessions/`（以及清单里的其他目录）移到 `backups/pre-import-<时间>/`，再替换。
+- 导出由更新的 App 生成时默认拒绝；确认兼容后可加 `--force`。
+- 导入后启动 Assay；core 会再跑一次完整性和备份。
+- 不在导出里的数据：`skills/`、`plugins/`、`pets/`、`workbuddy-plugins/`、`browser/`。这些可以重新安装或下载；需要完整迁移时停止 core 后复制整个 `ANTUMI_HOME`。
+- `backups/pre-import-*` 不会被自动清理，确认导入无误后可以手动删除。
 
 ## 恢复
 
