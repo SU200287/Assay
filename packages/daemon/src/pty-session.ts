@@ -1,6 +1,7 @@
 import * as pty from 'node-pty'
 import { planLaunch, withoutEnv, type DaemonParsedParams } from '@antumi/protocol/node'
 import type { HostedProcess, ProcessEvents } from './session-host'
+import { startupDeviceAttributes } from './startup-device-attributes'
 
 type Launch = Omit<DaemonParsedParams<'spawn'>, 'cols' | 'rows'>
 
@@ -11,9 +12,17 @@ export function startPty({ command, args, cwd, env, unsetEnv }: Launch, cols: nu
   // On Windows the ConPTY node-pty ships, which keeps wide characters in a TUI's rows where an
   // older system one garbles them.
   const proc = pty.spawn(launch.file, launch.args, { name: 'xterm-256color', cwd, cols, rows, env: launch.env, useConptyDll: process.platform === 'win32' })
-  proc.onData(events.output)
+  const startup = startupDeviceAttributes((data) => proc.write(data))
+  proc.onData((data) => {
+    const visible = startup.accept(data)
+    if (visible) events.output(visible)
+  })
   // ConPTY can close without a status. Report an unknown failure, not a missing exit event.
-  proc.onExit(({ exitCode }) => events.exit(exitCode ?? -1))
+  proc.onExit(({ exitCode }) => {
+    const rest = startup.stop()
+    if (rest) events.output(rest)
+    events.exit(exitCode ?? -1)
+  })
   return {
     pid: proc.pid,
     write: (data) => proc.write(data),
