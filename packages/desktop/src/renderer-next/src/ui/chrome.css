@@ -1,0 +1,466 @@
+/* 会话“仪表台”层的细节：头部的三段层级、运行状态胶囊、空态与轮次页脚。
+   颜色一律取自 tokens.css，暖色只留给真正需要动手或正在运行的信号。 */
+
+/* ---------- 顶部会话头 ---------- */
+
+/* 三段结构：左侧项目 + 标题，中间 Agent，右侧状态与操作。标题最多两行，长标题不再截成一条。 */
+.thread-head {
+  gap: 14px;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  min-height: 58px;
+}
+
+.thread-head-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.thread-head-project {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 覆盖 shell.css 的单行标题：主层级允许两行，字重和字号只拉开一档。 */
+.thread-head-title h1 {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.32;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.thread-head-branch {
+  color: var(--text-3);
+  letter-spacing: 0;
+}
+
+/* Agent 名称与图标共用一个品牌色；头像本身仍用 shell.css 的底色规则。 */
+.thread-head-agent {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.thread-head-agent[data-agent='claude'] {
+  color: var(--accent);
+}
+
+.thread-head-agent[data-agent='codex'],
+.thread-head-agent[data-agent='opencode'],
+.thread-head-agent[data-agent='dsh'] {
+  color: var(--ok);
+}
+
+.thread-head-agent[data-agent='cursor'],
+.thread-head-agent[data-agent='gemini'] {
+  color: var(--info);
+}
+
+.thread-head-agent[data-agent='kimi'],
+.thread-head-agent[data-agent='antigravity'] {
+  color: var(--warn);
+}
+
+.thread-head-agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.thread-head .head-right {
+  gap: 7px;
+}
+
+/* ---------- 状态胶囊 ---------- */
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-pill-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-pill.tone-run {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border-2));
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* 运行中的细脉冲只扩一圈很小的光，不闪整块背景。 */
+.status-pill.tone-run .status-pill-dot {
+  animation: status-pill-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes status-pill-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 35%, transparent);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 0%, transparent);
+    opacity: 0.55;
+  }
+}
+
+.status-pill.tone-ok {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.status-pill.tone-wait {
+  border-color: transparent;
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* 失败只用危险色细线和文字，不铺红底。 */
+.status-pill.tone-fail {
+  border-color: color-mix(in srgb, var(--danger) 34%, var(--border-2));
+  background: transparent;
+  color: var(--danger);
+}
+
+.status-pill.tone-idle {
+  color: var(--text-2);
+}
+
+/* ---------- 空态 ---------- */
+
+.thread-empty {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  /* 容器查询会让空态按内容宽度收缩，这里显式铺满聊天列。 */
+  width: 100%;
+  align-items: stretch;
+  gap: 12px;
+  max-width: 600px;
+  padding: 0 4px;
+  margin-top: clamp(40px, 10vh, 104px);
+}
+
+/* 网格向两侧轻微出血；空态时裁掉横向溢出，避免聊天区出现多余的水平滚动条。 */
+.thread-scroll:has(.thread-empty) {
+  overflow-x: hidden;
+}
+
+/* 背景网格只在空态出现；离开这一屏（消息进来后空态卸载）自然消失。 */
+.thread-empty::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -72px -96px -48px;
+  pointer-events: none;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(ellipse 68% 58% at 50% 42%, transparent 34%, var(--surface) 88%),
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-position: center, center, center;
+  background-size: auto, 28px 28px, 28px 28px;
+}
+
+.thread-empty-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.thread-empty-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.thread-empty-mark[data-agent='codex'],
+.thread-empty-mark[data-agent='opencode'],
+.thread-empty-mark[data-agent='dsh'] {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.thread-empty-mark[data-agent='cursor'],
+.thread-empty-mark[data-agent='gemini'] {
+  background: var(--fill);
+  color: var(--info);
+}
+
+.thread-empty-mark[data-agent='kimi'],
+.thread-empty-mark[data-agent='antigravity'] {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.thread-empty-agent {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.thread-empty-agent strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 项目名是眉题（eyebrow）：mono、小号、拉开字距，提纲挈领地说明当前在哪个项目里。 */
+.thread-empty-context {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  line-height: 1.2;
+}
+
+.thread-empty h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+}
+
+.thread-empty p {
+  max-width: 54ch;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* 两列起步卡：前两张承担主要动作，第三张窄带只补一个检查动作。 */
+.thread-empty-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.thread-empty-prompt {
+  align-items: flex-start;
+  min-height: 68px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.thread-empty-prompt:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.thread-empty-prompt:focus-visible {
+  border-color: var(--accent);
+}
+
+.thread-empty-prompt span {
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-empty-prompt svg {
+  margin-top: 3px;
+  transform: none;
+  color: var(--text-3);
+}
+
+/* 第三张收成一条窄带，横跨两列。 */
+.thread-empty-prompt.is-strip {
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: 0;
+  padding: 8px 13px;
+}
+
+.thread-empty-prompt.is-strip svg {
+  margin-top: 0;
+  transform: rotate(-90deg);
+}
+
+/* 右栏展开时聊天列可能只有三百来像素，按容器宽度（而不是窗口）收成一列。 */
+@container (max-width: 460px) {
+  .thread-empty-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .thread-empty-prompt.is-strip {
+    grid-column: auto;
+  }
+
+  .thread-empty-prompt {
+    min-height: 0;
+  }
+}
+
+/* ---------- 轮次页脚：完成勾章与失败细线 ---------- */
+
+.real-turn {
+  position: relative;
+}
+
+/* 完成瞬间出现一次极轻的勾章；动画结束宽度与负边距抵消，不留下永久空档。 */
+.turn-seal {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ok) 42%, transparent);
+  border-radius: var(--radius-pill);
+  color: var(--ok);
+  animation: turn-seal 1.6s ease-out both;
+}
+
+@keyframes turn-seal {
+  0% {
+    width: 14px;
+    margin-left: 0;
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  55% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    width: 0;
+    margin-left: -8px;
+    border-width: 0;
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+/* 失败轮只把分隔线换成危险色细线，正文和统计保持安静。 */
+.real-turn-failed {
+  border-top-style: solid;
+  border-top-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+
+/* 工具卡失败同样只用细线和状态文字，不铺红底。 */
+.tool-failed .real-tool {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: var(--surface);
+}
+
+.real-tool .status.bad {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 36%, transparent);
+}
+
+.notice-card.error {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border-2));
+  background: transparent;
+}
+
+/* ---------- 窄窗 ---------- */
+
+@media (max-width: 900px) {
+  .thread-head {
+    gap: 9px;
+  }
+
+  /* 项目名让位给标题；Agent 只留图标，状态与操作保持可见。 */
+  .thread-head-project {
+    display: none;
+  }
+
+  .thread-head-agent-name {
+    display: none;
+  }
+
+  .status-pill {
+    height: auto;
+    min-height: 22px;
+    padding: 4px 8px;
+    font-size: 10px;
+    white-space: normal;
+  }
+}
+
+@media (max-width: 640px) {
+  .thread-empty-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .thread-empty-prompt.is-strip {
+    grid-column: auto;
+  }
+
+  .thread-empty h2 {
+    font-size: 23px;
+  }
+}
+
+/* ---------- reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .status-pill.tone-run .status-pill-dot {
+    animation: none;
+  }
+
+  /* 勾章在减少动态效果时不出现，页脚只保留统计。 */
+  .turn-seal {
+    display: none;
+    animation: none;
+  }
+
+  .thread-empty-prompt {
+    transition: none;
+  }
+}

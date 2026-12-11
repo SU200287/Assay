@@ -1,0 +1,171 @@
+/* 项目组：一个项目文件夹里的多个仓库作为成员行，挂在项目行下面。
+   颜色全部取 ui/tokens.css 的语义变量，成员行保持会话行的节奏，不新增层级边框。 */
+
+.sidebar .p-group-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+
+.sidebar .project-repos {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 4px 4px 22px;
+  min-width: 0;
+}
+
+.sidebar .project-repos-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  padding: 0 2px;
+}
+
+.sidebar .project-repos-head .section-label {
+  font-size: 9px;
+  letter-spacing: 0.02em;
+}
+
+.sidebar .project-repos-meta {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .project-repos-refresh {
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sidebar .project-repos:hover .project-repos-refresh,
+.sidebar .project-repos:focus-within .project-repos-refresh {
+  opacity: 1;
+}
+
+.sidebar .project-repo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 21px;
+  padding: 0 4px 0 6px;
+  border-left: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.sidebar .project-repo:hover {
+  background: var(--surface-sunken);
+}
+
+.sidebar .project-repo.current {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  color: var(--text);
+}
+
+.sidebar .project-repo-ico {
+  flex: none;
+  color: var(--text-3);
+}
+
+.sidebar .project-repo.current .project-repo-ico {
+  color: var(--accent);
+}
+
+.sidebar .project-repo-name {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .project-repo-relative {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .project-repo-branch {
+  flex: none;
+  max-width: 34%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .project-repo-sync {
+  flex: none;
+  color: var(--text-3);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar .project-repo-dirty {
+  flex: none;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: center;
+}
+
+.sidebar .project-repo-open {
+  flex: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.sidebar .project-repo:hover .project-repo-open,
+.sidebar .project-repo:focus-within .project-repo-open {
+  opacity: 1;
+}
+
+.sidebar .project-repos-note {
+  padding: 1px 6px 2px;
+  color: var(--text-3);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+/* 整批扫描失败只在项目列表顶部提示一次。 */
+.sidebar .project-scan-error {
+  margin: 2px 6px 4px;
+  color: var(--danger);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+/* 窄窗口里先让相对路径收缩，仓库名和分支仍然可读。 */
+@media (max-width: 980px) {
+  .sidebar .project-repo-relative {
+    display: none;
+  }
+}

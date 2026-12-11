@@ -1,0 +1,286 @@
+/* 设置 → 用量与成本：额度卡片、成本指标、每日成本表与最近会话列表。 */
+.usage-dashboard-range {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 10.5px;
+  padding: 3px 5px;
+}
+
+.usage-dashboard-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 区块之间用分隔线收束，首块由设置区自身的间距承担。 */
+.usage-dashboard-block + .usage-dashboard-block {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.usage-dashboard-heading {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.usage-dashboard-subheading {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.usage-dashboard-quotas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.usage-dashboard-quota {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 8px 10px;
+}
+
+.usage-dashboard-quota-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.usage-dashboard-quota-head strong {
+  font-size: 11.5px;
+}
+
+.usage-dashboard-account {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.usage-dashboard-plan {
+  flex: none;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-3);
+  padding: 1px 6px;
+  font-size: 9.5px;
+}
+
+.usage-dashboard-windows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.usage-dashboard-window {
+  display: grid;
+  grid-template-columns: 90px minmax(60px, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 10.5px;
+}
+
+.usage-dashboard-window-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.usage-dashboard-meter {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.usage-dashboard-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+
+.usage-dashboard-window-value {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.usage-dashboard-window[data-level='warning'] .usage-dashboard-meter > span {
+  background: var(--warn);
+}
+
+.usage-dashboard-window[data-level='critical'] .usage-dashboard-meter > span {
+  background: var(--danger);
+}
+
+.usage-dashboard-window[data-level='warning'] .usage-dashboard-window-value {
+  color: var(--warn);
+}
+
+.usage-dashboard-window[data-level='critical'] .usage-dashboard-window-value {
+  color: var(--danger);
+}
+
+.usage-dashboard-window-reset {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.usage-dashboard-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.usage-dashboard-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+}
+
+.usage-dashboard-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 6px 8px;
+}
+
+.usage-dashboard-metric-label {
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.usage-dashboard-metric-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-dashboard-metric-note {
+  color: var(--text-3);
+  font-size: 9px;
+}
+
+.usage-dashboard-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.usage-dashboard-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+
+.usage-dashboard-table th,
+.usage-dashboard-table td {
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.usage-dashboard-table th {
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.usage-dashboard-table tbody tr + tr {
+  border-top: 1px solid var(--border);
+}
+
+.usage-dashboard-table td {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-dashboard-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.usage-dashboard-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 5px 8px;
+  font-size: 10.5px;
+}
+
+.usage-dashboard-session-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.usage-dashboard-session-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.usage-dashboard-session-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.usage-dashboard-session-cost {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 620px) {
+  .usage-dashboard-quotas {
+    grid-template-columns: 1fr;
+  }
+
+  .usage-dashboard-window {
+    grid-template-columns: 76px minmax(50px, 1fr) auto;
+  }
+}

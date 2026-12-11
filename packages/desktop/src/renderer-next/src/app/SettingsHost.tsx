@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useCore } from '../core/core'
+import { matchesKeybindingAction } from './keybindings-store'
 import { SettingsPanel } from './SettingsPanel'
 
 // The gear is wired in the sidebar later; the shortcut works from anywhere now.
@@ -10,10 +11,9 @@ export function SettingsHost() {
   useEffect(() => {
     const openSettings = () => setOpen(true)
     const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === ',') {
-        event.preventDefault()
-        setOpen(true)
-      }
+      if (!matchesKeybindingAction('open-settings', event)) return
+      event.preventDefault()
+      setOpen(true)
     }
     window.addEventListener('assay:open-settings', openSettings)
     window.addEventListener('keydown', shortcut)

@@ -1,0 +1,141 @@
+{
+  "label": "after3",
+  "thread": {
+    "initial": {
+      "mode": "thread",
+      "initialCommitMs": 1876.5999999642372,
+      "firstPaintMs": 2005.8999999761581,
+      "domNodes": 21774,
+      "htmlLength": 1690289,
+      "memoryBytes": 75880373,
+      "longTasks": [
+        1987
+      ],
+      "done": true
+    },
+    "inputCollapsed": {
+      "syncMedian": 0.6,
+      "syncMax": 1.5,
+      "frameMedian": 16.7,
+      "frameMax": 16.8
+    },
+    "scrollCollapsed": {
+      "frames": 90,
+      "totalMs": 1500,
+      "p50": 16.7,
+      "p95": 16.9,
+      "max": 23.4,
+      "scrollTop": 10800,
+      "scrollHeight": 170082
+    },
+    "expanded": {
+      "expandSyncMs": 0.5,
+      "timelineMs": 86.5,
+      "expandSettledMs": 396,
+      "expandLongTasks": [
+        101
+      ],
+      "domNodes": 27628,
+      "memoryBytes": 84762562
+    },
+    "inputExpanded": {
+      "syncMedian": 0.6,
+      "syncMax": 1.2,
+      "frameMedian": 16.6,
+      "frameMax": 16.9
+    },
+    "scrollExpanded": {
+      "frames": 90,
+      "totalMs": 1500,
+      "p50": 16.7,
+      "p95": 17,
+      "max": 17.4,
+      "scrollTop": 10800,
+      "scrollHeight": 186984
+    }
+  },
+  "diff": {
+    "initial": {
+      "mode": "diff",
+      "initialCommitMs": 16,
+      "firstPaintMs": 64.59999996423721,
+      "domNodes": 4219,
+      "htmlLength": 214894,
+      "memoryBytes": 93809831,
+      "longTasks": [
+        78
+      ],
+      "done": true
+    },
+    "focusState": {
+      "search": "?mode=diff",
+      "targetRendered": false,
+      "scrollTop": 0,
+      "rowCount": 600
+    },
+    "scroll": {
+      "frames": 120,
+      "totalMs": 2000,
+      "p50": 16.7,
+      "p95": 16.9,
+      "max": 17.1,
+      "scrollTop": 4800,
+      "scrollHeight": 10747
+    },
+    "after": {
+      "domNodes": 4219,
+      "memoryBytes": 94237533,
+      "rowCount": 600
+    }
+  },
+  "diffFocus": {
+    "initial": {
+      "mode": "diff",
+      "initialCommitMs": 518.8999999761581,
+      "firstPaintMs": 717.1999999880791,
+      "domNodes": 70023,
+      "htmlLength": 3613755,
+      "memoryBytes": 100702267,
+      "longTasks": [
+        596,
+        94,
+        61
+      ],
+      "done": true
+    },
+    "focusState": {
+      "search": "?mode=diff&focus=9000",
+      "targetRendered": true,
+      "scrollTop": 177808,
+      "rowCount": 10001
+    },
+    "scroll": {
+      "frames": 120,
+      "totalMs": 1992,
+      "p50": 16.7,
+      "p95": 17.8,
+      "max": 18.7,
+      "scrollTop": 4800,
+      "scrollHeight": 178455
+    },
+    "after": {
+      "domNodes": 70023,
+      "memoryBytes": 52573878,
+      "rowCount": 10001
+    }
+  },
+  "markdown": {
+    "initial": {
+      "mode": "markdown",
+      "initialCommitMs": 233,
+      "firstPaintMs": 250.5999999642372,
+      "domNodes": 1935,
+      "htmlLength": 96067,
+      "memoryBytes": 82202158,
+      "longTasks": [
+        272
+      ],
+      "done": true
+    }
+  }
+}

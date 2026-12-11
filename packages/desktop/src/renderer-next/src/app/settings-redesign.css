@@ -1,0 +1,1514 @@
+/* 独立设置壳：左侧分类、右侧内容、顶部搜索。颜色只取 tokens.css 的语义变量。 */
+
+.settings-redesign-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  /* 用文字色做遮罩：浅色下压暗，深色下抬亮一层，两边都不会变成另一套配色。 */
+  background: color-mix(in srgb, var(--text) 28%, transparent);
+}
+
+.settings-redesign {
+  width: min(1080px, 96vw);
+  height: min(820px, 90vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.sr-topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sr-title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sr-title strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sr-title span {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.sr-search {
+  position: relative;
+  display: block;
+  width: min(330px, 42vw);
+  margin-left: auto;
+}
+
+.sr-search svg {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+/* 宽度和图标留白是搜索框的布局差异；高度、边线、focus 等由文件末尾的统一控件区负责。 */
+.sr-search input {
+  width: 100%;
+  padding: 0 46px 0 29px;
+}
+
+/* 清除按钮只在有查询时出现，位置固定在输入框右侧。 */
+.sr-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.sr-search-clear:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+.sr-search-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sr-close {
+  flex: none;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.sr-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 206px minmax(0, 1fr);
+}
+
+.sr-nav {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.sr-nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+}
+
+.sr-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sr-nav-item:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sr-nav-item:active {
+  background: var(--fill-2);
+}
+
+.sr-nav-item[aria-current='page'] {
+  /* 浅底标出当前分类，左侧 2px 赤陶细轨把视线接回内容标题。 */
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* theme-atmosphere 给当前项加了一圈 1px 内描边；用更具体的选择器让位给左侧细轨。 */
+.settings-redesign .sr-nav-list .sr-nav-item[aria-current='page'] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sr-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sr-nav-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.sr-cat-select {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.sr-cat-select select {
+  flex: 1;
+  min-width: 0;
+}
+
+.sr-content {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 28px 40px;
+  scrollbar-gutter: stable;
+}
+
+.sr-content-head {
+  max-width: 820px;
+  margin-bottom: 16px;
+  scroll-margin-top: 12px;
+}
+
+.sr-content-head h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.sr-content-head p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sr-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 860px;
+}
+
+.sr-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.sr-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px 9px;
+}
+
+.sr-card-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* 标题下的用途说明：说清这张卡片实际能做什么，不重复标题。 */
+.sr-card-head .sr-card-purpose {
+  margin: 4px 0 0;
+  max-width: 66ch;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.sr-card-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.sr-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+.sr-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 0;
+}
+
+.sr-row + .sr-row {
+  border-top: 1px solid var(--border);
+}
+
+.sr-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sr-row-label {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sr-row-desc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sr-row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sr-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sr-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.sr-list-row + .sr-list-row {
+  border-top: 1px solid var(--border);
+}
+
+.sr-list-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sr-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-list-meta {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-list-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sr-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sr-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sr-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sr-form .real-input {
+  flex: 1;
+  min-width: 150px;
+  width: auto;
+}
+
+/* 控件外观统一在文件末尾的「统一控件」区定义，这里只保留布局约束。 */
+.sr-form select,
+.sr-default-row select {
+  max-width: 100%;
+}
+
+.sr-form input[type='datetime-local'] {
+  flex: none;
+}
+
+.sr-schedule-edit {
+  padding-top: 6px;
+}
+
+.sr-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 2px 0 4px;
+}
+
+.sr-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.sr-check input {
+  accent-color: var(--accent);
+}
+
+.sr-check:has(input:disabled) {
+  opacity: 0.5;
+}
+
+.sr-defaults {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sr-subheading {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.sr-default-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.sr-keys {
+  display: flex;
+  flex-direction: column;
+}
+
+.sr-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.sr-key-row + .sr-key-row {
+  border-top: 1px solid var(--border);
+}
+
+.sr-key-row kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.sr-inset {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sr-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.sr-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 读取失败：错误与重试同处一行，窄窗时重试按钮换到下一行。 */
+.sr-load-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+}
+
+.sr-load-error .sr-error {
+  flex: 1;
+  min-width: 160px;
+}
+
+/* 首次加载的占位骨架：只用页面填充色，不引入新的颜色；标题与用途说明保持可见。 */
+.sr-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0 4px;
+}
+
+.sr-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sr-skeleton-line,
+.sr-skeleton-pill {
+  border-radius: var(--radius-pill);
+  background-color: var(--fill);
+  background-image: linear-gradient(90deg, var(--fill) 0%, var(--fill-2) 45%, var(--fill) 90%);
+  background-size: 220% 100%;
+  animation: sr-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.sr-skeleton-line {
+  flex: 0 1 auto;
+  height: 12px;
+}
+
+.sr-skeleton-pill {
+  flex: none;
+  width: 42px;
+  height: 18px;
+}
+
+@keyframes sr-skeleton-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+
+  to {
+    background-position: -20% 0;
+  }
+}
+
+/* 行内写操作反馈：忙碌、成功和失败都留在操作所在的位置，不只靠 toast。 */
+.sr-status {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.sr-status.ok {
+  color: var(--ok);
+}
+
+.sr-status.error {
+  color: var(--danger);
+}
+
+/* 表单校验紧贴字段；sr-form 会换行，所以提示单独占满一行。 */
+.sr-field-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.sr-field-hint.error {
+  color: var(--danger);
+}
+
+/* 危险操作的行内确认：说明影响与能否恢复，确认按钮使用危险色。 */
+.sr-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+}
+
+/* 不可恢复操作的红色 eyebrow 独占确认条第一行。 */
+.sr-confirm-eyebrow {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+}
+
+.sr-confirm-message {
+  flex: 1;
+  min-width: min(180px, 100%);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 操作对象、路径与影响范围：保留换行，可滚动，可选中复制。 */
+.sr-confirm-details {
+  flex-basis: 100%;
+  min-width: 0;
+  max-height: 132px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sr-confirm .btn.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--accent-text);
+}
+
+.sr-meta {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.sr-mono {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.sr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.sr-badge.ok {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+
+.sr-badge.warn {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.sr-badge.bad {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.sr-badge.neutral {
+  color: var(--text-3);
+  background: var(--fill);
+}
+
+.sr-badge.accent {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.sr-switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill-2);
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.sr-switch.on {
+  background: var(--accent);
+}
+
+.sr-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sr-switch:not(:disabled):hover {
+  box-shadow: 0 0 0 2px var(--fill-2);
+}
+
+.sr-switch.on:not(:disabled):hover {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+.sr-switch:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sr-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sr-switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  transition: transform 120ms;
+}
+
+.sr-switch.on .sr-switch-knob {
+  transform: translateX(14px);
+}
+
+.sr-theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.sr-theme-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sr-theme-option:hover {
+  border-color: var(--text-3);
+  background: var(--surface-raised);
+}
+
+.sr-theme-option:active {
+  border-color: var(--accent);
+}
+
+.sr-theme-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.sr-theme-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sr-theme-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--fill-2);
+  color: var(--text-2);
+}
+
+.sr-theme-option[aria-pressed='true'] .sr-theme-icon {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.sr-theme-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sr-theme-copy strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.sr-theme-copy span {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.sr-readme {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.sr-readme pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sr-schedule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sr-schedule-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.sr-schedule-heading > .btn {
+  margin-left: auto;
+}
+
+.sr-schedule-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-schedule-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-empty {
+  margin: 0;
+  padding: 10px 0;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.sr-empty-search {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 16px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.sr-empty-search p {
+  margin: 0;
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* 空结果给出两条出路：只清搜索，或直接回到通用分类。 */
+.sr-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* ==== 搜索结果 ====
+   每个结果同时给出具体设置名、分类/卡片面包屑和说明；点选后由锚点滚动并高亮真实控件。 */
+.sr-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 860px;
+}
+
+.sr-search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sr-search-result:hover {
+  border-color: var(--accent);
+  background: var(--fill);
+}
+
+.sr-search-result:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sr-search-result-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sr-search-result-title {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sr-search-result-title mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* 动态实例的状态：停用/异常/不可用要在结果里一眼可见，但仍保持轻量。 */
+.sr-search-result-state {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.sr-search-result-state.disabled {
+  background: var(--fill);
+  color: var(--text-3);
+}
+
+.sr-search-result-state.unavailable {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.sr-search-result-state.error {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.sr-search-result-state.ready {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* 动态实例加载/读取失败的非阻塞提示：不遮挡静态设置结果。 */
+.sr-search-dynamic-note {
+  margin: 0 0 10px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.sr-search-result-breadcrumb {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.sr-search-result-desc {
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 深链落点：短暂描边 + 浅色底，让用户一眼看到“就是这一行”。 */
+.sr-jump-hit {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  background: var(--accent-bg);
+  animation: sr-jump-pulse 1.8s ease-out;
+}
+
+@keyframes sr-jump-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 38%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+/* ==== 统一控件 ====
+   设置页内容区的输入框、下拉框、多行文本和复选框共用同一套高度、圆角、边线、
+   focus 与 disabled 规则；各区块只保留布局差异。 */
+.settings-redesign {
+  --sr-control-height: 30px;
+}
+
+.settings-redesign .sr-content :is(
+  input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden'])),
+  select
+) {
+  height: var(--sr-control-height);
+  padding: 0 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.settings-redesign .sr-content textarea {
+  min-height: 64px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  resize: vertical;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+/* 顶栏搜索不在内容区，单独补齐与上面一致的外观；左侧留出放大镜位置。 */
+.settings-redesign .sr-search input {
+  width: 100%;
+  height: var(--sr-control-height);
+  padding: 0 10px 0 29px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+/* 下拉框去掉系统箭头，用文字色画一个 5px 的 V。 */
+.settings-redesign .sr-content select:not([multiple]) {
+  padding-right: 28px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+    linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) calc(50% + 1px),
+    calc(100% - 9px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+/* 搜索框自带的清除/装饰按钮与日期控件的图标也去掉浏览器默认外观。 */
+.settings-redesign input[type='search']::-webkit-search-decoration,
+.settings-redesign input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.settings-redesign input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  opacity: 0.55;
+  cursor: pointer;
+}
+
+.settings-redesign input[type='datetime-local']::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+/* 复选框：自绘方框和勾，checked 与 disabled 都沿用同一套 token。 */
+.settings-redesign input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background-color: var(--surface);
+  color: var(--accent-text);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.settings-redesign input[type='checkbox']:not(:disabled):hover {
+  border-color: var(--text-3);
+}
+
+.settings-redesign input[type='checkbox']:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.settings-redesign input[type='checkbox']::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  clip-path: polygon(14% 46%, 0 60%, 38% 100%, 100% 18%, 86% 4%, 37% 72%);
+  transform: scale(0);
+  transition: transform 120ms ease;
+}
+
+.settings-redesign input[type='checkbox']:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.settings-redesign input[type='checkbox']:checked::before {
+  transform: scale(1);
+}
+
+/* 鼠标悬停只加深一档边线，不改变控件尺寸；focus 仍由下方规则接管。 */
+.settings-redesign .sr-content :is(
+  input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden'])),
+  select,
+  textarea
+):hover:not(:disabled):not(:focus) {
+  border-color: var(--border-strong);
+}
+
+.settings-redesign .sr-search input:hover:not(:focus) {
+  border-color: var(--border-strong);
+}
+
+/* focus 统一为赤陶边线；外环交给全局 accessibility.css 的键盘焦点样式，避免双环。 */
+.settings-redesign .sr-content :is(
+  input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden'])),
+  select,
+  textarea
+):focus,
+.settings-redesign .sr-content :is(
+  input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden'])),
+  select,
+  textarea
+):focus-visible,
+.settings-redesign .sr-search input:focus,
+.settings-redesign .sr-search input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.settings-redesign input[type='checkbox']:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* disabled 不再依赖浏览器灰化：统一换浅底、降一档文字色并禁止指针。
+   透明度由 accessibility.css 统一保持 0.9，保证标签仍可读。 */
+.settings-redesign .sr-content :is(
+  input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden'])),
+  select,
+  textarea
+):disabled {
+  background-color: var(--fill);
+  color: var(--text-3);
+  -webkit-text-fill-color: var(--text-3);
+  cursor: not-allowed;
+}
+
+.settings-redesign input[type='checkbox']:disabled {
+  background-color: var(--fill);
+  cursor: not-allowed;
+}
+
+/* 选中后禁用仍保留赤陶色，避免用“未选中”的底色误导。 */
+.settings-redesign input[type='checkbox']:checked:disabled {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.settings-redesign input::placeholder,
+.settings-redesign textarea::placeholder {
+  color: var(--text-3);
+}
+
+/* PluginsPanel 的卸载确认不走 ConfirmBar，用同一套红色 eyebrow 保持危险操作一致。 */
+.sr-plugins .plugins-confirm::before {
+  content: '此操作不可恢复';
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+}
+
+/* PluginsPanel 自带区块头和刷新按钮；卡片头已经给出标题，这里只保留刷新并去掉重复内边距。 */
+.sr-plugins .settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+}
+
+.sr-plugins .settings-label {
+  justify-content: flex-end;
+}
+
+.sr-plugins .settings-label > span {
+  display: none;
+}
+
+/* UsageDashboard keeps its own class names; scope only the section shell it expects. */
+.sr-usage .settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.sr-usage .settings-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.sr-usage .settings-label > span:first-child {
+  margin-right: auto;
+}
+
+.sr-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.settings-redesign :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-redesign input {
+  caret-color: var(--accent);
+}
+
+@media (max-width: 900px) {
+  .sr-body {
+    grid-template-columns: 178px minmax(0, 1fr);
+  }
+
+  .sr-content {
+    padding: 20px 20px 32px;
+  }
+}
+
+@media (max-width: 760px) {
+  .settings-redesign-overlay {
+    padding: 0;
+  }
+
+  .settings-redesign {
+    width: 100vw;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .sr-topbar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .sr-search {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .sr-close {
+    margin-left: auto;
+  }
+
+  .sr-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sr-nav {
+    display: none;
+  }
+
+  .sr-cat-select {
+    display: flex;
+  }
+
+  .sr-content {
+    padding: 18px 16px 32px;
+  }
+
+  .sr-theme-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sr-row {
+    flex-wrap: wrap;
+  }
+
+  .sr-row-text {
+    flex-basis: 100%;
+  }
+
+  .sr-row-control {
+    margin-left: 0;
+  }
+
+  .sr-list-row {
+    flex-wrap: wrap;
+  }
+
+  .sr-list-side {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .sr-form .real-input {
+    min-width: 120px;
+  }
+}
+
+/* 更窄的窗口：表单控件各占一行，按钮仍按内容宽度排列；确认条与空结果不撑破内容区。 */
+@media (max-width: 520px) {
+  .sr-topbar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .sr-content {
+    padding: 14px 12px 28px;
+  }
+
+  .sr-content-head h2 {
+    font-size: 18px;
+  }
+
+  .sr-card-head {
+    padding: 12px 12px 8px;
+  }
+
+  .sr-card-body {
+    padding: 0 12px 10px;
+  }
+
+  .sr-form :is(input, select, textarea) {
+    flex-basis: 100%;
+  }
+
+  .sr-form .btn {
+    flex: 0 0 auto;
+  }
+
+  .sr-default-row {
+    flex-wrap: wrap;
+  }
+
+  .sr-default-row select {
+    width: 100%;
+  }
+
+  .sr-default-row .field-select,
+  .sr-default-row .field-select-trigger {
+    width: 100%;
+  }
+
+  .sr-key-row {
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+
+  .sr-list-side {
+    gap: 4px;
+  }
+
+  .sr-list-side .btn {
+    flex: none;
+  }
+
+  .sr-confirm-message {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .sr-confirm-details {
+    max-height: 96px;
+  }
+
+  .sr-theme-option {
+    padding: 8px;
+  }
+
+  .sr-empty-search {
+    padding: 48px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-switch,
+  .sr-switch-knob {
+    transition: none;
+  }
+
+  .settings-redesign input[type='checkbox'] {
+    transition: none;
+  }
+
+  .sr-skeleton-line,
+  .sr-skeleton-pill {
+    animation: none;
+  }
+}

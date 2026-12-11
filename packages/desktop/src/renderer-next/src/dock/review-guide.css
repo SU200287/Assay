@@ -1,0 +1,275 @@
+.review-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* 顶部证据：文件数、检查摘要、HEAD 都来自已有 checks / changes，不调用模型。 */
+.review-guide-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 8px 10px;
+}
+.review-guide-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 2px;
+}
+.review-guide-metrics > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.review-guide-metrics b {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.review-guide-metrics b.bad {
+  color: var(--danger);
+}
+.review-guide-metrics span {
+  color: var(--text-3);
+  font-size: 10px;
+}
+.review-guide-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.review-guide-row > span {
+  flex: none;
+  width: 34px;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+.review-guide-row code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 阅读顺序：数字即下方文件卡片的顺序，点击直接进入 diff。 */
+.review-guide-order {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.review-guide-order li {
+  min-width: 0;
+}
+.review-guide-order button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 3px 4px;
+  text-align: left;
+}
+.review-guide-order button:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.review-guide-order-no {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+.review-guide-order-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-guide-kind {
+  flex: none;
+  border-radius: 3px;
+  background: var(--fill);
+  color: var(--text-3);
+  padding: 1px 5px;
+  font-size: 9.5px;
+}
+.review-guide-kind.kind-added,
+.review-guide-kind.kind-untracked {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.review-guide-kind.kind-modified {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.review-guide-kind.kind-deleted {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.review-guide-kind.kind-renamed {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.review-guide-expand {
+  margin-left: auto;
+  padding: 2px 7px;
+  font-size: 10px;
+}
+.review-guide-note .btn {
+  padding: 2px 7px;
+  font-size: 10px;
+}
+.review-guide-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.review-guide-file {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 7px 8px;
+}
+.review-guide-file-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.review-guide-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font-size: 11px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.review-guide-path:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.review-guide-size {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+.review-guide-old {
+  font-size: 10px;
+}
+.review-guide-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-guide-load {
+  align-self: flex-start;
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+/* 文件内按 hunk 展示；每一行都是按钮，点击复用现有 diff 预览。 */
+.review-guide-hunk {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+}
+.review-guide-hunk-head {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--fill);
+  color: var(--accent);
+  padding: 3px 7px;
+  font-size: 9.5px;
+  text-align: left;
+}
+.review-guide-hunk-head:hover {
+  background: var(--fill-2);
+}
+.review-guide-lines {
+  display: flex;
+  flex-direction: column;
+}
+.review-guide-line {
+  display: grid;
+  grid-template-columns: 30px 30px 14px minmax(0, 1fr);
+  align-items: baseline;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  padding: 1px 7px 1px 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.55;
+  text-align: left;
+}
+.review-guide-line:hover {
+  background: var(--fill);
+}
+.review-guide-line.add {
+  background: var(--diff-add);
+}
+.review-guide-line.del {
+  background: var(--diff-del);
+}
+.review-guide-no {
+  color: var(--text-3);
+  padding-right: 6px;
+  font-size: 9px;
+  text-align: right;
+  user-select: none;
+}
+.review-guide-sign {
+  color: var(--text-3);
+  text-align: center;
+  user-select: none;
+}
+.review-guide-line.add .review-guide-sign {
+  color: var(--ok);
+}
+.review-guide-line.del .review-guide-sign {
+  color: var(--danger);
+}
+.review-guide-code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

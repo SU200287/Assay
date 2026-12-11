@@ -1,0 +1,336 @@
+/* 浏览器设计 v2：把导航、截图与网络调试分成两行，并给网络 mock/记录一个可收起的抽屉。
+   颜色只取 tokens.css 的变量，浅色与深色主题自动跟随。 */
+
+.browser-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.browser-actions .btn {
+  padding: 3px 8px;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.browser-net-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* 标注入口：打开后页面内的浮动面板接管指针，面板明确显示「Agent 暂停」。 */
+.browser-annotate-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.browser-ownership {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  background: var(--surface);
+  font-size: 10.5px;
+}
+
+.browser-ownership[data-owner='agent'] {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+
+.browser-ownership[data-owner='annotation'] {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: var(--warn);
+}
+
+/* 抽屉打开时让预览区收缩，避免面板较矮时内容溢出。 */
+.browser-net ~ .browser-frame {
+  min-height: 120px;
+}
+
+.browser-net {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  min-height: 0;
+  max-height: min(46vh, 400px);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 7px 8px 8px;
+}
+
+.browser-net-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.browser-net-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+}
+
+.browser-net-tab {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  padding: 3px 7px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.browser-net-tab[aria-selected='true'] {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+.browser-net-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.browser-net-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.browser-net-section + .browser-net-section {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+}
+
+.browser-net-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.browser-net-title span {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-weight: 400;
+}
+
+.browser-net-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.browser-net-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 3px;
+  border-radius: var(--radius-xs);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+.browser-net-row[data-bad] {
+  background: var(--danger-bg);
+}
+
+.browser-net-row[data-mock] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.browser-net-status {
+  flex: none;
+  width: 34px;
+  color: var(--text-3);
+  text-align: right;
+}
+
+.browser-net-row[data-bad] .browser-net-status {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.browser-net-method {
+  flex: none;
+  width: 42px;
+  color: var(--text-3);
+  text-transform: uppercase;
+}
+
+.browser-net-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-net-badge {
+  flex: none;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 15px;
+}
+
+.browser-net-time {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.browser-net-console {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 150px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.browser-net-line {
+  padding: 1px 3px;
+  border-radius: var(--radius-xs);
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.browser-net-line[data-level='error'] {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+
+.browser-net-line[data-level='warning'] {
+  color: var(--warn);
+}
+
+.browser-net-empty {
+  margin: 0;
+  padding: 3px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.browser-net-error {
+  flex: none;
+  border-radius: var(--radius-xs);
+  background: var(--danger-bg);
+  color: var(--danger);
+  padding: 4px 6px;
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.browser-net-form {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.browser-net-form .real-input {
+  font-size: 11px;
+}
+
+.browser-net-form textarea.real-input {
+  resize: vertical;
+  min-height: 52px;
+  font-family: var(--mono);
+  line-height: 1.45;
+}
+
+.browser-net-form-row {
+  display: flex;
+  gap: 5px;
+}
+
+.browser-net-status-input {
+  flex: none;
+  width: 76px;
+}
+
+.browser-net-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.browser-net-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 3px 5px;
+  min-width: 0;
+}
+
+/* 关闭的规则仍然可见，但不再参与匹配。 */
+.browser-net-rule:not([data-enabled]) {
+  opacity: 0.55;
+}
+
+.browser-net-rule-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.browser-net-rule-main input {
+  flex: none;
+  margin: 0;
+}
+
+.browser-net-rule-pattern {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text);
+}
+
+.browser-net-rule-meta {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 9.5px;
+}

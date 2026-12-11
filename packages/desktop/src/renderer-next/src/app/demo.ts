@@ -5,9 +5,12 @@ export type Chat = {
   title: string
   projectId: string
   agent: string
+  agentKind?: string
   branch?: string
   state: ChatState
   meta: string
+  pinned?: boolean
+  updatedAt?: number
 }
 
 export type Project = { id: string; name: string; color: string; chats: Chat[] }

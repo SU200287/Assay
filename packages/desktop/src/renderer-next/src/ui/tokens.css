@@ -1,100 +1,166 @@
 /* Workbench's shell tokens. The canonical table lives in DESIGN.md; the old renderer still keeps
-   its own block in styles.css until it is retired, so these values are copied, not re-invented. */
+   its own block in styles.css until it is retired, so these values are copied, not re-invented.
+
+   主题方向：中性冷灰画布 + 深墨文字 + 唯一的赤陶强调色。
+   画布保持中性，暖色只出现在需要动手的地方；浅色和深色共用同一套语义名。 */
 :root {
   color-scheme: light;
-  --bg: #f8f8f8;
-  --surface: #ffffff;
-  --border: #efefef;
-  --border-2: #e7e7e8;
-  --text: #1a1c1f;
-  --text-2: #5f6368;
-  --text-3: #73777b;
-  --accent: #c2542d;
+
+  /* 画布与表面：中性冷灰画布，主内容抬一层，浮层再抬一层。 */
+  --bg: #f1f3f5;
+  --surface: #fafbfc;
+  --surface-raised: #ffffff;
+  --surface-sunken: #e9ecf0;
+
+  /* 边线分档：日常分隔、控件边、需要看清的边。 */
+  --border: #e3e5e8;
+  --border-2: #d5d8dc;
+  --border-strong: #bfc4ca;
+
+  /* 文字三级：深墨正文、次级说明、占位与计数。 */
+  --text: #1b1e22;
+  --text-2: #555b63;
+  --text-3: #687078;
+
+  /* 唯一色相：赤陶。实色只给要用户动手的那个动作。 */
+  --accent: #b94f2b;
   --accent-text: #ffffff;
-  --accent-bg: rgb(194 84 45 / 9%);
-  --fill: rgb(0 0 0 / 3%);
-  --fill-2: rgb(0 0 0 / 6%);
-  --ok: #2f7d4f;
-  --ok-bg: rgb(47 125 79 / 9%);
-  --warn: #a97b05;
-  --warn-bg: rgb(169 123 5 / 10%);
+  --accent-bg: rgb(185 79 43 / 10%);
+  --focus: color-mix(in srgb, var(--accent) 58%, transparent);
+
+  /* 填充一律半透明，叠在画布、表面和弹层上都成立。 */
+  --fill: rgb(20 24 28 / 4%);
+  --fill-2: rgb(20 24 28 / 7%);
+
+  /* 用户消息是暖纸色，和中性画布分开；不是动作色，只做低饱和底色。 */
+  --user-bubble: #f7ece6;
+  --user-bubble-border: #ecd9cf;
+
+  /* 状态色：在暖纸底上保持可读，不单独承担语义。 */
+  --ok: #2f7a4c;
+  --ok-bg: rgb(47 122 76 / 10%);
+  --warn: #926804;
+  --warn-bg: rgb(146 104 4 / 10%);
   --danger: #b3261e;
   --danger-bg: rgb(179 38 30 / 8%);
-  --info: #0072f5;
-  --code-bg: #f6f6f7;
-  --diff-add: rgb(47 125 79 / 10%);
+  --info: #0b63c7;
+  --code-bg: #f3f5f7;
+  --diff-add: rgb(47 122 76 / 10%);
   --diff-del: rgb(179 38 30 / 9%);
-  --diff-add-line: rgb(47 125 79 / 34%);
+  --diff-add-line: rgb(47 122 76 / 34%);
   --diff-del-line: rgb(179 38 30 / 30%);
-  --radius: 8px;
-  --radius-sm: 6px;
+
+  /* 形状一族：控件、行、卡片、面板、大容器。 */
   --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
+  /* 三档高度：静止控件、卡片、浮在页面上的弹层。 */
+  --shadow-xs: 0 1px 1px rgb(15 20 25 / 5%);
+  --shadow: 0 1px 2px rgb(15 20 25 / 7%), 0 2px 8px rgb(15 20 25 / 5%);
+  --shadow-float: 0 18px 40px rgb(10 15 20 / 14%), 0 4px 12px rgb(10 15 20 / 8%);
+  --shadow-lg: 0 28px 70px rgb(10 15 20 / 20%), 0 8px 20px rgb(10 15 20 / 9%);
+
   /* Codex uses a licensed Söhne-like face; the system UI stack is the closest free match:
      Segoe UI Variable on Windows, SF Pro on macOS, with the native Chinese face after them. */
   --font: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Mono', ui-monospace, monospace;
-  --shadow: 0 1px 2px rgb(0 0 0 / 4%);
-  --shadow-float: 0 10px 30px rgb(0 0 0 / 10%), 0 2px 8px rgb(0 0 0 / 6%);
 }
 
+/* 深色是同一套中性灰在暗处：不做纯黑，保持层级差，暖色只留在 accent。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --bg: #000000;
-    --surface: #0d0d0d;
-    --border: #1a1a1a;
-    --border-2: #202020;
+
+    --bg: #111315;
+    --surface: #181a1d;
+    --surface-raised: #202327;
+    --surface-sunken: #0d0f11;
+
+    --border: #2a2d31;
+    --border-2: #373b40;
+    --border-strong: #4a4f56;
+
     --text: #ffffff;
-    --text-2: #aaaaaa;
-    --text-3: #6f6f6f;
-    --accent: #e0754c;
-    --accent-text: #1a0f0a;
-    --accent-bg: rgb(224 117 76 / 14%);
+    --text-2: #b8bdc4;
+    --text-3: #858c94;
+
+    --accent: #e2875e;
+    --accent-text: #1d110a;
+    --accent-bg: rgb(226 135 94 / 16%);
+    --focus: color-mix(in srgb, var(--accent) 62%, transparent);
+
     --fill: rgb(255 255 255 / 6%);
     --fill-2: rgb(255 255 255 / 10%);
-    --ok: #38c984;
-    --ok-bg: rgb(56 201 132 / 12%);
+
+    --user-bubble: #2b2320;
+    --user-bubble-border: #443630;
+
+    --ok: #46c98c;
+    --ok-bg: rgb(70 201 140 / 13%);
     --warn: #efbd28;
     --warn-bg: rgb(239 189 40 / 12%);
     --danger: #ef6b62;
     --danger-bg: rgb(239 107 98 / 12%);
-    --info: #60b1ff;
-    --code-bg: #141414;
-    --diff-add: rgb(56 201 132 / 12%);
+    --info: #6cb6ff;
+    --code-bg: #141619;
+    --diff-add: rgb(70 201 140 / 12%);
     --diff-del: rgb(239 107 98 / 11%);
-    --diff-add-line: rgb(56 201 132 / 34%);
+    --diff-add-line: rgb(70 201 140 / 34%);
     --diff-del-line: rgb(239 107 98 / 30%);
-    --shadow: 0 1px 2px rgb(0 0 0 / 0%);
-    --shadow-float: 0 10px 30px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 45%);
+
+    --shadow-xs: 0 1px 1px rgb(0 0 0 / 25%);
+    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 3px 10px rgb(0 0 0 / 22%);
+    --shadow-float: 0 18px 40px rgb(0 0 0 / 55%), 0 4px 12px rgb(0 0 0 / 40%);
+    --shadow-lg: 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
   }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #000000;
-  --surface: #0d0d0d;
-  --border: #1a1a1a;
-  --border-2: #202020;
+
+  --bg: #111315;
+  --surface: #181a1d;
+  --surface-raised: #202327;
+  --surface-sunken: #0d0f11;
+
+  --border: #2a2d31;
+  --border-2: #373b40;
+  --border-strong: #4a4f56;
+
   --text: #ffffff;
-  --text-2: #aaaaaa;
-  --text-3: #6f6f6f;
-  --accent: #e0754c;
-  --accent-text: #1a0f0a;
-  --accent-bg: rgb(224 117 76 / 14%);
+  --text-2: #b8bdc4;
+  --text-3: #858c94;
+
+  --accent: #e2875e;
+  --accent-text: #1d110a;
+  --accent-bg: rgb(226 135 94 / 16%);
+  --focus: color-mix(in srgb, var(--accent) 62%, transparent);
+
   --fill: rgb(255 255 255 / 6%);
   --fill-2: rgb(255 255 255 / 10%);
-  --ok: #38c984;
-  --ok-bg: rgb(56 201 132 / 12%);
+
+  --user-bubble: #2b2320;
+  --user-bubble-border: #443630;
+
+  --ok: #46c98c;
+  --ok-bg: rgb(70 201 140 / 13%);
   --warn: #efbd28;
   --warn-bg: rgb(239 189 40 / 12%);
   --danger: #ef6b62;
   --danger-bg: rgb(239 107 98 / 12%);
-  --info: #60b1ff;
-  --code-bg: #141414;
-  --diff-add: rgb(56 201 132 / 12%);
+  --info: #6cb6ff;
+  --code-bg: #141619;
+  --diff-add: rgb(70 201 140 / 12%);
   --diff-del: rgb(239 107 98 / 11%);
-  --diff-add-line: rgb(56 201 132 / 34%);
+  --diff-add-line: rgb(70 201 140 / 34%);
   --diff-del-line: rgb(239 107 98 / 30%);
-  --shadow: 0 1px 2px rgb(0 0 0 / 0%);
-  --shadow-float: 0 10px 30px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 45%);
+
+  --shadow-xs: 0 1px 1px rgb(0 0 0 / 25%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 3px 10px rgb(0 0 0 / 22%);
+  --shadow-float: 0 18px 40px rgb(0 0 0 / 55%), 0 4px 12px rgb(0 0 0 / 40%);
+  --shadow-lg: 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
 }

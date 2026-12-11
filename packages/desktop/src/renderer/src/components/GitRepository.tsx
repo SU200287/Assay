@@ -234,7 +234,7 @@ export function GitRepository({ target, updatedAt = 0, refresh = 0 }: { target: 
         <button className="button" disabled={disabled || Boolean(status.operation) || !status.remotes.length} onClick={() => void run({ kind: 'fetch' })}><FetchIcon />Fetch</button>
         {updateSupported
           ? <button className="button" disabled={!currentBranch?.upstream || !can({ kind: 'update', ref: currentBranch.ref })} onClick={() => { if (currentBranch) update(currentBranch) }}><UpdateIcon />Update</button>
-          : <button className="button" disabled={!can({ kind: 'pull' }) || !status.branch || !status.upstream || status.changes > 0} onClick={() => void run({ kind: 'pull' })}><UpdateIcon />Pull</button>}
+          : <button className="button" disabled={!can({ kind: 'pull' }) || !status.branch || !status.upstream} onClick={() => void run({ kind: 'pull' })}><UpdateIcon />Pull</button>}
         <button className="button" disabled={!can({ kind: 'push' }) || !status.branch || !status.remotes.length} onClick={() => (pushTargetSupported ? openPush() : setDialog({ kind: 'push' }))}><PushIcon />Push</button>
         {target.kind !== 'project' && rpc?.features.includes('git-projects') && <button className="button ghost" onClick={() => openGit(status.directory)}>{t('GitPage.openInGit')}</button>}
         <button className="button" disabled={!can({ kind: 'commit', message: 'commit', push: false }) || !status.branch || (!status.changes && !(amendSupported && status.head))} onClick={() => setDialog({ kind: 'commit' })}><CommitIcon />Commit</button>

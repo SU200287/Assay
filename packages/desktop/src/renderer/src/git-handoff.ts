@@ -30,6 +30,8 @@ export function describeGitAction(action: GitAction): string {
     case 'pull': case 'continue': case 'abort': return action.kind
     case 'cherryPick': return `cherry-pick ${action.sha.slice(0, 8)}`
     case 'revert': return `revert ${action.sha.slice(0, 8)}`
+    case 'stage': return `add -- ${action.files.join(' ')}`
+    case 'unstage': return `restore --staged -- ${action.files.join(' ')}`
     case 'switch': case 'delete': case 'detach': case 'merge': case 'rebase': return `${action.kind} ${short(action.ref)}`
   }
 }

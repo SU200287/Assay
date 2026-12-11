@@ -1,0 +1,240 @@
+/* 快捷键录入器与设置卡片行共用 sr-card-body 的留白；这里只补充按键、反馈和录入态。 */
+.keybindings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.keybindings-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.keybindings-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 180px;
+}
+
+.keybindings-search svg {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.keybindings-search input {
+  width: 100%;
+  padding: 5px 8px 5px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.keybindings-search input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  border-color: var(--focus);
+}
+
+.keybindings-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.keybindings-feedback {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.keybindings-feedback.error {
+  color: var(--danger);
+}
+
+.keybindings-feedback.ok {
+  color: var(--ok);
+}
+
+.keybindings-recording {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--focus);
+  border-radius: var(--radius-sm);
+  background: var(--accent-bg);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.keybindings-scope {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.keybindings-row-label .keybindings-scope {
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+
+.keybindings-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.keybindings-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 4px;
+}
+
+.keybindings-group-head h4 {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.keybindings-group-head p {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.keybindings-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+
+.keybindings-row.is-recording {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.keybindings-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.keybindings-row-label {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.keybindings-row-desc {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.keybindings-row-warning {
+  margin: 2px 0 0;
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.keybindings-row-default {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.keybindings-row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.keybindings-binding {
+  min-width: 96px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.keybindings-binding:hover {
+  border-color: var(--border-strong);
+  background: var(--fill);
+}
+
+.keybindings-binding[aria-pressed='true'] {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+  color: var(--accent);
+}
+
+.keybindings-binding[data-unbound] {
+  border-style: dashed;
+  color: var(--text-3);
+}
+
+/* 用界面字体显示 ⌘、⌥、⇧ 与标点，避免等宽字体里符号过小。 */
+.keybindings-binding kbd {
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.keybindings-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+@media (max-width: 720px) {
+  .keybindings-row {
+    flex-direction: column;
+  }
+
+  .keybindings-row-control {
+    justify-content: flex-start;
+  }
+}

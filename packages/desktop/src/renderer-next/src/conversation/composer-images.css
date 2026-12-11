@@ -16,11 +16,43 @@
   background: var(--fill);
 }
 
+.composer-image-open {
+  display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent;
+  cursor: zoom-in;
+}
 .composer-image img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.composer-image[data-status='uploading'] img { opacity: 0.72; }
+.composer-image[data-status='error'] { border-color: var(--danger); }
+
+/* 上传进度压在缩略图底部，不遮住预览；失败时同一位置换成重试。 */
+.composer-image-upload {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 17px;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; background: rgb(0 0 0 / 46%);
+}
+.composer-image-upload-fill {
+  position: absolute; inset: 0 auto 0 0;
+  background: rgb(255 255 255 / 22%);
+  transition: width 140ms ease;
+}
+.composer-image-upload-label {
+  position: relative; z-index: 1;
+  color: #fff; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.02em;
+}
+.composer-image-retry {
+  position: absolute; left: 3px; right: 3px; bottom: 3px;
+  padding: 2px 0; border: 0; border-radius: 6px;
+  background: var(--danger); color: var(--surface);
+  font: inherit; font-size: 9px; cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-image-upload-fill { transition: none; }
 }
 
 /* 角标按钮用文本色与表面色反转，浅色和深色主题下都保持可读。 */
@@ -52,8 +84,31 @@
   opacity: 0.4;
 }
 
+/* 待上传文件：名称、进度和重试都留在输入框上方，路径引用在成功后才插入正文。 */
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 8px; }
+.composer-file {
+  display: flex; align-items: center; gap: 8px; max-width: 280px;
+  padding: 5px 7px; border: 1px solid var(--border-2); border-radius: 8px;
+  background: var(--fill); font-size: 10.5px;
+}
+.composer-file[data-status='error'] { border-color: var(--danger); }
+.composer-file-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2);
+}
+.composer-file-progress { flex: none; color: var(--text-3); font-family: var(--mono); font-size: 9px; }
+.composer-file-retry {
+  flex: none; padding: 2px 5px; border: 0; border-radius: 5px;
+  background: var(--danger); color: var(--surface); font: inherit; font-size: 9px; cursor: pointer;
+}
+.composer-file-remove {
+  flex: none; padding: 0 2px; border: 0; background: transparent;
+  color: var(--text-3); font-size: 13px; line-height: 1; cursor: pointer;
+}
+.composer-file-remove:hover { color: var(--text); }
+
 /* 拖入图片时给 composer 一个明确的落点反馈。 */
-.composer.dragging {
+.composer.dragging,
+.draft-composer.dragging {
   border-color: var(--accent);
   background: var(--accent-bg);
 }

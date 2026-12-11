@@ -1,0 +1,481 @@
+/* The PR review guide: a state banner, an ordered rail, and stops grounded in real diff excerpts.
+   Colours come from ui/tokens.css, so both themes keep the workbench's hierarchy. */
+.pr-panel-tabs {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--fill);
+  padding: 1px;
+}
+
+.pr-panel-tabs button {
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  padding: 2px 8px;
+  font-size: 9.5px;
+}
+
+.pr-panel-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+.pr-guide-picker {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 1px;
+}
+
+.pr-guide-picker button {
+  flex: none;
+  max-width: 220px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  padding: 3px 8px;
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-guide-picker button.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pr-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pr-guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pr-guide-heading {
+  min-width: 0;
+}
+
+.pr-guide-subtitle {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-guide-state {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 7px 9px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pr-guide-state.running {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pr-guide-state.failed {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.pr-guide-state.stale {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.pr-guide-state.current {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.pr-guide-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pr-guide-body {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .pr-guide-body {
+    grid-template-columns: 168px minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.pr-guide-rail {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 6px;
+}
+
+.pr-guide-rail-head,
+.pr-guide-section-label {
+  color: var(--text-3);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pr-guide-rail-head {
+  padding: 2px 4px 5px;
+}
+
+.pr-guide-rail ol {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pr-guide-rail button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  padding: 4px;
+  text-align: left;
+}
+
+.pr-guide-rail button:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.pr-guide-rail button.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pr-guide-stop-no {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.pr-guide-rail button.active .pr-guide-stop-no {
+  background: var(--accent);
+  color: var(--on-accent, var(--bg));
+}
+
+.pr-guide-stop-title {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-guide-stop-count {
+  min-width: 15px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9px;
+  text-align: right;
+}
+
+.pr-guide-stop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 10px;
+}
+
+.pr-guide-stop-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pr-guide-step {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.pr-guide-stop h3 {
+  margin: 2px 0 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.pr-guide-attention {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 46%;
+  border-left: 2px solid currentColor;
+  padding-left: 7px;
+  color: var(--warn);
+  font-size: 9.5px;
+  text-align: right;
+}
+
+.pr-guide-attention span {
+  color: var(--text-2);
+  font-size: 9.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.pr-guide-attention.risk {
+  color: var(--danger);
+}
+
+.pr-guide-attention.contract {
+  color: var(--accent);
+}
+
+.pr-guide-summary {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.pr-guide-excerpts {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pr-guide-excerpt {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+}
+
+.pr-guide-excerpt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--fill);
+  color: var(--text-2);
+  padding: 5px 7px;
+  text-align: left;
+}
+
+.pr-guide-excerpt-head:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+.pr-guide-path {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font-size: 10px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.pr-guide-path:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.pr-guide-excerpt-head .pr-guide-path {
+  flex: 1;
+}
+
+.pr-guide-range {
+  flex: none;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  padding: 1px 5px;
+  font-size: 9px;
+}
+
+.pr-guide-caption {
+  margin: 0;
+  color: var(--text-2);
+  padding: 6px 8px 0;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.pr-guide-code {
+  overflow: auto;
+  margin: 0;
+  padding: 6px 8px 8px;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.pr-guide-files,
+.pr-guide-notes,
+.pr-guide-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pr-guide-file {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.pr-guide-file > span {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.pr-guide-notes ul,
+.pr-guide-questions ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pr-guide-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.pr-guide-marker {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.pr-guide-note > div {
+  min-width: 0;
+}
+
+.pr-guide-note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+}
+
+.pr-guide-note-head:hover .pr-guide-note-title {
+  color: var(--accent);
+}
+
+.pr-guide-note-title {
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.pr-guide-note p {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pr-guide-questions li {
+  position: relative;
+  color: var(--text-2);
+  padding-left: 12px;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.pr-guide-questions li::before {
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  content: '?';
+}
+
+.pr-guide-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.pr-guide-nav span {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}

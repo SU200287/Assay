@@ -31,6 +31,7 @@ import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPl
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
 import { AppUpdater, InstallBlocked } from './app-update'
+import { APP_ID } from './app-identity'
 import { bundleOf, leftovers, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
 import { VisualizationPages } from './visualization-pages'
@@ -257,7 +258,9 @@ function createWindow(): void {
     icon: windowIcon(),
     width: 1280,
     height: 820,
-    minWidth: 900,
+    // 820: the renderer's narrow-sidebar drawer starts at or below 820; a higher floor made it
+    // unreachable in the main window.
+    minWidth: 820,
     minHeight: 600,
     title: 'Workbench',
     titleBarStyle: insetTitleBar ? 'hidden' : 'default',
@@ -621,7 +624,7 @@ ipcMain.handle('antumi:backend-location-set', async (_event, location: unknown) 
 ipcMain.handle('antumi:put-dropped', async (_event, local: unknown) => {
   if (typeof local !== 'string' || !isAbsolute(local)) return { error: uiText('Invalid file path', '文件路径无效') }
   const files = backend.files()
-  if (!files) return { error: uiText('Antumi reads the files of this computer itself', 'Antumi 能直接读到这台电脑上的文件') }
+  if (!files) return { error: uiText('Assay reads the files of this computer itself', 'Assay 能直接读到这台电脑上的文件') }
   const done = await files.put(local, 'drops')
   if (done.kind === 'ok') return { path: done.path }
   if (done.kind === 'too-large') return { error: uiText('Over 100 MB, too large to put on the server', '超过 100 MB，不能放到服务器上') }
@@ -641,8 +644,8 @@ function picked(window: BrowserWindow | null, path: string | undefined): string 
   const named = backend.toBackendPath(path)
   if (named) return named
   const message = backend.files()
-    ? uiText('Antumi runs on another machine, which cannot reach the files of this computer', 'Antumi 运行在另一台机器上，访问不到这台电脑上的文件')
-    : uiText('This place cannot be reached from the WSL distro Antumi runs in', '运行 Antumi 的 WSL 发行版访问不到这个位置')
+    ? uiText('Assay runs on another machine, which cannot reach the files of this computer', 'Assay 运行在另一台机器上，访问不到这台电脑上的文件')
+    : uiText('This place cannot be reached from the WSL distro Assay runs in', '运行 Assay 的 WSL 发行版访问不到这个位置')
   const options = { type: 'warning' as const, message, detail: path }
   if (window && !window.isDestroyed()) dialog.showMessageBoxSync(window, options)
   else dialog.showMessageBoxSync(options)
@@ -1083,7 +1086,7 @@ void app.whenReady().then(async () => {
   protocol.handle(PLUGIN_PAGE_SCHEME, (request) => pluginPages.serve(request))
   protocol.handle(WALLPAPER_SCHEME, (request) => wallpaperStore.serve(request))
   // Windows names a notification's sender by this id, the installer's shortcut carries the same.
-  if (process.platform === 'win32') app.setAppUserModelId('dev.antumi.desktop')
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
   uiLocale = resolveUiLocale('system', app.getPreferredSystemLanguages())
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(uiLocale, process.platform)))
   // Apply a previously verified download before opening a window or starting the backend.
@@ -1104,7 +1107,7 @@ void app.whenReady().then(async () => {
       mirror: files ? async (local: string) => { const put = await files.put(local, 'downloads'); return put.kind === 'ok' ? put.path : null } : null
     }
   }
-  void backend.start().then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote).then(
+  void backend.start().then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, () => mainWindow).then(
     (host) => {
       browserHost = host
       backend.browserHostStarted(host.server)

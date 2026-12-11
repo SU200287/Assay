@@ -1,13 +1,28 @@
 import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
+import {
+  deleteConversationCache,
+  forgetPrefetchedConversation,
+  loadConversationCache,
+  saveConversationCache,
+  takePrefetchedConversation,
+  warmConversationCache,
+  type CachedConversation
+} from './conversation-cache'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
 
 export type NewChatOptions = {
   agent: AgentKind
   model?: string
+  effort?: string
   permissionMode?: ChatPermissionMode
+  modelProvider?: string
 }
+
+// An archived chat as the sidebar lists it, derived from the core conversation rather than a local
+// index: archivedAt is the authority, so a reconnect cannot bring an archived chat back as active.
+export type ArchivedChat = { id: string; title: string; path: string; archivedAt: number }
 
 type CoreState = {
   status: CoreStatus
@@ -16,23 +31,52 @@ type CoreState = {
   conversations: Conversation[]
   tasks: Task[]
   recentProjects: string[]
+  // Chats that settled or started waiting while they were not the open one. Persisted so the
+  // needs inbox survives a restart, and bounded so an old install cannot grow it without limit.
+  unread: string[]
   itemsByConversation: Record<string, ChatItem[]>
-  // Each chat page's token for the items before it, and whether the page was truncated.
-  pages: Record<string, { before: string | null; truncated: boolean }>
+  // Opens, oldest read first: only this many conversations keep their loaded items in memory.
+  cacheOrder: string[]
+  // 每个会话看到的最后一批 chat item 水位；重连时作为 afterSequence 发给 core。
+  chatSequences: Record<string, number>
+  // Each chat page's token for the items before it: the item cursor new cores serve, or the stage
+  // cursor an older core serves. `truncated` is only set by an older core.
+  pages: Record<string, { before: string | null; cursor?: string | null; truncated?: boolean }>
   activeId: string | null
+  // 正在从 core 取首屏的会话；对话区据此显示骨架，而不是停在旧内容上装作没点。
+  selectingId: string | null
+  // 打开或向上翻页失败时的原因；重试入口由对话区显示。
+  selectError: string | null
   handoff: { conversationId: string | null; tab: BrowserTab; handoff: BrowserHandoff } | null
-  connect: () => Promise<void>
-  create: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
+  connect: (attempts?: number) => Promise<void>
+  create: (projectPaths: string[], text: string, options: NewChatOptions, images?: string[]) => Promise<string>
+  // Opens a conversation page without starting an agent; the first sent message starts it.
+  createDeferred: (projectPaths: string[], options: NewChatOptions) => Promise<string>
   createTask: (projectPaths: string[], text: string, options: NewChatOptions) => Promise<string>
+  moveTask: (id: string, status: Task['status']) => Promise<void>
   rememberProject: (path: string) => void
+  forgetProject: (path: string) => Promise<void>
   renameConversation: (id: string, title: string) => Promise<void>
+  setPinned: (id: string, pinned: boolean) => Promise<void>
+  setArchived: (id: string, archived: boolean) => Promise<void>
+  restoreArchived: (id: string) => Promise<void>
   deleteConversation: (id: string) => Promise<void>
   removeConversation: (id: string) => void
   select: (id: string) => Promise<void>
-  loadEarlier: () => Promise<void>
+  // 取下一页更早的条目；真正取到一页返回 true，没有更多或已有一页在跑返回 false。
+  loadEarlier: () => Promise<boolean>
+  // 跳到一条尚未加载的消息：取以它结尾的一页，并用一条缺口提示接上已加载内容。
+  loadAround: (itemId: string) => Promise<boolean>
+  // 全局搜索点击结果后，让 RealThread 打开并定位到这条消息。
+  revealRequest: { conversationId: string; itemId: string } | null
+  requestReveal: (conversationId: string, itemId: string) => void
+  clearRevealRequest: () => void
   send: (text: string) => Promise<void>
   stop: () => Promise<void>
   setOption: (option: ChatOption, value: string) => Promise<void>
+  handoffToAgent: (id: string, agent: AgentKind, note: string) => Promise<void>
+  retryTurn: (id: string, stageId: string, itemId: string) => Promise<void>
+  forkConversation: (id: string, stageId: string, itemId: string) => Promise<string>
   respond: (
     requestId: string,
     decision: 'allow' | 'allowForSession' | 'deny',
@@ -63,10 +107,182 @@ export async function pickProjectFolder(): Promise<string | null> {
   return typeof picked === 'string' && picked.trim() ? picked : null
 }
 
+const LAST_CONVERSATION_KEY = 'assay.lastConversation'
+
+const UNREAD_KEY = 'assay.unreadChats'
+// Enough for months of work without letting a stale profile keep an unbounded array.
+export const UNREAD_LIMIT = 500
+
+export function addUnread(unread: string[], id: string, limit = UNREAD_LIMIT): string[] {
+  if (unread.includes(id)) return unread
+  return [...unread, id].slice(-Math.max(1, limit))
+}
+
+export function removeUnread(unread: string[], id: string): string[] {
+  return unread.includes(id) ? unread.filter((each) => each !== id) : unread
+}
+
+// 一次会话状态变化后应保留的未读集合：只有完成或开始等待、且当前没有打开的会话才标未读；
+// 归档的会话永远不算未读。返回原数组表示没有变化，调用方据此跳过持久化。
+export function unreadAfterChange({
+  unread,
+  conversationId,
+  previous,
+  conversation,
+  activeId
+}: {
+  unread: string[]
+  conversationId: string
+  previous?: Pick<Conversation, 'starting' | 'chat'>
+  conversation: Pick<Conversation, 'starting' | 'chat' | 'archivedAt'>
+  activeId: string | null
+}): string[] {
+  if (conversation.archivedAt != null) return removeUnread(unread, conversationId)
+  if (conversationId === activeId) return removeUnread(unread, conversationId)
+  const waiting = conversation.chat?.turn === 'awaiting'
+  const wasRunning = Boolean(previous?.starting) || previous?.chat?.turn === 'running'
+  const settled = wasRunning && conversation.chat?.turn === 'idle'
+  return waiting || settled ? addUnread(unread, conversationId) : unread
+}
+
+// core 的列表是唯一依据：已删除或已归档的会话不再保留未读，同时守住存储上限。
+export function reconcileUnread(
+  unread: string[],
+  conversations: readonly Pick<Conversation, 'id' | 'archivedAt'>[]
+): string[] {
+  const live = new Set(
+    conversations
+      .filter((conversation) => conversation.archivedAt == null)
+      .map((conversation) => conversation.id)
+  )
+  const next = unread.filter((id) => live.has(id))
+  const bounded = next.length > UNREAD_LIMIT ? next.slice(-UNREAD_LIMIT) : next
+  return bounded.length === unread.length ? unread : bounded
+}
+
+// 已归档列表直接取 core 的 archivedAt，按归档时间倒序；标题和路径只是跟随会话显示。
+export function archivedChats(conversations: readonly Conversation[]): ArchivedChat[] {
+  return conversations
+    .flatMap((conversation) =>
+      conversation.archivedAt != null
+        ? [{
+            id: conversation.id,
+            title: conversation.title,
+            path: conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath,
+            archivedAt: conversation.archivedAt
+          }]
+        : []
+    )
+    .sort((a, b) => b.archivedAt - a.archivedAt)
+}
+
+function parseUnread(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]')
+    if (!Array.isArray(parsed)) return []
+    const ids = parsed.filter((value): value is string => typeof value === 'string')
+    return [...new Set(ids)].slice(-UNREAD_LIMIT)
+  } catch {
+    return []
+  }
+}
+
+function readUnread(): string[] {
+  try {
+    return parseUnread(localStorage.getItem(UNREAD_KEY))
+  } catch {
+    return []
+  }
+}
+
+function writeUnread(ids: string[]): void {
+  try {
+    localStorage.setItem(UNREAD_KEY, JSON.stringify(ids))
+  } catch {
+    // 未读跨重启保留只是便利；写入失败时收件箱仍按本次会话状态工作。
+  }
+}
+
+function lastConversationId(): string | null {
+  try {
+    return localStorage.getItem(LAST_CONVERSATION_KEY)
+  } catch {
+    return null
+  }
+}
+
 function mergeItems(current: ChatItem[], incoming: ChatItem[]): ChatItem[] {
   const byId = new Map(current.map((item) => [item.id, item]))
   for (const item of incoming) byId.set(item.id, item)
   return [...byId.values()]
+}
+
+// 首屏与向上翻页的条数：只取最近一段，剩余历史由 item 游标接着取。
+const CHAT_TAIL_LIMIT = 120
+const CHAT_OLDER_LIMIT = 120
+const CHAT_AROUND_LIMIT = 120
+// 同一会话的向上翻页只允许一条在跑；后来者等同一次结果，避免 IntersectionObserver、
+// 按钮和位置恢复同时触发时重复取同一页。
+const loadingEarlier = new Map<string, Promise<boolean>>()
+// 跳到旧消息时同一会话只允许一个 detached 窗口在拼，避免两次跳转把顺序交叉。
+const loadingAround = new Set<string>()
+let selectGeneration = 0
+
+export function hasEarlierChatPage(page: { before: string | null; cursor?: string | null } | undefined): boolean {
+  if (!page) return false
+  // item 游标模式只认 cursor：before 是给旧客户端的 stage 位置，读完时仍可能留着 stage id。
+  return page.cursor !== undefined ? page.cursor !== null : Boolean(page.before)
+}
+
+// 内存里保留已加载条目的会话数：够来回切换，又不会让访问过的长会话一直占着。
+const CACHED_CONVERSATIONS = 10
+const CACHE_SAVE_DELAY = 800
+const cacheSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+// 当前连接对应的 core 进程；core 重启后 chat item 序号从头开始，旧 afterSequence 不能再用。
+let coreInstance: string | null = null
+
+function keepCachedConversation(
+  state: CoreState,
+  id: string
+): Pick<CoreState, 'cacheOrder' | 'itemsByConversation' | 'pages'> {
+  const cacheOrder = [...state.cacheOrder.filter((each) => each !== id), id]
+  const excess = cacheOrder.length - CACHED_CONVERSATIONS
+  if (excess <= 0) {
+    return { cacheOrder, itemsByConversation: state.itemsByConversation, pages: state.pages }
+  }
+  const evicted = new Set<string>()
+  for (const each of cacheOrder) {
+    if (evicted.size >= excess) break
+    if (each !== id && each !== state.activeId) evicted.add(each)
+  }
+  if (evicted.size === 0) {
+    return { cacheOrder, itemsByConversation: state.itemsByConversation, pages: state.pages }
+  }
+  const itemsByConversation = { ...state.itemsByConversation }
+  const pages = { ...state.pages }
+  for (const each of evicted) {
+    delete itemsByConversation[each]
+    delete pages[each]
+  }
+  return { cacheOrder: cacheOrder.filter((each) => !evicted.has(each)), itemsByConversation, pages }
+}
+
+function scheduleConversationCacheSave(id: string): void {
+  const previous = cacheSaveTimers.get(id)
+  if (previous) clearTimeout(previous)
+  cacheSaveTimers.set(id, setTimeout(() => {
+    cacheSaveTimers.delete(id)
+    const state = useCore.getState()
+    const items = state.itemsByConversation[id]
+    const page = state.pages[id]
+    if (!items?.length || !page) return
+    void saveConversationCache(id, { items, page })
+  }, CACHE_SAVE_DELAY))
+}
+
+/** 悬停/聚焦侧栏会话时预热本地快照；不发起网络请求。 */
+export function prefetchConversation(id: string): void {
+  void warmConversationCache(id)
 }
 
 export const useCore = create<CoreState>((set, get) => ({
@@ -76,31 +292,51 @@ export const useCore = create<CoreState>((set, get) => ({
   conversations: [],
   tasks: [],
   recentProjects: [],
+  unread: readUnread(),
   itemsByConversation: {},
+  cacheOrder: [],
+  chatSequences: {},
   pages: {},
   activeId: null,
+  selectingId: null,
+  selectError: null,
+  revealRequest: null,
   handoff: null,
 
-  connect: async () => {
+  connect: async (attempts?: number) => {
     if (get().rpc || get().status === 'connecting') return
     set({ status: 'connecting', error: null })
 
     // Electron can open the window before core has written its endpoint. Retry while the bridge is
     // present; in a plain browser a missing ?port=&token= is final.
     const bridged = Boolean(window.antumi?.getCoreEndpoint)
-    const attempts = bridged ? 60 : 1
+    const tries = attempts ?? (bridged ? 60 : 1)
 
     const open = async (endpoint: CoreEndpoint) => {
       const rpc = await connectRpc(coreUrl(endpoint))
+      const previousInstance = coreInstance
+      coreInstance = rpc.instance ?? null
+      if (previousInstance !== null && rpc.instance !== undefined && previousInstance !== rpc.instance) {
+        // core 重启后序号重新计数；保留已加载内容，但下一次 select 必须拿快照。
+        set({ chatSequences: {} })
+      }
 
       rpc.on('conversations.changed', ({ conversation }) => {
-        set((state) => {
-          const index = state.conversations.findIndex((each) => each.id === conversation.id)
-          const conversations = [...state.conversations]
-          if (index === -1) conversations.unshift(conversation)
-          else conversations[index] = conversation
-          return { conversations }
+        const state = get()
+        const index = state.conversations.findIndex((each) => each.id === conversation.id)
+        const previous = index === -1 ? undefined : state.conversations[index]
+        const conversations = [...state.conversations]
+        if (index === -1) conversations.unshift(conversation)
+        else conversations[index] = conversation
+        const unread = unreadAfterChange({
+          unread: state.unread,
+          conversationId: conversation.id,
+          ...(previous ? { previous } : {}),
+          conversation,
+          activeId: state.activeId
         })
+        if (unread !== state.unread) writeUnread(unread)
+        set({ conversations, unread })
       })
       rpc.on('tasks.changed', ({ task }) => {
         set((state) => ({ tasks: [task, ...state.tasks.filter((each) => each.id !== task.id)] }))
@@ -109,13 +345,19 @@ export const useCore = create<CoreState>((set, get) => ({
         set((state) => ({ tasks: state.tasks.filter((each) => each.id !== id) }))
       })
       rpc.on('conversations.deleted', ({ id }) => {
-        set((state) => ({ conversations: state.conversations.filter((each) => each.id !== id) }))
+        const state = get()
+        const unread = removeUnread(state.unread, id)
+        if (unread !== state.unread) writeUnread(unread)
+        set({ conversations: state.conversations.filter((each) => each.id !== id), unread })
       })
-      rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
+      rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage, sequence }) => {
         set((state) => {
           const current = state.itemsByConversation[conversationId] ?? []
           const kept = replaceStage ? current.filter((item) => item.stageId !== replaceStage) : current
-          return { itemsByConversation: { ...state.itemsByConversation, [conversationId]: mergeItems(kept, items) } }
+          return {
+            itemsByConversation: { ...state.itemsByConversation, [conversationId]: mergeItems(kept, items) },
+            ...(sequence !== undefined ? { chatSequences: { ...state.chatSequences, [conversationId]: sequence } } : {})
+          }
         })
       })
       rpc.on('browser.handoffChanged', (payload) => {
@@ -143,15 +385,24 @@ export const useCore = create<CoreState>((set, get) => ({
         rpc.call('tasks.list', {}).catch(() => []),
         rpc.call('projects.recent', {}).catch(() => [])
       ])
-      set({ status: 'connected', rpc, conversations, tasks, recentProjects, activeId: null })
-      const first = conversations[0]
+      // 重连时以 core 的列表校准未读：归档或删除的会话不会再从本机存储里冒出来。
+      const unread = reconcileUnread(get().unread, conversations)
+      if (unread !== get().unread) writeUnread(unread)
+      // 先装好连接和列表，但保持 connecting：首个会话取到之前留在骨架屏，不闪欢迎页。
+      set({ status: 'connecting', rpc, conversations, tasks, recentProjects, unread, activeId: null })
+      const remembered = lastConversationId()
+      // 上次打开的会话可能已经归档；它只能从“已归档”恢复，不能自动回到活动会话。
+      const first =
+        conversations.find((each) => each.id === remembered && each.archivedAt == null) ??
+        conversations.find((each) => each.archivedAt == null)
       if (first) await get().select(first.id)
+      set({ status: 'connected' })
     }
 
-    for (let attempt = 0; attempt < attempts; attempt++) {
+    for (let attempt = 0; attempt < tries; attempt++) {
       const endpoint = await resolveEndpoint().catch(() => null)
       if (!endpoint) {
-        if (attempt < attempts - 1) {
+        if (attempt < tries - 1) {
           await new Promise((resolve) => setTimeout(resolve, 1000))
           continue
         }
@@ -162,7 +413,7 @@ export const useCore = create<CoreState>((set, get) => ({
         await open(endpoint)
         return
       } catch (error) {
-        if (attempt < attempts - 1) {
+        if (attempt < tries - 1) {
           await new Promise((resolve) => setTimeout(resolve, 1000))
           continue
         }
@@ -171,7 +422,7 @@ export const useCore = create<CoreState>((set, get) => ({
     }
   },
 
-  create: async (projectPaths, text, options) => {
+  create: async (projectPaths, text, options, images) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     const primary = projectPaths[0]
@@ -181,14 +432,38 @@ export const useCore = create<CoreState>((set, get) => ({
       projectPaths,
       allowBypass: options.permissionMode === 'bypass',
       ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-      ...(options.model ? { model: options.model } : {})
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {})
     })
     set((state) => ({
       conversations: [created, ...state.conversations.filter((each) => each.id !== created.id)],
       recentProjects: state.recentProjects.includes(primary) ? state.recentProjects : [primary, ...state.recentProjects]
     }))
     await get().select(created.id)
-    await rpc.call('conversations.send', { id: created.id, text })
+    await rpc.call('conversations.send', { id: created.id, text, ...(images?.length ? { images } : {}) })
+    return created.id
+  },
+
+  createDeferred: async (projectPaths, options) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const primary = projectPaths[0]
+    if (!primary) throw new Error('缺少项目路径')
+    const created = await rpc.call('conversations.create', {
+      agent: options.agent,
+      projectPaths,
+      allowBypass: options.permissionMode === 'bypass',
+      deferStart: true,
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}),
+      ...(options.modelProvider ? { modelProvider: options.modelProvider } : {})
+    })
+    set((state) => ({
+      conversations: [created, ...state.conversations.filter((each) => each.id !== created.id)],
+      recentProjects: state.recentProjects.includes(primary) ? state.recentProjects : [primary, ...state.recentProjects]
+    }))
+    await get().select(created.id)
     return created.id
   },
 
@@ -205,14 +480,16 @@ export const useCore = create<CoreState>((set, get) => ({
       agent: options.agent,
       launch: {
         ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-        ...(options.model ? { model: options.model } : {})
+        ...(options.model ? { model: options.model } : {}),
+        ...(options.effort ? { effort: options.effort } : {})
       }
     })
     const started = await rpc.call('tasks.start', {
       id: task.id,
       allowBypass: options.permissionMode === 'bypass',
       ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-      ...(options.model ? { model: options.model } : {})
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {})
     })
     const conversationId = started.conversationId
     if (!conversationId) throw new Error('任务没有创建会话')
@@ -226,10 +503,25 @@ export const useCore = create<CoreState>((set, get) => ({
     return conversationId
   },
 
+  moveTask: async (id, status) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const task = await rpc.call('tasks.move', { id, status })
+    set((state) => ({ tasks: state.tasks.map((each) => (each.id === task.id ? task : each)) }))
+  },
+
   // A folder just picked joins the recents the draft offers, without a round trip: no RPC keeps it.
   rememberProject: (path) => set((state) => ({
     recentProjects: state.recentProjects.includes(path) ? state.recentProjects : [path, ...state.recentProjects]
   })),
+
+  // Removes the folder from recents; its conversations, if any, are deleted by the caller first.
+  forgetProject: async (path) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    await rpc.call('projects.forget', { path })
+    set((state) => ({ recentProjects: state.recentProjects.filter((each) => each !== path) }))
+  },
 
   renameConversation: async (id, title) => {
     const { rpc } = get()
@@ -238,6 +530,41 @@ export const useCore = create<CoreState>((set, get) => ({
     set((state) => ({
       conversations: state.conversations.map((each) => (each.id === renamed.id ? renamed : each))
     }))
+  },
+
+  setPinned: async (id, pinned) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const next = await rpc.call('conversations.setPinned', { id, pinned })
+    set((state) => ({
+      conversations: state.conversations.map((each) => (each.id === next.id ? next : each))
+    }))
+  },
+
+  setArchived: async (id, archived) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const next = await rpc.call('conversations.setArchived', { id, archived })
+    const state = get()
+    // 归档即不再需要提醒；恢复时不改未读，让已读状态保持打开前的样子。
+    const unread = archived ? removeUnread(state.unread, id) : state.unread
+    if (unread !== state.unread) writeUnread(unread)
+    set((current) => ({
+      conversations: current.conversations.some((each) => each.id === next.id)
+        ? current.conversations.map((each) => (each.id === next.id ? next : each))
+        : [next, ...current.conversations],
+      unread,
+      // 已归档的会话不能继续作为活动会话；由调用方决定接下来打开哪一个。
+      ...(archived && current.activeId === id
+        ? { activeId: null, selectingId: current.selectingId === id ? null : current.selectingId, selectError: null }
+        : {})
+    }))
+  },
+
+  restoreArchived: async (id) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    await get().setArchived(id, false)
   },
 
   // A task conversation is deleted through its task, which stops the agent and keeps worktrees;
@@ -252,48 +579,256 @@ export const useCore = create<CoreState>((set, get) => ({
     get().removeConversation(id)
   },
 
-  removeConversation: (id) => set((state) => {
-    const itemsByConversation = { ...state.itemsByConversation }
-    delete itemsByConversation[id]
-    const pages = { ...state.pages }
-    delete pages[id]
-    return {
-      conversations: state.conversations.filter((each) => each.id !== id),
-      itemsByConversation,
-      pages,
-      activeId: state.activeId === id ? null : state.activeId
+  removeConversation: (id) => {
+    const timer = cacheSaveTimers.get(id)
+    if (timer) {
+      clearTimeout(timer)
+      cacheSaveTimers.delete(id)
     }
-  }),
+    forgetPrefetchedConversation(id)
+    void deleteConversationCache(id)
+    set((state) => {
+      const itemsByConversation = { ...state.itemsByConversation }
+      delete itemsByConversation[id]
+      const pages = { ...state.pages }
+      delete pages[id]
+      const chatSequences = { ...state.chatSequences }
+      delete chatSequences[id]
+      const unread = removeUnread(state.unread, id)
+      if (unread !== state.unread) writeUnread(unread)
+      return {
+        conversations: state.conversations.filter((each) => each.id !== id),
+        itemsByConversation,
+        pages,
+        cacheOrder: state.cacheOrder.filter((each) => each !== id),
+        chatSequences,
+        unread,
+        activeId: state.activeId === id ? null : state.activeId,
+        selectingId: state.selectingId === id ? null : state.selectingId,
+        selectError: state.activeId === id ? null : state.selectError
+      }
+    })
+  },
 
   select: async (id) => {
     const { rpc, activeId } = get()
     if (!rpc) return
-    if (activeId && activeId !== id) await rpc.call('conversations.unwatchChat', { id: activeId }).catch(() => {})
-    const page = await rpc.call('conversations.watchChat', { id, limit: 200 })
-    set((state) => ({
-      activeId: id,
-      itemsByConversation: { ...state.itemsByConversation, [id]: page.items },
-      pages: { ...state.pages, [id]: { before: page.before, truncated: page.truncated ?? Boolean(page.before) } }
-    }))
+    // 已归档的会话只能先恢复；否则重连或残留的最近会话会把它重新变成活动会话。
+    const known = get().conversations.find((each) => each.id === id)
+    if (known?.archivedAt != null) return
+    const listedAtStart = known !== undefined
+    const generation = ++selectGeneration
+    const previousActiveId = activeId
+    const cachedPage = get().pages[id]
+    // 同一会话在错误后重试：页令牌可能正是失败的那个（例如游标指向的消息已被改写），
+    // 重新从新的尾页开始，而不是继续保留它。
+    const retrying = get().selectError !== null && activeId === id
+    const supportsItemCursor = rpc.features.includes('chat-item-cursor')
+    const supportsResume = rpc.features.includes('chat-resume') && rpc.instance !== undefined
+    const afterSequence = supportsResume ? get().chatSequences[id] : undefined
+    // 先切过去再取数据：侧栏高亮、标题和对话区立刻指向目标；有缓存时直接显示缓存。
+    set({ activeId: id, selectingId: id, selectError: null })
+    // 本地快照先画出来；core 的尾页到达后按 id 合并，快照只补空位，不覆盖网络结果。
+    const applyCached = (cache: CachedConversation): void => {
+      if (generation !== selectGeneration || get().activeId !== id) return
+      set((state) => {
+        if (state.itemsByConversation[id]?.length) return state
+        // 网络已经成功（selectingId 清空且无错误）而结果为空：不要再把旧快照塞回去。
+        if (state.selectingId !== id && state.selectError === null) return state
+        return {
+          itemsByConversation: { ...state.itemsByConversation, [id]: cache.items },
+          pages: { ...state.pages, [id]: state.pages[id] ?? cache.page }
+        }
+      })
+    }
+    const prefetchedCache = takePrefetchedConversation(id)
+    if (prefetchedCache) applyCached(prefetchedCache)
+    else if (!get().itemsByConversation[id]?.length) {
+      void loadConversationCache(id).then((cache) => { if (cache) applyCached(cache) })
+    }
+    // 旧会话的 watch 在后台解除即可，不能挡住新会话的首屏。
+    if (previousActiveId && previousActiveId !== id) {
+      void rpc.call('conversations.unwatchChat', { id: previousActiveId }).catch(() => {})
+    }
+    try {
+      let page: { items: ChatItem[]; before: string | null; cursor?: string | null; truncated?: boolean; sequence?: number }
+      if (supportsItemCursor) {
+        page = await rpc.call('conversations.watchChat', {
+          id,
+          limit: CHAT_TAIL_LIMIT,
+          cursorMode: true,
+          ...(afterSequence !== undefined ? { afterSequence } : {})
+        })
+      } else {
+        // 旧 core 只认识 stage 游标：沿用旧逻辑，并把首屏补到能看见用户消息。
+        page = await rpc.call('conversations.watchChat', { id, limit: 1000 })
+        while (page.before && !page.items.some((item) => item.kind === 'user')) {
+          const older = await rpc.call('conversations.chatItems', { id, before: page.before, limit: 200 })
+          if (!older.items.length) break
+          page = {
+            ...page,
+            items: [...older.items, ...page.items],
+            before: older.before,
+            truncated: page.truncated === true || older.truncated === true
+          }
+          if (older.before === null) break
+        }
+      }
+      // 另一次点击已经接管：旧响应不能把 activeId 改回去，也不能覆盖新会话的条目。
+      if (generation !== selectGeneration) return
+      // 加载期间会话被删除或归档时，旧响应也不能把它重新变成活动会话。
+      const latestKnown = get().conversations.find((each) => each.id === id)
+      if (latestKnown?.archivedAt != null) return
+      if (listedAtStart && !latestKnown) return
+      const state = get()
+      // 切回时保留已经翻出来的旧页；新到的尾页只补齐最新的部分。已有页令牌说明上一次
+      // 已经从 core 读到过更早位置，不能因为这次尾页有游标就把它换成更新的位置。
+      const currentItems = state.itemsByConversation[id]
+      // 跳转留下的缺口块不是连续历史；重新选中会话时回到一个干净的尾页，而不是把缺口一直带着。
+      const detached = currentItems?.some((item) => item.id.startsWith('gap:')) === true
+      const merged = currentItems?.length && !detached ? mergeItems(currentItems, page.items) : page.items
+      const nextPage = retrying || detached
+        ? {
+            before: page.before,
+            ...(supportsItemCursor ? { cursor: page.cursor ?? null } : {})
+          }
+        : state.pages[id] ?? cachedPage ?? {
+            before: page.before,
+            ...(supportsItemCursor ? { cursor: page.cursor ?? null } : {})
+          }
+      const unread = removeUnread(state.unread, id)
+      if (unread !== state.unread) writeUnread(unread)
+      try {
+        localStorage.setItem(LAST_CONVERSATION_KEY, id)
+      } catch {
+        // Restoring the last chat is a convenience, not a requirement.
+      }
+      const kept = keepCachedConversation(state, id)
+      set({
+        activeId: id,
+        selectingId: null,
+        selectError: null,
+        unread,
+        cacheOrder: kept.cacheOrder,
+        chatSequences: page.sequence !== undefined
+          ? { ...state.chatSequences, [id]: page.sequence }
+          : state.chatSequences,
+        itemsByConversation: { ...kept.itemsByConversation, [id]: merged },
+        pages: { ...kept.pages, [id]: nextPage }
+      })
+      scheduleConversationCacheSave(id)
+    } catch (error) {
+      if (generation !== selectGeneration) return
+      set({ selectingId: null, selectError: error instanceof Error ? error.message : String(error) })
+    }
   },
 
   loadEarlier: async () => {
     const { rpc, activeId, pages } = get()
-    if (!rpc || !activeId) return
+    if (!rpc || !activeId) return false
     const pageToken = pages[activeId]
-    if (!pageToken?.before) return
-    const page = await rpc.call('conversations.chatItems', { id: activeId, before: pageToken.before, limit: 200 })
-    set((state) => ({
-      itemsByConversation: {
-        ...state.itemsByConversation,
-        [activeId]: mergeItems(page.items, state.itemsByConversation[activeId] ?? [])
-      },
-      pages: {
-        ...state.pages,
-        [activeId]: { before: page.before, truncated: page.truncated ?? Boolean(page.before) }
+    if (!pageToken) return false
+    const usesCursor = pageToken.cursor !== undefined
+    if (usesCursor ? !pageToken.cursor : !pageToken.before) return false
+    const running = loadingEarlier.get(activeId)
+    if (running) return running
+    const run = (async (): Promise<boolean> => {
+      try {
+        const page = usesCursor
+          ? await rpc.call('conversations.chatItems', { id: activeId, cursor: pageToken.cursor!, limit: CHAT_OLDER_LIMIT })
+          : await rpc.call('conversations.chatItems', { id: activeId, before: pageToken.before!, limit: CHAT_OLDER_LIMIT })
+        // 翻页期间用户可能已经切走；旧页不能写进新会话。
+        if (get().activeId !== activeId) return false
+        set((state) => {
+          const kept = keepCachedConversation(state, activeId)
+          return {
+            selectError: null,
+            cacheOrder: kept.cacheOrder,
+            chatSequences: page.sequence !== undefined
+              ? { ...state.chatSequences, [activeId]: page.sequence }
+              : state.chatSequences,
+            itemsByConversation: {
+              ...kept.itemsByConversation,
+              [activeId]: mergeItems(page.items, kept.itemsByConversation[activeId] ?? [])
+            },
+            pages: {
+              ...kept.pages,
+              [activeId]: {
+                before: page.before,
+                ...(page.cursor !== undefined ? { cursor: page.cursor ?? null } : usesCursor ? { cursor: null } : {})
+              }
+            }
+          }
+        })
+        scheduleConversationCacheSave(activeId)
+        return true
+      } catch (error) {
+        if (get().activeId === activeId) {
+          set({ selectError: error instanceof Error ? error.message : String(error) })
+        }
+        return false
+      } finally {
+        loadingEarlier.delete(activeId)
       }
-    }))
+    })()
+    loadingEarlier.set(activeId, run)
+    return run
   },
+
+  loadAround: async (itemId) => {
+    const { rpc, activeId } = get()
+    if (!rpc || !activeId || !rpc.features.includes('chat-search')) return false
+    if ((get().itemsByConversation[activeId] ?? []).some((item) => item.id === itemId)) return true
+    if (loadingAround.has(activeId)) return false
+    loadingAround.add(activeId)
+    try {
+      const page = await rpc.call('conversations.chatItemsAround', { id: activeId, itemId, limit: CHAT_AROUND_LIMIT })
+      if (get().activeId !== activeId) return false
+      const target = page.items.find((item) => item.id === itemId)
+      if (!target) return false
+      // 目标之前的历史还没读；用一条提示接上已经加载的较新内容，避免假装是连续的。
+      const gap: ChatItem = {
+        kind: 'notice',
+        level: 'info',
+        text: '已跳到较早的消息；中间未加载的历史已省略。',
+        id: `gap:${itemId}`,
+        stageId: target.stageId,
+        revision: 1,
+        at: target.at
+      }
+      set((state) => {
+        const items = state.itemsByConversation[activeId] ?? []
+        if (items.some((item) => item.id === itemId)) return state
+        return {
+          chatSequences: page.sequence !== undefined
+            ? { ...state.chatSequences, [activeId]: page.sequence }
+            : state.chatSequences,
+          itemsByConversation: {
+            ...state.itemsByConversation,
+            [activeId]: mergeItems([...page.items, gap], items)
+          },
+          pages: {
+            ...state.pages,
+            [activeId]: {
+              before: page.before,
+              ...(page.cursor !== undefined ? { cursor: page.cursor ?? null } : {})
+            }
+          }
+        }
+      })
+      return true
+    } catch (error) {
+      if (get().activeId === activeId) {
+        set({ selectError: error instanceof Error ? error.message : String(error) })
+      }
+      return false
+    } finally {
+      loadingAround.delete(activeId)
+    }
+  },
+
+  requestReveal: (conversationId, itemId) => set({ revealRequest: { conversationId, itemId } }),
+  clearRevealRequest: () => set({ revealRequest: null }),
 
   send: async (text) => {
     const { rpc, activeId } = get()
@@ -317,6 +852,36 @@ export const useCore = create<CoreState>((set, get) => ({
     }))
   },
 
+  handoffToAgent: async (id, agent, note) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const next = await rpc.call('conversations.handoff', {
+      id,
+      agent,
+      note,
+      stopRunning: true,
+      allowBypass: false
+    })
+    set((state) => ({
+      conversations: state.conversations.map((each) => (each.id === next.id ? next : each))
+    }))
+  },
+
+  retryTurn: async (id, stageId, itemId) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    await rpc.call('conversations.retryTurn', { id, stageId, itemId })
+  },
+
+  forkConversation: async (id, stageId, itemId) => {
+    const { rpc } = get()
+    if (!rpc) throw new Error('core 未连接')
+    const next = await rpc.call('conversations.fork', { id, stageId, itemId })
+    set((state) => ({ conversations: [next, ...state.conversations.filter((each) => each.id !== next.id)] }))
+    await get().select(next.id)
+    return next.id
+  },
+
   respond: async (requestId, decision, extra) => {
     const { rpc, activeId } = get()
     if (!rpc || !activeId) return
@@ -330,9 +895,13 @@ export type RealChat = {
   title: string
   projectId: string
   agent: string
+  agentKind?: AgentKind
   branch?: string
   state: 'ok' | 'run' | 'wait' | 'idle'
   meta: string
+  // Pinned chats stay first in their project; the rest follow most recently updated.
+  pinned?: boolean
+  updatedAt?: number
 }
 
 const colors = ['var(--accent)', 'var(--project-blue, #2878d4)', 'var(--project-green, #208654)']
@@ -345,9 +914,28 @@ const taskStatus: Record<string, string> = {
   abandoned: '已放弃'
 }
 
+// One label for every place that shows what a conversation is doing. A running or waiting turn
+// outranks the previous turn's outcome, which would otherwise read as completed while it works.
+export function conversationRunState(
+  conversation: Pick<Conversation, 'starting' | 'chat' | 'lastTurn'>
+): {
+  state: 'run' | 'wait' | 'ok' | 'idle'
+  label: string
+} {
+  if (conversation.starting && conversation.chat?.turn !== 'running') return { state: 'run', label: '启动中' }
+  if (conversation.starting || conversation.chat?.turn === 'running') return { state: 'run', label: '执行中' }
+  if (conversation.chat?.turn === 'awaiting') return { state: 'wait', label: '等你回答' }
+  if (conversation.lastTurn?.state === 'failed') return { state: 'wait', label: '本轮失败' }
+  if (conversation.lastTurn?.state === 'interrupted') return { state: 'wait', label: '已停止' }
+  if (conversation.lastTurn?.state === 'completed') return { state: 'ok', label: '已完成' }
+  return { state: 'idle', label: '空闲' }
+}
+
 export function groupConversations(conversations: Conversation[], tasks: Task[] = []): ProjectGroup[] {
   const groups = new Map<string, ProjectGroup>()
   for (const conversation of conversations) {
+    // 归档会话仍留在 core 的列表里以便恢复，但不再出现在活动项目分组中。
+    if (conversation.archivedAt != null) continue
     const path = conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
     const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? '草稿'
     const group = groups.get(path) ?? {
@@ -357,15 +945,29 @@ export function groupConversations(conversations: Conversation[], tasks: Task[] 
       chats: []
     }
     const task = conversation.taskId ? tasks.find((each) => each.id === conversation.taskId) : undefined
+    const run = conversationRunState(conversation)
     group.chats.push({
       id: conversation.id,
       title: conversation.title,
       projectId: path,
       agent: agentDescriptor(conversation.agent).label,
-      state: task?.status === 'review' ? 'wait' : task?.status === 'running' || conversation.starting ? 'run' : conversation.lastTurn?.state === 'completed' ? 'ok' : conversation.lastTurn ? 'wait' : 'idle',
-      meta: task ? `任务 · ${taskStatus[task.status] ?? task.status}` : '聊天'
+      agentKind: conversation.agent,
+      state:
+        task?.status === 'review'
+          ? 'wait'
+          : task?.status === 'running' || run.state === 'run'
+            ? 'run'
+            : run.state,
+      meta: task ? `任务 · ${taskStatus[task.status] ?? task.status}` : run.label,
+      pinned: conversation.pinnedAt != null,
+      updatedAt: conversation.updatedAt
     })
     groups.set(path, group)
+  }
+  for (const group of groups.values()) {
+    group.chats.sort(
+      (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+    )
   }
   return [...groups.values()]
 }

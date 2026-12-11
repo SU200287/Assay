@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
 export type IconName =
   | 'plus'
@@ -19,6 +19,14 @@ export type IconName =
   | 'dots'
   | 'users'
   | 'layout'
+  | 'pin'
+  | 'image'
+  | 'play'
+  | 'pencil'
+  | 'copy'
+  | 'list'
+  | 'keyboard'
+  | 'clock'
 
 const paths: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -92,10 +100,65 @@ const paths: Record<IconName, ReactNode> = {
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M15 4v16" />
     </>
+  ),
+  pin: (
+    <>
+      <path d="M9 4h6l-1 5 4 3v2h-5v5l-1 1-1-1v-5H6v-2l4-3z" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9.5" r="1.5" />
+      <path d="M21 16l-5-5L5 20" />
+    </>
+  ),
+  play: <path d="M8 5v14l11-7z" fill="currentColor" stroke="none" />,
+  copy: (
+    <>
+      <rect x="9" y="9" width="10" height="10" rx="2" />
+      <path d="M15 9V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M4 20l4.2-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z" />
+      <path d="M13.5 6.5l3 3" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M8 6h12M8 12h12M8 18h12" />
+      <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  keyboard: (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2" />
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8.5 16h7" />
+    </>
   )
 }
 
-export function Icon({ name, size = 14, className }: { name: IconName; size?: number; className?: string }) {
+export function Icon({
+  name,
+  size = 14,
+  className,
+  style
+}: {
+  name: IconName
+  size?: number
+  className?: string
+  style?: CSSProperties
+}) {
   return (
     <svg
       width={size}
@@ -107,6 +170,7 @@ export function Icon({ name, size = 14, className }: { name: IconName; size?: nu
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      style={style}
       aria-hidden="true"
     >
       {paths[name]}

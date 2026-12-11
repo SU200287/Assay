@@ -1,20 +1,21 @@
-.settings-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 28%); }
-.settings-card { width: min(760px, 96vw); max-height: 86vh; overflow: auto; border: 1px solid var(--border-2); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow-float); padding: 0 0 12px; }
-.settings-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.settings-head strong { display: block; font-size: 14px; }
-.settings-head span { color: var(--text-3); font-size: 10.5px; }
-.settings-section { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
-.settings-label { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 11.5px; }
-.settings-label > span { margin-right: auto; }
-.settings-agents { display: flex; flex-direction: column; gap: 4px; }
-.settings-agent { display: flex; align-items: center; gap: 10px; min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 6px 9px; font-size: 11px; }
-.settings-agent-name { display: flex; align-items: baseline; gap: 6px; min-width: 130px; }
-.settings-agent-name strong { font-size: 11.5px; }
-.settings-agent-name .mono { color: var(--text-3); font-size: 10px; }
-.settings-agent-status { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: auto; }
-.settings-agent-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
-.settings-foot { padding: 10px 16px 0; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
-@media (max-width: 620px) {
-  .settings-agent { flex-wrap: wrap; }
-  .settings-agent-status { width: 100%; margin-left: 0; }
+/* 设置壳共用原语：PluginsPanel 与 UsageDashboard 仍用这两个类名，
+   壳的布局和卡片样式在 settings-redesign.css 中。 */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.settings-label > span {
+  margin-right: auto;
 }

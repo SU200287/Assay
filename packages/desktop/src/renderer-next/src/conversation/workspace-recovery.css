@@ -1,0 +1,87 @@
+/* 工作区恢复条：和输入框同宽，放在它上方；失败原因只占一行，悬停可读全文。 */
+.workspace-recovery {
+  max-width: 780px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border-2));
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+}
+
+.workspace-recovery-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.workspace-recovery-head strong {
+  font-weight: 600;
+}
+
+.workspace-recovery-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace-recovery-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.workspace-recovery-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.workspace-recovery-message {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.workspace-recovery-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.workspace-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
+
+@media (max-width: 620px) {
+  .workspace-recovery {
+    margin-bottom: 6px;
+    padding: 9px 10px;
+  }
+
+  .workspace-recovery-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

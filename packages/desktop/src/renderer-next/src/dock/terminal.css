@@ -123,3 +123,14 @@
   color: var(--danger);
   font-size: 11px;
 }
+
+/* xterm 6 puts the scroll surface on .xterm-scrollable-element with an inline light background;
+   follow the app tokens so a dark terminal is not a white rectangle. */
+.real-terminal .xterm .xterm-scrollable-element {
+  background-color: var(--bg) !important;
+}
+
+/* The rows layer is the one xterm paints over its viewport; keep it on the app background too. */
+.real-terminal .xterm .xterm-rows {
+  background-color: var(--bg) !important;
+}

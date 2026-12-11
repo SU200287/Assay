@@ -1,14 +1,230 @@
-.explorer { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
-.explorer-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.explorer-head .icon-btn:first-child { transform: rotate(90deg); }
-.explorer-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 10.5px; }
-.explorer-list { display: flex; flex-direction: column; gap: 1px; max-height: 46vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); padding: 3px; }
-.explorer-row { display: flex; align-items: center; gap: 6px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); padding: 4px 6px; font-size: 11px; text-align: left; min-width: 0; }
-.explorer-row:hover { background: var(--fill); color: var(--text); }
-.explorer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.explorer-tag { margin-left: auto; color: var(--text-3); font-size: 9.5px; }
-.explorer-preview { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--code-bg); }
-.explorer-preview-head { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
+/* dock-body 是可滚动的内容区；文件页要铺满它，树才能拿到全部剩余高度。
+   height:100% 依赖 dock-body 由 flex 布局算出的确定高度，这样只有树列表内部滚动。 */
+.dock-body > .panel:has(> .explorer) { flex: 1 1 auto; height: 100%; min-height: 0; }
+.explorer { display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 0; }
+
+/* ---- Toolbar: project name, view density, refresh and a more menu ---- */
+.explorer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; }
+.explorer-root-icon { flex: none; color: color-mix(in srgb, var(--warn) 62%, var(--surface-raised) 38%); }
+.explorer-root {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text); font-size: 12px; font-weight: 600;
+}
+.explorer-toolbar .icon-btn.tiny { flex: none; }
+.explorer-view-switch {
+  display: inline-flex; flex: none; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+}
+.explorer-view-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border: 0; background: transparent; color: var(--text-3);
+}
+.explorer-view-btn + .explorer-view-btn { border-left: 1px solid var(--border); }
+.explorer-view-btn:hover { color: var(--text); }
+.explorer-view-btn[aria-pressed='true'] { background: var(--fill-2); color: var(--text); }
+.explorer-more-wrap { position: relative; display: inline-flex; flex: none; }
+.explorer-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 5;
+  display: flex; flex-direction: column; min-width: 150px; padding: 4px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-raised); box-shadow: var(--shadow);
+}
+.explorer-menu button {
+  border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text);
+  padding: 6px 8px; font: inherit; font-size: 12px; text-align: left; white-space: nowrap;
+}
+.explorer-menu button:hover { background: var(--fill); }
+
+/* Full-width search on its own row, 32px tall as in the Orca explorer. */
+.explorer-search-row { position: relative; display: flex; align-items: center; flex: none; min-width: 0; }
+.explorer-search-icon { position: absolute; left: 9px; color: var(--text-3); pointer-events: none; }
+.explorer-search {
+  width: 100%; height: 32px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 92%, var(--bg)); color: var(--text);
+  padding: 0 10px 0 30px; font: inherit; font-size: 12.5px;
+}
+.explorer-search::placeholder { color: var(--text-3); }
+.explorer-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+
+/* 树列表吃掉工具栏、搜索和预览之外的剩余高度并在内部滚动；
+   背景用接近 #f8f9fa 的轻表面，不再整块铺灰蓝画布色。 */
+.explorer-list {
+  display: flex; flex-direction: column; gap: 0; flex: 1 1 0; min-height: 120px;
+  overflow: auto; border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 88%, var(--bg)); padding: 4px 3px;
+}
+
+/* 一行树：缩进线 + chevron + 图标 + 名称；名称和相对路径都只占一行并省略。 */
+.explorer-row {
+  display: flex; align-items: center; gap: 0; width: 100%; min-width: 0; min-height: 30px;
+  border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text);
+  padding: 0 8px; font-family: inherit; font-size: 12.5px; font-weight: 400; line-height: 1.4;
+  text-align: left; cursor: pointer;
+}
+.explorer-row:hover { background: var(--fill); }
+.explorer-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.explorer-row:disabled { opacity: 0.55; cursor: default; }
+/* 当前文件用极浅 accent 底和左侧细线标出，不压过树本身。 */
+.explorer-row[data-active] {
+  background: color-mix(in srgb, var(--accent-bg) 78%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.explorer-indent {
+  flex: 0 0 14px; align-self: stretch;
+  border-left: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+.explorer-chevron {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-right: 6px; color: var(--text-3);
+}
+.explorer-chevron svg { transition: transform 0.12s ease; transform: rotate(-90deg); }
+.explorer-chevron[data-open] svg { transform: rotate(0deg); }
+.explorer-kind { flex: none; margin-right: 6px; color: var(--text-3); }
+/* 文件夹用暖黄，文件按类型给低饱和品牌色；颜色都从现有语义 token 混出。 */
+.explorer-kind-dir { color: color-mix(in srgb, var(--warn) 62%, var(--surface-raised) 38%); }
+.explorer-kind-code { color: color-mix(in srgb, var(--info) 62%, var(--text-3)); }
+.explorer-kind-data { color: color-mix(in srgb, var(--warn) 78%, var(--surface-raised) 22%); }
+.explorer-kind-doc { color: color-mix(in srgb, var(--info) 38%, var(--text-3)); }
+.explorer-kind-style { color: color-mix(in srgb, var(--accent) 45%, var(--info) 55%); }
+.explorer-kind-image { color: color-mix(in srgb, var(--ok) 62%, var(--text-3)); }
+.explorer-kind-plain { color: var(--text-3); }
+.explorer-row[data-kind='directory'] .explorer-name { font-weight: 600; }
+.explorer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-row-tail { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; padding-left: 8px; }
+.explorer-tag { flex: none; color: var(--text-3); font-size: 10px; }
+/* Git 状态字母：M 黄、U/A 绿、D 红、R 蓝。 */
+.explorer-git { flex: none; min-width: 11px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 1; text-align: center; }
+.explorer-git[data-kind='modified'] { color: var(--warn); }
+.explorer-git[data-kind='untracked'], .explorer-git[data-kind='added'] { color: var(--ok); }
+.explorer-git[data-kind='deleted'] { color: var(--danger); }
+.explorer-git[data-kind='renamed'] { color: var(--info); }
+.explorer-note { display: flex; align-items: center; min-width: 0; color: var(--text-3); font-size: 11px; }
+.explorer-note-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; }
+.explorer-note-error { color: var(--danger); }
+
+/* 搜索结果分两段：文件名和内容共用上面同一个输入框，标题只负责分组和计数。 */
+.explorer-section {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px 3px; color: var(--text-3);
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+}
+.explorer-section-count {
+  min-width: 16px; padding: 0 5px; border-radius: 999px;
+  background: var(--fill-2); color: var(--text-3);
+  font-size: 10px; font-weight: 500; line-height: 15px;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+/* 内容结果用两行：文件与行号，下面一行是被命中的原文预览；图标和第一行对齐。 */
+.explorer-content-row { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
+.explorer-content-row .explorer-chevron, .explorer-content-row .explorer-kind { margin-top: 2px; }
+.explorer-content-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
+.explorer-content-file { display: flex; min-width: 0; color: var(--text-2); font-size: 11px; }
+.explorer-content-file > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-content-line { flex: none; color: var(--text-3); font-family: var(--mono); }
+.explorer-content-preview {
+  overflow: hidden; color: var(--text-3); font-family: var(--mono); font-size: 11px;
+  line-height: 1.35; text-overflow: ellipsis; white-space: pre;
+}
+
+/* 紧凑视图只压缩行高和字号，树的结构与操作不变。 */
+.explorer[data-dense] .explorer-row { min-height: 24px; font-size: 12px; }
+.explorer[data-dense] .explorer-indent { flex-basis: 12px; }
+
+/* 打开预览时树和预览按比例分剩余高度（预览略大），两边各自滚动；无预览时树独占。 */
+.explorer-preview {
+  flex: 1.35 1 0; display: flex; flex-direction: column; min-height: 200px;
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--code-bg);
+}
+.explorer-tabs {
+  display: flex; flex: none; align-items: stretch; gap: 3px; min-width: 0;
+  overflow-x: auto; overflow-y: hidden; padding: 2px 2px 0;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg)); border-bottom: 1px solid var(--border);
+}
+.explorer-tab {
+  display: inline-flex; flex: 0 0 auto; align-items: center; max-width: 180px; min-width: 0;
+  border: 1px solid transparent; border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  color: var(--text-3);
+}
+.explorer-tab[data-active] { background: var(--code-bg); border-color: var(--border); border-bottom-color: var(--code-bg); color: var(--text); }
+.explorer-tab-name {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+  border: 0; background: transparent; color: inherit; padding: 4px 2px 4px 7px; font-size: 10.5px;
+}
+.explorer-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-tab-dirty { color: var(--accent); font-size: 12px; line-height: 1; }
+.explorer-tab-close {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 18px; margin-right: 3px; border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--text-3); font-size: 12px; line-height: 1;
+}
+.explorer-tab-close:hover { background: var(--fill-2); color: var(--text); }
+.explorer-preview-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
 .explorer-preview-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.explorer-preview-head .icon-btn { margin-left: auto; }
-.explorer-preview pre { margin: 0; max-height: 300px; overflow: auto; padding: 8px; font-family: var(--mono); font-size: 10.5px; line-height: 1.55; white-space: pre-wrap; }
+.explorer-preview-head > span:first-child { margin-right: auto; }
+.explorer-preview-head .btn { flex: none; }
+.explorer-disk-warning {
+  display: flex; flex: none; align-items: center; gap: 8px; padding: 5px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--text-2); font-size: 10.5px; line-height: 1.45;
+}
+.explorer-disk-warning > span:first-child { flex: 1; min-width: 0; }
+.explorer-disk-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+.explorer-disk-actions button {
+  padding: 2px 4px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--accent); font: inherit; font-size: 10px; cursor: pointer;
+}
+.explorer-disk-actions button:hover { background: var(--fill); }
+.explorer-disk-actions button.is-danger { color: var(--danger); }
+.explorer-disk-notice {
+  display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 8px;
+  border-bottom: 1px solid var(--border); color: var(--text-3); font-size: 10px;
+}
+.explorer-disk-notice span { flex: 1; min-width: 0; }
+.explorer-disk-notice button { border: 0; background: transparent; color: var(--text-3); cursor: pointer; }
+.explorer-mixed-note {
+  flex: none; padding: 3px 8px; border-bottom: 1px solid var(--border);
+  background: var(--fill); color: var(--text-3); font-size: 10px;
+}
+.explorer-context-menu {
+  position: fixed; z-index: 300; min-width: 180px; padding: 4px;
+  display: flex; flex-direction: column; gap: 1px;
+  border: 1px solid var(--border-2); border-radius: 8px;
+  background: var(--surface-raised); box-shadow: var(--shadow-float);
+}
+.explorer-context-menu button {
+  padding: 6px 8px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--text); font: inherit; font-size: 11px; text-align: left; cursor: pointer;
+}
+.explorer-context-menu button:hover,
+.explorer-context-menu button:focus-visible { background: var(--fill); outline: none; }
+.explorer-context-separator { height: 1px; margin: 3px 4px; background: var(--border); }
+.explorer-markdown { flex: 1 1 0; overflow: auto; padding: 10px 14px 24px; min-height: 0; }
+.explorer-preview pre { flex: 1 1 0; margin: 0; overflow: auto; padding: 8px; font-family: var(--mono); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
+.explorer-image { display: block; flex: 1 1 0; min-height: 0; max-width: 100%; max-height: 100%; margin: 0 auto; object-fit: contain; background: var(--bg); }
+.explorer-pdf { flex: 1 1 0; min-height: 0; width: 100%; border: 0; background: var(--surface); }
+/* CodeMirror 自己管滚动和行高；宿主只负责占满预览区剩余高度。 */
+.explorer-editor-host { flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--code-bg); }
+.explorer-editor-loading {
+  display: grid; place-items: center; height: 100%;
+  color: var(--text-3); font-size: 11px;
+}
+.explorer-code-editor { height: 100%; }
+.explorer-editor-host .cm-editor { height: 100%; }
+.explorer-editor-host .cm-scroller { overflow: auto; }
+.explorer-editor-host .cm-panel.cm-search {
+  padding: 4px 6px; border-top: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 11px;
+}
+.explorer-editor-host .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; }
+.explorer-editor-host .cm-textfield {
+  padding: 3px 5px; border: 1px solid var(--border-2); border-radius: 5px;
+  background: var(--bg); color: var(--text); font: inherit;
+}
+.explorer-editor-host .cm-button {
+  padding: 3px 7px; border: 1px solid var(--border); border-radius: 5px;
+  background: var(--fill); color: var(--text-2); font: inherit; cursor: pointer;
+}
+.explorer-editor-host .cm-button:hover { color: var(--text); }
+.explorer-editor-host .cm-search .cm-panel-close { color: var(--text-3); }

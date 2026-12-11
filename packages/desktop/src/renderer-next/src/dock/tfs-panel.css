@@ -1,0 +1,369 @@
+/* TFVC 面板：挂起更改是一张可选择的行表，签入与忽略规则在它下面。
+   颜色、间距、圆角全部取自 ui/tokens.css，不在这里另造一套。 */
+.tfs-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.tfs-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.tfs-summary .btn {
+  flex: none;
+}
+
+.tfs-badge {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+}
+
+.tfs-workspace {
+  flex: none;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.tfs-server {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tfs-error {
+  padding: 8px 10px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tfs-change-tree {
+  min-height: 0;
+  max-height: 46vh;
+  overflow: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tfs-tree-check {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.tfs-tree-dir-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* Git 树的目录按钮宽 100%；放进带勾选框的行后让按钮占满剩余宽度。 */
+.dock-polished .tfs-tree-dir-row .changed-dir-head {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.dock-polished .changed-file.ignored {
+  opacity: 0.55;
+}
+
+.tfs-file-kind {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+/* 冲突行和普通更改一样在树里，但用危险色标出；签入勾选框禁用。 */
+.dock-polished .changed-file.conflict {
+  background: var(--danger-bg);
+}
+
+.tfs-tag.conflict {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.tfs-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tfs-conflict-actions,
+.tfs-conflict-buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tfs-conflict-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 24vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tfs-conflict-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.tfs-conflict-row:last-child {
+  border-bottom: 0;
+}
+
+.tfs-conflict-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tfs-conflict-buttons {
+  flex: none;
+}
+
+.tfs-diff-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.tfs-diff-text {
+  max-height: 62vh;
+  margin: 0;
+  overflow: auto;
+}
+
+.tfs-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.tfs-actions,
+.tfs-comment,
+.tfs-rules-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tfs-comment .real-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.tfs-comment input {
+  padding: 6px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.tfs-comment input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tfs-rules {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.tfs-rules summary {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.tfs-rules summary .right {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.tfs-rules .note {
+  margin: 4px 0 6px;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.tfs-rules .note code {
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.tfs-ignore-file {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tfs-ignore-file-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.tfs-ignore-file-head .dim {
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.tfs-ignore-file-head .right {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.tfs-local-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tfs-rules-input {
+  width: 100%;
+  min-height: 92px;
+  padding: 7px 8px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.tfs-rules-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tfs-rules-actions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+/* 右键菜单：一个透明遮罩接住外部点击，菜单本身固定在光标附近。 */
+.tfs-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+}
+
+.tfs-context-menu {
+  position: fixed;
+  z-index: 81;
+  min-width: 200px;
+  max-width: 320px;
+  padding: 5px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.tfs-context-title {
+  padding: 4px 7px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tfs-context-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tfs-context-menu button:hover,
+.tfs-context-menu button:focus-visible {
+  background: var(--accent-bg);
+  color: var(--accent);
+  outline: none;
+}
+
+.tfs-context-menu button.danger {
+  color: var(--danger);
+}
+
+.tfs-context-menu button.danger:hover,
+.tfs-context-menu button.danger:focus-visible {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.tfs-diff-scope {
+  flex: none;
+  color: var(--text-3);
+  font-size: 10px;
+}

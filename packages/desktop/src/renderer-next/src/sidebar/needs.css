@@ -1,0 +1,63 @@
+/* “需要我”收件箱的历史与通知偏好。颜色一律取自 tokens.css 的变量。 */
+
+.needs-history {
+  margin: 12px 6px 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.needs-history-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 复用 shell.css 的 archive-toggle 外观，但让它占满左侧。 */
+.needs-history-head .archive-toggle {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.needs-history-list {
+  padding-top: 2px;
+}
+
+.needs-history-row .task-title {
+  color: var(--text-2);
+  font-weight: 450;
+}
+
+.needs-history-row .task-meta {
+  color: var(--text-3);
+}
+
+.needs-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 6px 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.needs-prefs label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.needs-prefs input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.needs-prefs .hint {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}

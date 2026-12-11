@@ -1,0 +1,521 @@
+/* 例程面板沿用壳层的按钮、输入与 token，只补充列表和编辑器的布局。 */
+.routines-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  /* 与 settings 的遮罩一致：半透明黑不挑明暗主题。 */
+  background: rgb(0 0 0 / 32%);
+}
+
+.routines-card {
+  width: min(960px, 96vw);
+  height: min(720px, 88vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+}
+
+.routines-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.routines-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.routines-head-copy strong {
+  font-size: 14px;
+}
+
+.routines-head-copy span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.routines-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.routines-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.routines-body.has-editor {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+}
+
+.routines-list-pane {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.routines-status {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.routines-notice {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.routines-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--border-2);
+  border-radius: 8px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.routine-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.routine-list-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.routine-list-row:hover {
+  border-color: var(--border-2);
+  background: var(--bg);
+}
+
+.routine-list-row[data-paused] .routine-list-title {
+  color: var(--text-2);
+}
+
+.routine-list-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.routine-list-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.routine-list-title {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routine-list-title:hover {
+  color: var(--accent);
+}
+
+.routine-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+.routine-badge.on {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.routine-badge.off {
+  border-color: transparent;
+  background: var(--fill-2);
+  color: var(--text-2);
+}
+
+.routine-unread {
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 9.5px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.routine-list-meta,
+.routine-list-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex-wrap: wrap;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.routine-list-sub {
+  color: var(--text-3);
+}
+
+.routine-meta-sep {
+  color: var(--border-2);
+}
+
+.routine-mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.routine-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.routine-list-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 190px;
+}
+
+.routine-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.routine-switch input {
+  accent-color: var(--accent);
+}
+
+.routine-danger {
+  color: var(--danger);
+}
+
+.routine-danger:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.routine-editor-pane {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.routine-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.routine-form-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.routine-form-head strong {
+  font-size: 12.5px;
+}
+
+.routine-form-head .tool-btn {
+  margin-left: auto;
+}
+
+.routine-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.routine-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.routine-prompt {
+  min-height: 90px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.routine-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.routine-project {
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routine-project:hover {
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.routine-project[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.routine-project:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.routine-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.routine-kind {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.routine-kind:hover {
+  color: var(--text);
+}
+
+.routine-kind[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.routine-kind:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.routine-when-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.routine-time {
+  width: 104px;
+  flex: none;
+}
+
+.routine-every {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.routine-every .real-input {
+  width: 64px;
+}
+
+.routine-days {
+  display: flex;
+  gap: 3px;
+}
+
+.routine-day {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.routine-day:hover {
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.routine-day[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.routine-day:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.routine-note {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.routine-form-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.routine-form-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.routine-form-foot .btn {
+  font-size: 11px;
+}
+
+/* 头部不可见（新建草稿或空态）时的入口，浮在窗口右上角。 */
+.routines-launcher {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 11.5px;
+  box-shadow: var(--shadow-float);
+}
+
+.routines-launcher:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .routines-overlay {
+    padding: 0;
+  }
+
+  .routines-card {
+    width: 100vw;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .routines-body.has-editor {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .routine-editor-pane {
+    max-height: 55vh;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .routine-list-actions {
+    max-width: none;
+  }
+}

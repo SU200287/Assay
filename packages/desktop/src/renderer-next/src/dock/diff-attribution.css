@@ -1,0 +1,461 @@
+/* 行级归属：A 与“你”共用原有列，这里只区分持久归属、启发式推断和人工行。
+   选择器比 shell.css 里的 .review-line.add .review-owner 更具体，避免增行一律显示为绿色。 */
+.diff-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.diff-legend .diff-attribution-state {
+  float: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-family: inherit;
+  font-size: 9.5px;
+}
+
+/* 布局/查找按钮贴右；查找条出现时仍保持整齐。 */
+.diff-legend .diff-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.diff-legend .diff-attribution-state + .diff-tools {
+  margin-left: 0;
+}
+
+.diff-layout-toggle {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+.diff-layout-toggle button {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.diff-layout-toggle button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.diff-find-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* 查找条：固定在 diff 顶部，输入框吃掉 Enter/Esc，不影响下面行内的批注输入。 */
+.diff-find {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.diff-find > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.diff-find input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.diff-find input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+
+.diff-find-count {
+  flex: none;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-find-step {
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 1px 5px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.diff-find-step:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.diff-find-step:disabled {
+  color: var(--text-3);
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 查找命中：整行淡色底，当前项再压一层强调色；不改变增删行的语义底色。 */
+.diff-review .review-line.find-hit {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.diff-review .review-line.find-current {
+  background-color: color-mix(in srgb, var(--accent-bg) 70%, var(--fill));
+}
+
+/* 有批注的行留一个左侧标记，刷新后仍能看出哪些行带着意见。 */
+.diff-review .review-line.has-note {
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+
+.diff-review .review-line.find-hit.has-note {
+  box-shadow:
+    inset 2px 0 0 var(--warn),
+    inset 4px 0 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* 并排视图：左旧右新，一格只显示自己那一侧的行号。 */
+.diff-review .diff-lines.layout-split {
+  overflow-x: hidden;
+}
+
+.diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.diff-split-row > .review-line.split-cell {
+  grid-template-columns: 34px 14px 16px minmax(0, 1fr);
+  min-width: 0;
+  border-right: 1px solid var(--border);
+}
+
+.diff-split-row > .review-line.split-cell:last-child {
+  border-right: 0;
+}
+
+.diff-split-empty {
+  display: block;
+  min-height: 1.7em;
+  border-right: 1px solid var(--border);
+  background: var(--surface-sunken);
+}
+
+.diff-split-row > .diff-split-empty:last-child {
+  border-right: 0;
+}
+
+.diff-split-wrap > .diff-comment {
+  margin: 3px 8px 6px;
+  padding: 8px 10px;
+}
+
+/* 并排时 hunk/文件头横跨两栏，仍吸顶。 */
+.diff-review .layout-split > .review-line-wrap.is-hunk,
+.diff-review .layout-split > .review-line-wrap.is-meta {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.diff-review .review-line.meta {
+  background: var(--surface-sunken);
+  color: var(--text-3);
+}
+
+/* Git 历史行：整行可点，打开提交详情。 */
+.dock-polished .git-diff-scope {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-3);
+  padding: 1px 5px;
+  font-size: 9px;
+}
+
+/* 提交/分支对比详情占满 Git 页，文件列表自己滚动。 */
+.dock-polished .dock-body:has(> .git-panel-review) {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dock-polished .git-panel-review {
+  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+}
+
+.dock-polished .git-history-row {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.dock-polished .git-history-row:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+
+.dock-polished .git-history-row .real-file-meta {
+  margin-left: 0;
+}
+
+.dock-polished .git-history-row .git-history-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .git-history-row .git-history-chevron {
+  flex: none;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+}
+
+/* 提交/分支对比详情：头部与文件列表都在同一个滚动区里。 */
+.dock-polished .git-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+
+.dock-polished .git-review .diff-head {
+  margin-bottom: 0;
+}
+
+.dock-polished .git-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.dock-polished .git-review-message {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--text-2);
+  padding: 7px 9px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.dock-polished .git-review .changed-tree {
+  min-height: 0;
+}
+
+.diff-review .diff-comment-row.stale .diff-comment-loc {
+  color: var(--warn);
+}
+
+.diff-review .diff-comment-stale {
+  grid-column: 1 / -1;
+  color: var(--warn);
+  font-size: 9.5px;
+}
+
+
+.diff-review .review-line.add .review-owner.agent {
+  color: var(--ok);
+  font-weight: 600;
+  cursor: help;
+}
+
+.diff-review .review-line.add .review-owner.human {
+  color: var(--text-3);
+  font-weight: normal;
+  cursor: help;
+}
+
+/* 后端不可用时的本轮推断：保留 A，但弱化一档，和持久归属区分开。 */
+.diff-review .review-line.add .review-owner.heuristic {
+  opacity: 0.72;
+}
+
+.diff-review .review-owner[title]:hover {
+  text-decoration: underline dotted currentColor;
+}
+
+/* hunk 头吸顶：滚动阅读长 diff 时当前段落的 @@ 始终可见。背景必须不透明，
+   否则下滚的代码会透出来；z-index 只压住行内容，不影响批注卡片。 */
+.diff-review .review-line-wrap.is-hunk {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.diff-review .review-line-wrap.is-hunk > .review-line.hunk {
+  background: var(--surface-sunken);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 var(--border);
+  cursor: default;
+}
+
+/* 行号与代码分栏固定：两位/四位行号都占同一列，代码区只在自己的列里换行。 */
+.diff-review .review-line {
+  grid-template-columns: 34px 34px 14px 16px minmax(0, 1fr);
+}
+
+.diff-review .review-no {
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-review .review-code {
+  min-width: 0;
+}
+
+/* 展开“显示更早”时按插入高度补偿滚动位置；关掉浏览器自带锚定，避免和手动校正叠加。 */
+.diff-review .diff-lines {
+  overflow-anchor: none;
+}
+
+/* 批注气泡落在当前行下方、参与正常排版，不用绝对定位盖住代码。 */
+.diff-review .diff-comment {
+  position: relative;
+  margin: 4px 8px 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.diff-review .diff-comment textarea {
+  background: var(--bg);
+}
+
+.diff-review .diff-comment-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-review .diff-comment-resolve {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 已解决的批注收进 details：主列表只留待处理项，展开仍能回看或重新打开。 */
+.diff-review .diff-comments-resolved {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diff-review .diff-comments-resolved > summary {
+  padding: 2px 0;
+  color: var(--text-3);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.diff-review .diff-comments-resolved > summary:hover {
+  color: var(--text-2);
+}
+
+/* 批注行直接给出文件、行号、代码上下文和意见：发送前不用回看 diff。 */
+.diff-review .diff-comment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 3px 7px;
+}
+
+.diff-review .diff-comment-loc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-review .diff-comment-loc b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.diff-review .diff-comment-resolve,
+.diff-review .diff-comment-delete {
+  align-self: center;
+}
+
+.diff-review .diff-comment-code {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--code-bg);
+  color: var(--text-2);
+  padding: 1px 5px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-review .diff-comment-text {
+  grid-column: 1 / -1;
+  padding: 1px 0 3px;
+}
+
+.diff-review .diff-comment-row.resolved {
+  opacity: 0.72;
+}
+
+/* 导览定位：目标行短暂着色并滚入视野，随后淡出，不改变行本身的增删底色。 */
+.diff-review .review-line-wrap.focus > .review-line {
+  animation: diff-line-focus 1.6s ease-out;
+  border-radius: 3px;
+}
+
+@keyframes diff-line-focus {
+  0%,
+  45% {
+    background-color: var(--accent-bg);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 2px 0 0 transparent;
+  }
+}

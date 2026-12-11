@@ -1,0 +1,114 @@
+/* 扩展设置的补充布局：MCP 连接状态、技能清单和本机只读技能。沿用设置壳的令牌与密度。 */
+
+.sr-ext-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sr-ext-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 探针失败原因可能很长；保留换行，stderr 限高滚动，避免把卡片撑得过宽。 */
+.sr-probe-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.sr-probe-stderr {
+  max-height: 120px;
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sr-ext-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+/* 每一项都是一整行可点区域；禁用项仍显示原因，不能只变灰不解释。 */
+.sr-ext-skill {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 3px 0;
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.sr-ext-skill:has(input:disabled) {
+  cursor: default;
+  color: var(--text-3);
+}
+
+.sr-ext-skill input {
+  flex: none;
+  margin-top: 1px;
+}
+
+.sr-ext-skill-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sr-ext-local {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.sr-ext-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* 本机技能只展示名称；完整路径和描述放在 title 里，避免长路径挤占卡片。 */
+.sr-ext-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,89 @@
+/* 打开会话时的首屏占位与失败提示：切换立刻有反馈，不把旧会话当成新会话。 */
+.chat-opening {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 10px 2px 28px;
+}
+
+.chat-opening-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-opening-meta {
+  display: block;
+  width: 96px;
+  height: 10px;
+  border-radius: 5px;
+}
+
+.chat-opening-line {
+  display: block;
+  height: 12px;
+  border-radius: 6px;
+}
+
+.chat-opening-line.is-short {
+  width: 62%;
+}
+
+.chat-opening-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 2px;
+  margin: -2px 0 0;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: chat-opening-travel 1.2s ease-in-out infinite;
+}
+
+@keyframes chat-opening-travel {
+  0% {
+    background-position: -40% 0;
+  }
+  100% {
+    background-position: 140% 0;
+  }
+}
+
+.chat-open-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 14px;
+  padding: 9px 11px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.chat-open-error span {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-open-error .link-button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-open-error .link-button:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-opening-bar {
+    animation: none;
+  }
+}

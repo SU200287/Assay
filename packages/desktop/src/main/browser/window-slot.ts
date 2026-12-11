@@ -28,9 +28,9 @@ export interface SlotWindow {
 // show, so each window keeps its own rectangle. A dialog covers the view only in the window that
 // has it. The tabs themselves live on regardless.
 // A tab off the panel rests hidden in the main window, its frames and timers held back as any
-// hidden page's are: a view out of every window counts as on show and runs them at full rate. One
-// the agent works in leaves the window for that while, since its clicks wait on a page that paints;
-// so does the tab on show while a menu or dialog covers the panel, which it must not paint over.
+// hidden page's are. One the agent works in moves just outside that window's visible area: a view
+// in no window paints nothing, so its clicks would wait on a frame that never comes; so does the
+// tab on show while a menu or dialog covers the panel, which it must not paint over.
 export class WindowSlot {
   private main: SlotWindow | null = null
   private host: SlotWindow | null = null
@@ -175,8 +175,18 @@ export class WindowSlot {
     if (!main.contentView.children.includes(view)) main.contentView.addChildView(view)
   }
 
+  // A view with no window paints nothing, so Playwright's input waits on a frame that never
+  // comes. Keep it in the app window but far outside its visible area: it lays out, paints and
+  // takes the agent's input, and the window never shows it.
   private free(view: HostView): void {
-    this.unpark(view)
+    const { main } = this
+    if (!main || main.isDestroyed()) {
+      this.unpark(view)
+      view.setVisible(true)
+      return
+    }
+    if (!main.contentView.children.includes(view)) main.contentView.addChildView(view)
+    view.setBounds({ x: 0, y: 100_000, width: 1280, height: 800 })
     view.setVisible(true)
   }
 

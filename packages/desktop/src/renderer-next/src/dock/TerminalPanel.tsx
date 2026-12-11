@@ -4,6 +4,9 @@ import { Terminal as Xterm } from '@xterm/xterm'
 import type { RpcConnection, Terminal } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
+import { confirmAction } from '../ui/confirm'
+import { promptAction } from '../ui/prompt'
+import { subscribeTerminalFocus, takePendingTerminal } from './terminal-focus'
 import './terminal.css'
 
 function token(name: string, fallback: string): string {
@@ -88,19 +91,46 @@ function TerminalView({ rpc, terminal }: { rpc: RpcConnection; terminal: Termina
     const element = host.current
     if (!element) return
 
+    // xterm paints its own background; keep it in step with the app's light/dark tokens.
+    let disposed = false
+    const terminalTheme = () => ({
+      background: token('--bg', '#f8f8f8'),
+      foreground: token('--text', '#1f1f1f'),
+      cursor: token('--accent', '#c2542d'),
+      selectionBackground: token('--accent-bg', 'rgba(194,84,45,0.15)')
+    })
     const xterm = new Xterm({
       fontSize: 11,
       fontFamily: token('--mono', 'monospace'),
       cursorBlink: true,
       convertEol: true,
       scrollback: 4000,
-      theme: {
-        background: token('--bg', '#f8f8f8'),
-        foreground: token('--text', '#1f1f1f'),
-        cursor: token('--accent', '#c2542d'),
-        selectionBackground: token('--accent-bg', 'rgba(194,84,45,0.15)')
-      }
+      theme: terminalTheme()
     })
+    const paintSurface = (background: string) => {
+      // xterm's DOM renderer paints these two layers itself; writing the color inline is what
+      // makes Chromium repaint them after a theme switch instead of keeping the old white layer.
+      for (const layer of element.querySelectorAll<HTMLElement>('.xterm-rows, .xterm-scrollable-element')) {
+        layer.style.setProperty('background-color', background, 'important')
+      }
+    }
+    let themeTimer = 0
+    const applyTheme = () => {
+      // Let the document's data-theme or the media query settle before reading the tokens: a
+      // MutationObserver runs before that frame's style recalculation.
+      window.clearTimeout(themeTimer)
+      themeTimer = window.setTimeout(() => {
+        if (disposed) return
+        const theme = terminalTheme()
+        xterm.options.theme = theme
+        paintSurface(theme.background)
+        xterm.refresh(0, Math.max(0, xterm.rows - 1))
+      }, 60)
+    }
+    const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
+    darkQuery.addEventListener('change', applyTheme)
+    const themeObserver = new MutationObserver(applyTheme)
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
     const fit = new FitAddon()
     const safeFit = () => {
       try {
@@ -112,10 +142,10 @@ function TerminalView({ rpc, terminal }: { rpc: RpcConnection; terminal: Termina
     xterm.loadAddon(fit)
     xterm.open(element)
     safeFit()
+    paintSurface(terminalTheme().background)
 
     const output = bufferedOutput(xterm)
     let ready = false
-    let disposed = false
     let exitShown = false
     const showExit = (code: number | null) => {
       if (disposed || exitShown) return
@@ -167,6 +197,9 @@ function TerminalView({ rpc, terminal }: { rpc: RpcConnection; terminal: Termina
       resize.dispose()
       // 卸载只解除订阅，不关闭终端：用户切走或切回时进程应当继续运行。
       void rpc.call('sessions.detach', { sessionId }).catch(() => {})
+      window.clearTimeout(themeTimer)
+      darkQuery.removeEventListener('change', applyTheme)
+      themeObserver.disconnect()
       xterm.dispose()
     }
   }, [rpc, sessionId])
@@ -185,6 +218,7 @@ export function TerminalPanel({ cwd, conversationId = '' }: { cwd: string; conve
   const openedIdsRef = useRef<Set<string>>(new Set())
   const openingRef = useRef(false)
   const generationRef = useRef(0)
+  const focusRequest = useRef<string | null>(null)
   const activeCwd = cwd.trim()
 
   // 所有列表都从这里提交：terminals.changed 与 terminals.open 的返回值可能同时到达，
@@ -203,6 +237,22 @@ export function TerminalPanel({ cwd, conversationId = '' }: { cwd: string; conve
     selectedRef.current = id
     setSelectedId(id)
   }, [])
+
+  // 面板挂载前代码块已经运行过：取走待处理 id；StrictMode 的第二次挂载不会再覆盖它。
+  useEffect(() => {
+    const pending = takePendingTerminal()
+    if (pending) focusRequest.current = pending
+  }, [])
+
+  // 代码块运行后指定要看的终端；列表还没到就等下一次 terminals.changed。
+  useEffect(() => subscribeTerminalFocus((id) => {
+    if (terminalsRef.current.some((terminal) => terminal.id === id)) {
+      focusRequest.current = null
+      select(id)
+    } else {
+      focusRequest.current = id
+    }
+  }), [select])
 
   const openNew = useCallback(async () => {
     if (!rpc || openingRef.current) return
@@ -229,16 +279,40 @@ export function TerminalPanel({ cwd, conversationId = '' }: { cwd: string; conve
     }
   }, [rpc, activeCwd, conversationId, commit])
 
+  const renameTerminal = async (terminal: Terminal) => {
+    if (!rpc) return
+    const answer = await promptAction({
+      title: '重命名终端',
+      label: '终端名称',
+      initial: terminal.title,
+      maxLength: 200,
+      confirmLabel: '保存'
+    })
+    if (answer === null) return
+    const title = answer.trim()
+    if (!title || title === terminal.title) return
+    setError(null)
+    try {
+      const next = await rpc.call('terminals.rename', { id: terminal.id, title })
+      setTerminals((current) => current.map((each) => (each.id === next.id ? next : each)))
+    } catch (error) {
+      setError(`重命名失败：${failureText(error)}`)
+    }
+  }
+
   const closeSelected = useCallback(async () => {
     if (!rpc) return
     const target = terminalsRef.current.find((terminal) => terminal.id === selectedRef.current)
     if (!target) return
     // 运行中的进程先确认；已退出的终端只清掉标签页，直接关闭即可。
-    if (
-      !target.exited &&
-      !window.confirm(`终端“${target.title}”仍在运行，关闭后进程会结束。确定关闭吗？`)
-    ) {
-      return
+    if (!target.exited) {
+      const confirmed = await confirmAction({
+        title: `关闭终端「${target.title}」？`,
+        description: '终端里的进程会立即结束，未保存的输出会丢失。',
+        confirmLabel: '关闭终端',
+        danger: true
+      })
+      if (!confirmed) return
     }
     const generation = generationRef.current
     setError(null)
@@ -275,6 +349,12 @@ export function TerminalPanel({ cwd, conversationId = '' }: { cwd: string; conve
     const apply = (all: Terminal[], allowOpen: boolean) => {
       if (!live()) return
       const next = relevantTerminals(all, activeCwd, conversationId, openedIdsRef.current)
+      const requested = focusRequest.current
+      if (requested && next.some((terminal) => terminal.id === requested)) {
+        focusRequest.current = null
+        commit(next, requested)
+        return
+      }
       const current = selectedRef.current
       // 选中的终端没变就一直保留同一个 xterm；列表刷新只更新标签和退出标记。
       if (current && next.some((terminal) => terminal.id === current)) {
@@ -352,6 +432,7 @@ export function TerminalPanel({ cwd, conversationId = '' }: { cwd: string; conve
                 terminal.exited ? '（进程已退出）' : ''
               }`}
               onClick={() => select(terminal.id)}
+              onDoubleClick={() => void renameTerminal(terminal)}
             >
               <span className="real-terminal-tab-title">{terminal.title}</span>
               {terminal.exited ? (

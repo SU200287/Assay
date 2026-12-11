@@ -1,0 +1,51 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { Markdown } from './Markdown'
+import { MermaidDiagram } from './MermaidDiagram'
+
+const fence = '```ts\nconst answer = 42\n```'
+
+describe('message markdown streaming', () => {
+  it('leaves code unhighlighted while the reply is still streaming', () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: fence, streaming: true }))
+    expect(html).not.toContain('hljs')
+    expect(html).toContain('const answer = 42')
+  })
+
+  it('highlights the code once the reply has settled', () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: fence }))
+    expect(html).toContain('hljs')
+  })
+
+  it('offers run only for a single-line shell fence', () => {
+    const runnable = renderToStaticMarkup(
+      createElement(Markdown, { text: '```bash\nnpm test\n```', onRunCommand: () => {} })
+    )
+    expect(runnable).toContain('md-code-run')
+    const multiLine = renderToStaticMarkup(
+      createElement(Markdown, { text: '```bash\ncd app\nnpm test\n```', onRunCommand: () => {} })
+    )
+    expect(multiLine).not.toContain('md-code-run')
+  })
+
+  it('renders a GitHub alert as a callout without the marker text', () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: '> [!WARNING]\n> 先备份再继续' }))
+    expect(html).toContain('md-alert')
+    expect(html).toContain('data-alert="warning"')
+    expect(html).not.toContain('[!WARNING]')
+    expect(html).toContain('先备份再继续')
+  })
+
+  it('keeps a mermaid block as source while the reply is streaming', () => {
+    const html = renderToStaticMarkup(
+      createElement(MermaidDiagram, {
+        source: 'graph TD; A-->B',
+        streaming: true,
+        code: createElement('pre', null, 'graph TD; A-->B')
+      })
+    )
+    expect(html).toContain('graph TD; A--&gt;B')
+    expect(html).not.toContain('md-mermaid-figure')
+  })
+})

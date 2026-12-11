@@ -1,0 +1,98 @@
+/* 每轮结束后的证据卡：与“本轮交付”保持同一层次，但展示 before/after 版本和真实检查状态。 */
+.turn-evidence {
+  margin-top: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.turn-evidence-head {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  padding: 7px 10px; border-bottom: 1px solid var(--border);
+  color: var(--text-2); font-size: 11.5px;
+}
+.turn-evidence-head > svg { flex: none; color: var(--text-3); }
+.turn-evidence-title { flex: none; color: var(--text); font-weight: 500; }
+.turn-evidence-state {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--fill); color: var(--text-3); font-size: 10px;
+}
+.turn-evidence-state[data-state='failed'] { background: var(--danger-bg); color: var(--danger); }
+.turn-evidence-state[data-state='interrupted'] { background: var(--warn-bg); color: var(--warn); }
+.turn-evidence-stale {
+  flex: none; margin-left: auto; padding: 1px 6px; border-radius: 999px;
+  background: var(--warn-bg); color: var(--warn); font-size: 10px;
+}
+.turn-evidence-warning {
+  margin: 0; padding: 7px 10px; border-bottom: 1px solid var(--border);
+  color: var(--warn); font-size: 10.5px; line-height: 1.45;
+}
+.turn-evidence-revs {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+}
+.turn-evidence-rev {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  color: var(--text-3); font-size: 10px;
+}
+.turn-evidence-rev-name { flex: none; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.turn-evidence-rev code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9.5px; }
+.turn-evidence-rev-changed { flex: none; color: var(--warn); }
+.turn-evidence-rev-same { flex: none; color: var(--text-3); }
+.turn-evidence-files { display: flex; flex-direction: column; }
+.turn-evidence-file {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  border: 0; background: transparent; color: var(--text-2);
+  padding: 5px 10px; font: inherit; text-align: left; cursor: pointer;
+}
+.turn-evidence-file:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.turn-evidence-file:disabled { cursor: default; opacity: 0.72; }
+.turn-evidence-file > svg { flex: none; color: var(--text-3); }
+.turn-evidence-file-name { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 11px; }
+.turn-evidence-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
+.turn-evidence-file-count { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 9.5px; }
+.turn-evidence-file-count .add,
+.turn-evidence-actions .add { color: var(--ok); }
+.turn-evidence-file-count .del { color: var(--danger); }
+.turn-evidence-more { padding: 5px 10px; color: var(--text-3); font-size: 10px; }
+.turn-evidence-shots,
+.turn-evidence-checks { padding: 6px 10px; border-top: 1px solid var(--border); }
+.turn-evidence-section-head { display: flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 10.5px; }
+.turn-evidence-section-head > svg { color: var(--text-3); }
+.turn-evidence-count { color: var(--text-3); font-size: 10px; }
+.turn-evidence-shot-list { display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 5px; }
+.turn-evidence-shot-list .shot-open {
+  flex: none; overflow: hidden; border: 1px solid var(--border);
+  border-radius: 5px; background: var(--bg); line-height: 0;
+}
+.turn-evidence-shot { width: 64px; height: 44px; object-fit: cover; }
+.turn-evidence-check {
+  display: flex; align-items: center; gap: 7px; min-width: 0; margin-top: 4px;
+  font-size: 10.5px;
+}
+.turn-evidence-check-status {
+  flex: none; padding: 1px 6px; border-radius: 999px;
+  background: var(--fill); color: var(--text-2); font-size: 10px;
+}
+.turn-evidence-check[data-status='passed'] .turn-evidence-check-status { background: var(--ok-bg); color: var(--ok); }
+.turn-evidence-check[data-status='failed'] .turn-evidence-check-status { background: var(--danger-bg); color: var(--danger); }
+.turn-evidence-check[data-status='stopped'] .turn-evidence-check-status,
+.turn-evidence-check[data-status='stale'] .turn-evidence-check-status { background: var(--warn-bg); color: var(--warn); }
+.turn-evidence-check-command {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: var(--text-2); font-size: 10px;
+}
+.turn-evidence-empty { padding: 8px 10px; color: var(--text-3); font-size: 10.5px; }
+.turn-evidence-actions {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px;
+  padding: 5px 8px; border-top: 1px solid var(--border);
+}
+.turn-evidence-action {
+  border: 0; border-radius: 5px; background: transparent;
+  color: var(--text-3); padding: 3px 6px; font: inherit; font-size: 10.5px;
+  cursor: pointer;
+}
+.turn-evidence-action:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.turn-evidence-action:disabled { cursor: default; opacity: 0.6; }
+.turn-evidence-action.is-primary { background: var(--fill); color: var(--text); }
+.turn-evidence-action.is-primary:hover:not(:disabled) { filter: brightness(1.02); }

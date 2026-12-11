@@ -1,0 +1,248 @@
+/* 编排视图：父会话卡片在上，worker 节点挂在左侧主干上，点击节点展开结果。 */
+.agent-orchestration { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+
+.orch-root {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+.orch-root .state-dot { margin-top: 0; }
+.orch-root-meta { margin-left: auto; color: var(--text-3); font-size: 10.5px; text-align: right; }
+
+/* 多层卡片树：每层子节点缩进 18px，主干和水平分支线由同级节点自身画出。 */
+.orch-tree { display: flex; flex-direction: column; min-width: 0; }
+.orch-branch { position: relative; min-width: 0; padding-bottom: 8px; }
+.orch-tree > .orch-branch:last-child { padding-bottom: 0; }
+.orch-children { display: flex; flex-direction: column; min-width: 0; margin-top: 8px; padding-left: 18px; }
+
+.orch-node {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 9px 10px;
+  cursor: pointer;
+}
+.orch-node:hover { border-color: var(--border-2); }
+.orch-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 状态色只在左侧描一道，保持卡片安静但能一眼扫出进行中的 worker。 */
+.orch-node[data-state='starting'],
+.orch-node[data-state='running'] { box-shadow: inset 2px 0 0 var(--info); }
+.orch-node[data-state='awaiting'] { box-shadow: inset 2px 0 0 var(--warn); }
+.orch-node[data-state='completed'] { box-shadow: inset 2px 0 0 var(--ok); }
+.orch-node[data-state='failed'] { box-shadow: inset 2px 0 0 var(--danger); }
+.orch-node[data-state='cancelled'] { box-shadow: inset 2px 0 0 var(--border-2); }
+
+/* 水平分支线：从左侧竖直主干连到节点。 */
+.orch-children > .orch-branch::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 16px;
+  width: 18px;
+  height: 1px;
+  background: var(--border-2);
+}
+/* 竖直主干：每个同级分支画一段，跨过卡片间距；首尾分别收在第一个/最后一个连接点上。 */
+.orch-children > .orch-branch::after {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-2);
+}
+.orch-children > .orch-branch:first-child::after { top: 16px; }
+.orch-children > .orch-branch:last-child::after { bottom: auto; height: 16px; }
+.orch-children > .orch-branch:first-child:last-child::after { display: none; }
+
+.orch-node-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
+.orch-node-head .state-dot { margin-top: 0; }
+.orch-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-node-agent { flex: none; color: var(--text-3); font-size: 10.5px; }
+.orch-node-state { margin-left: auto; flex: none; color: var(--text-3); font-size: 10.5px; }
+
+.orch-node-instruction {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.orch-node-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--text-3); font-size: 10px; }
+.orch-node-duration { font-variant-numeric: tabular-nums; }
+.orch-node-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  padding: 1px 5px;
+}
+.orch-node-expand { margin-left: auto; flex: none; color: var(--accent); white-space: nowrap; }
+
+.orch-node-detail { display: flex; flex-direction: column; gap: 6px; }
+.orch-node-result {
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
+/* scope 是绝对目录列表，展开后再逐条显示，折叠时只显示数量。 */
+.orch-node-scope { display: flex; flex-direction: column; gap: 3px; color: var(--text-2); }
+.orch-node-scope-label { color: var(--text-3); font-size: 10px; }
+.orch-node-scope ul { display: flex; flex-direction: column; gap: 2px; list-style: none; margin: 0; padding: 0; }
+.orch-node-scope li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+/* 工作流编排：运行卡片下按依赖层级排阶段，层间用左侧主干和连线表示边。 */
+.wf-board { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wf-board-head { display: flex; align-items: baseline; gap: 7px; }
+.wf-board-head strong { font-size: 12px; font-weight: 600; }
+.wf-board-count { color: var(--text-3); font-size: 10px; }
+
+.wf-run {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 9px 10px;
+}
+.wf-run[data-status='failed'] { border-color: var(--danger); }
+.wf-run[data-status='awaiting_approval'] { border-color: var(--warn); }
+.wf-run[data-status='completed'] { border-color: var(--ok); }
+
+.wf-run-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.wf-run-head .state-dot { margin-top: 0; }
+.wf-run-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.wf-run-status {
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--text-2);
+  padding: 1px 7px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.wf-run[data-status='failed'] .wf-run-status { background: var(--danger-bg); color: var(--danger); }
+.wf-run[data-status='awaiting_approval'] .wf-run-status { background: var(--warn-bg); color: var(--warn); }
+.wf-run[data-status='completed'] .wf-run-status { background: var(--ok-bg); color: var(--ok); }
+.wf-run-progress { color: var(--text-3); font-size: 10px; }
+.wf-run-elapsed { color: var(--text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.wf-run-actions { margin-left: auto; display: inline-flex; gap: 4px; }
+
+.wf-flow { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wf-layer { position: relative; display: flex; flex-direction: column; gap: 5px; padding-left: 14px; }
+.wf-layer::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: -8px;
+  bottom: -8px;
+  width: 1px;
+  background: var(--border-2);
+}
+.wf-layer:first-child::before { top: 10px; }
+.wf-layer:last-child::before { bottom: auto; height: 20px; }
+.wf-layer::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 18px;
+  width: 10px;
+  height: 1px;
+  background: var(--border-2);
+}
+.wf-layer-label { color: var(--text-3); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.wf-layer-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  align-items: stretch;
+  gap: 6px;
+}
+
+.wf-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  padding: 8px 9px;
+}
+.wf-stage[data-status='running'] { box-shadow: inset 2px 0 0 var(--info); }
+.wf-stage[data-status='waiting_approval'] { box-shadow: inset 2px 0 0 var(--warn); }
+.wf-stage[data-status='completed'] { box-shadow: inset 2px 0 0 var(--ok); }
+.wf-stage[data-status='failed'] { box-shadow: inset 2px 0 0 var(--danger); }
+.wf-stage[data-status='cancelled'] { box-shadow: inset 2px 0 0 var(--border-2); }
+
+.wf-stage-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.wf-stage-head .state-dot { margin-top: 0; }
+.wf-stage-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.wf-stage-mode, .wf-stage-status, .wf-stage-attempt { flex: none; color: var(--text-3); font-size: 9.5px; }
+.wf-stage-attempt { border: 1px solid var(--border); border-radius: 999px; padding: 0 5px; }
+.wf-stage-status { margin-left: auto; }
+.wf-stage-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; color: var(--text-3); font-size: 9.8px; }
+.wf-stage-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-stage-elapsed { margin-left: auto; font-variant-numeric: tabular-nums; }
+.wf-stage-call-state { color: var(--text-2); }
+.wf-stage-deps { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; color: var(--text-3); font-size: 9.5px; }
+.wf-dep-chip {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 0 5px;
+}
+.wf-stage-result summary { color: var(--text-3); font-size: 10px; cursor: pointer; }
+.wf-stage-result pre {
+  margin: 4px 0 0;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--code-bg);
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.wf-stage-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+.wf-gate-label { margin-right: auto; color: var(--warn); font-size: 9.5px; }
+
+@media (max-width: 640px) {
+  .wf-layer-cards { grid-template-columns: minmax(0, 1fr); }
+  .wf-run-actions { margin-left: 0; }
+}

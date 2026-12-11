@@ -1,0 +1,315 @@
+/* 委派详情：沿用壳层 token。扇形本身保持 Antumi 的几何，只在卡片上补点击/键盘反馈。 */
+
+/* 卡片现在是按钮：清掉浏览器默认外观，保留 shell.css 的边框与排布。 */
+button.agent-card {
+  width: 100%;
+  /* 保留 .agent-card 自己的字号/字重，只接管按钮默认的字体族和对齐。 */
+  font-family: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.agent-card:hover {
+  border-color: var(--border-strong);
+}
+
+button.agent-card:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.delegation-card-chevron {
+  flex: none;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+}
+
+.delegation-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 42%);
+  backdrop-filter: blur(2px);
+}
+
+.delegation-sheet {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+/* 面板本身只承接焦点，不显示焦点环；内部控件的焦点仍由全局规则处理。 */
+.delegation-sheet:focus {
+  outline: none;
+}
+
+.delegation-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.delegation-sheet-kicker {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.delegation-sheet-heading h2 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.delegation-sheet-heading p {
+  margin: 3px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.delegation-sheet-close {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.delegation-sheet-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.delegation-sheet-close:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.delegation-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 18px 16px;
+  overflow: auto;
+}
+
+.delegation-sheet-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.delegation-sheet-error {
+  margin-right: auto;
+}
+
+.delegation-detail-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.delegation-detail-facts div {
+  min-width: 0;
+}
+
+.delegation-detail-facts dt {
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.delegation-detail-facts dd {
+  margin: 1px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.delegation-detail-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.delegation-detail-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.delegation-detail-pill.tone-live { background: var(--accent-bg); color: var(--accent); }
+.delegation-detail-pill.tone-wait { background: var(--warn-bg); color: var(--warn); }
+.delegation-detail-pill.tone-done { background: var(--ok-bg); color: var(--ok); }
+.delegation-detail-pill.tone-failed { background: var(--danger-bg); color: var(--danger); }
+.delegation-detail-pill.tone-queued,
+.delegation-detail-pill.tone-subagent { background: var(--fill); color: var(--text-2); }
+
+.delegation-detail-section h3,
+.delegation-detail-section summary {
+  margin: 0 0 6px;
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.delegation-detail-instruction {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.delegation-detail-result {
+  margin: 0;
+  max-height: 280px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.delegation-detail-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.delegation-detail-note {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.delegation-detail-warn {
+  margin: 0;
+  color: var(--warn);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.delegation-detail-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.delegation-detail-history p {
+  margin: 0;
+}
+
+.delegation-detail-scope {
+  margin-top: 8px;
+}
+
+.delegation-detail-label {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.delegation-detail-scope ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.delegation-detail-note-label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.delegation-detail-note-label textarea {
+  width: 100%;
+  min-height: 62px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.delegation-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.delegation-detail-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.delegation-detail-images img {
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.btn.delegation-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-2));
+  color: var(--danger);
+}
+
+.btn.delegation-danger:hover {
+  background: var(--danger-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delegation-sheet-backdrop {
+    backdrop-filter: none;
+  }
+}

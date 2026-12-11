@@ -75,6 +75,15 @@ describe('commands on stopped and running chat surfaces', () => {
     expect(html).not.toContain('正在加载命令和技能')
   })
 
+  it('offers a fresh Claude chat its built-in commands while the full list is read', () => {
+    const claude = { ...conversation, agent: 'claude' as const }
+    const html = renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: { ...conversationSurface(claude), inspector: 'conversation' } },
+      createElement(ChatComposer, { conversation: claude, state: null, onSendNow() {} })))
+    expect(html).toContain('/init')
+    expect(html).toContain('/compact')
+    expect(html).toContain('正在加载命令和技能')
+  })
+
   it('offers only skills for a mid-text slash and keeps ordinary commands for a leading slash', () => {
     const running = { ...conversation, sessionId: 'running', chat: { turn: 'idle' as const } }
     const mixed: Extract<ChatItem, { kind: 'state' }> = {

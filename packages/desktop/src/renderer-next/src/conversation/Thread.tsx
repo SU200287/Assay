@@ -99,7 +99,6 @@ function TurnView({ turn }: { turn: Turn }) {
 
 export function Thread() {
   const setView = useShell((state) => state.setView)
-  const notify = useShell((state) => state.notify)
   const nextPlanVisible = useShell((state) => state.nextPlanVisible)
   const nextPlanApproved = useShell((state) => state.nextPlanApproved)
   const approveNextPlan = useShell((state) => state.approveNextPlan)
@@ -120,7 +119,7 @@ export function Thread() {
             plan={approvedPlan}
             approved
             onView={() => document.getElementById('turn-1')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            onModify={() => notify('重新打开方案（下一步接入）')}
+            onModify={undefined}
           />
 
           {turns.map((turn) => (
@@ -149,8 +148,8 @@ export function Thread() {
               plan={nextPlan}
               approved={nextPlanApproved}
               onApprove={approveNextPlan}
-              onModify={() => notify('修改方案（下一步接入）')}
-              onPartial={() => notify('只做前两步（下一步接入）')}
+              onModify={undefined}
+              onPartial={undefined}
               onView={() => setView('dock')}
             />
           ) : null}
@@ -164,22 +163,27 @@ export function Thread() {
 
       <div className="composer-wrap">
         <div className="composer">
-          <textarea rows={2} placeholder="继续让 Agent 改，或输入 / 查看命令" aria-label="继续这个聊天" />
+          <textarea
+            rows={2}
+            placeholder="演示模式：连接 core 后可继续对话"
+            aria-label="继续这个聊天"
+            disabled
+          />
           <div className="composer-bar">
-            <button type="button" className="tool-btn" title="附件" aria-label="附件" onClick={() => notify('附件在下一步接入')}>
+            <button type="button" className="tool-btn" title="演示模式不可添加附件" disabled>
               <Icon name="plus" size={14} />
             </button>
-            <button type="button" className="tool-btn" onClick={() => notify('提及 Agent 在下一步接入')}>
+            <button type="button" className="tool-btn" title="演示模式不可提及文件" disabled>
               @ 提及
             </button>
-            <button type="button" className="tool-btn" onClick={() => notify('斜杠命令在下一步接入')}>
+            <button type="button" className="tool-btn" title="演示模式不可使用命令" disabled>
               / 命令
             </button>
             <span className="grow" />
-            <button type="button" className="select-chip">
+            <button type="button" className="select-chip" title="演示模式" disabled>
               Claude · deepseek-flash <Icon name="chevron" size={10} />
             </button>
-            <button type="button" className="select-chip">
+            <button type="button" className="select-chip" title="演示模式" disabled>
               按项目权限 <Icon name="chevron" size={10} />
             </button>
             <button type="button" className="send stop" aria-label="停止" onClick={stop}>

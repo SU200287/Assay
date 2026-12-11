@@ -1,0 +1,162 @@
+/* ---- Git 多仓库：每个仓库一张卡片，改动、提交和同步动作都留在自己的仓库里 ---- */
+.dock-polished .repo-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.dock-polished .repo-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.dock-polished .repo-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dock-polished .repo-group-head > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.dock-polished .repo-group-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.dock-polished .repo-group-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .repo-group-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .repo-group-branch {
+  flex: none;
+  max-width: 42%;
+  margin-left: auto;
+  overflow: hidden;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .repo-group-sync {
+  flex: none;
+  color: var(--text-3);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 提交信息与动作按仓库分组，提交按钮永远只作用于这张卡片所属的仓库。 */
+.dock-polished .repo-commit-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.dock-polished .repo-commit-note {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.dock-polished .repo-action-note {
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* 单个仓库的错误留在自己的卡片里，避免多仓库时被别的仓库动作覆盖。 */
+.dock-polished .repo-group-error {
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.dock-polished .repo-git-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 历史按仓库分段；每段标题带仓库名，提交行不会混到别的仓库。 */
+.dock-polished .repo-history-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dock-polished .repo-history-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 7px;
+}
+
+.dock-polished .repo-history-head > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.dock-polished .git-history-row .repo-history-name {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 9px;
+}
+
+/* 本轮提交在完整历史里带标记；日期靠右，长标题只挤压主题，不挤掉这两项。 */
+.dock-polished .git-history-row .git-history-round {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.dock-polished .git-history-row .repo-history-date {
+  flex: none;
+  color: var(--text-3);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

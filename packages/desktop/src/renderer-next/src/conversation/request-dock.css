@@ -1,0 +1,538 @@
+/* 等待处理的请求停在输入框上方，和输入框同宽；出现时输入框暂时隐藏，草稿仍留在原处。 */
+.request-dock {
+  max-width: 780px;
+  margin: 0 auto 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 多个请求时用标签页切换，计数固定在右侧，不随标题长度跳动。 */
+.request-dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 0 2px;
+}
+
+.request-dock-tab {
+  flex: none;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.request-dock-tab:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.request-dock-tab[aria-selected='true'] {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.request-dock-count {
+  flex: none;
+  margin-left: auto;
+  padding-left: 6px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.request-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  outline: none;
+}
+
+/* 焦点环只给键盘；鼠标点进来的卡片不额外描边。 */
+.request-card:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+.request-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.request-card-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.request-card-badge.plan {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.request-card-tool {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.request-card-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.request-card-count {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.request-card-question,
+.request-card-title {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.request-card-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.request-card-detail {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  padding: 7px 9px;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.request-card-hint {
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.request-card-hint kbd,
+.request-card-foot kbd,
+.request-skip kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid var(--border-2);
+  border-radius: 3px;
+  background: var(--fill);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.request-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 9px;
+}
+
+/* 选项行：一整行可点，数字键和方向键都能选中；拒绝那一排由输入框承载原因。 */
+.request-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.request-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+}
+
+.request-option:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.request-option[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.request-option:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+
+.request-option:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.request-option-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.request-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.request-option-label {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.request-option-text small {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.request-recommended {
+  margin-left: 6px;
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.request-option-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--accent);
+}
+
+.request-other {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.request-answer-input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.request-answer-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+}
+
+.request-other[data-open] .request-answer-input {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-2));
+}
+
+.request-deny-reason {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  box-shadow: none;
+}
+
+.request-deny-reason:focus {
+  border: 0;
+  box-shadow: none;
+}
+
+/* 多题切换：每题的标题就是标签，答过的带勾。 */
+.request-question-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.request-question-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.request-question-tab:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.request-question-tab[aria-selected='true'] {
+  border-color: var(--border-2);
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* 计划卡片：标题和步骤先看，完整正文折叠起来，底部操作保持可见。 */
+.request-plan {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-2));
+}
+
+.request-plan-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.5;
+}
+
+.request-plan-steps {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.request-plan-detail {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+}
+
+.request-plan-detail summary {
+  cursor: pointer;
+  padding: 6px 9px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.request-plan-detail pre {
+  margin: 0;
+  padding: 0 9px 9px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+/* 对话记录中的等待行：可点击，把视线带回下方请求卡片。 */
+.request-waiting {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.request-waiting:hover .real-text {
+  color: var(--text);
+}
+
+.request-waiting-hint {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+/* 处理回执：默认占一行，展开后逐题核对选项和自填答案。 */
+.request-receipt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.request-receipt-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-3);
+}
+
+.request-receipt-summary::-webkit-details-marker {
+  display: none;
+}
+
+.request-receipt-summary .real-text {
+  min-width: 0;
+}
+
+.request-receipt-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.request-receipt-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px 0 2px 2px;
+}
+
+.request-receipt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 2px solid var(--border);
+  padding-left: 9px;
+}
+
+.request-receipt-question {
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.request-receipt-chip {
+  margin-right: 6px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.request-receipt-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.request-receipt-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--ok) 30%, var(--border));
+  border-radius: var(--radius-xs);
+  background: var(--ok-bg);
+  color: var(--text);
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.request-receipt-answer[data-typed] {
+  border-color: var(--border-2);
+  background: var(--fill);
+}
+
+.request-receipt-typed {
+  color: var(--text-3);
+  font-size: 9px;
+}
+
+.request-receipt-none {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.request-plan-receipt {
+  gap: 4px;
+}
+
+@media (max-width: 620px) {
+  .request-dock {
+    margin-bottom: 6px;
+  }
+
+  .request-card {
+    padding: 10px 11px;
+    border-radius: var(--radius);
+  }
+
+  .request-card-hint,
+  .request-waiting-hint {
+    display: none;
+  }
+
+  .request-card-foot {
+    gap: 5px;
+  }
+}

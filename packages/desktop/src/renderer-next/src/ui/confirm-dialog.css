@@ -1,0 +1,248 @@
+/* 统一确认框：沿用壳层 token，浅色/深色随主题自动切换；这里只补遮罩、层次与危险色。 */
+
+/* 弹层基线：确认框、命令面板和图片查看器共用同一档圆角、阴影、遮罩与 170ms 入场、
+   150ms 退场。图片查看器没有可改的样式文件，所以由组件挂上这些公共类，在这里统一。
+   减少动态效果时停掉动画；组件在 JS 里同步完成关闭，不依赖 animationend。 */
+.popup-overlay {
+  background: rgb(0 0 0 / 40%);
+  backdrop-filter: blur(2px);
+  animation: popup-overlay-in 170ms ease-out both;
+}
+
+.popup-overlay.is-closing {
+  animation: popup-overlay-out 150ms ease-in both;
+}
+
+/* 图片查看器原文件里的遮罩更深；双类选择器不受样式加载顺序影响。 */
+.shot-overlay.popup-overlay {
+  background: rgb(0 0 0 / 40%);
+  backdrop-filter: blur(2px);
+}
+
+.popup-surface {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  animation: popup-surface-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.popup-surface.is-closing {
+  animation: popup-surface-out 150ms ease-in both;
+}
+
+/* 图片查看器的 <img> 在原文件里自带一条低优先级的圆角/阴影规则，这里用双类补到同一档。 */
+.shot-overlay img.popup-surface {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+}
+
+@keyframes popup-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popup-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes popup-surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes popup-surface-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-overlay,
+  .popup-surface {
+    animation: none;
+  }
+}
+
+.confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.confirm-dialog {
+  width: min(440px, 100%);
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-2);
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* 对话框本身只承接焦点与键盘操作，不显示焦点环；内部按钮仍使用全局 focus-visible 规则。 */
+.confirm-dialog:focus {
+  outline: none;
+}
+
+.confirm-dialog.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-2));
+  border-top: 2px solid var(--danger);
+}
+
+/* 标题旁的“信号灯”：危险操作用赤陶红圆标，普通操作收敛为墨色圆标。 */
+.confirm-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.confirm-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border-2);
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.confirm-dialog.is-danger .confirm-mark {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-2));
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.confirm-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.confirm-description {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* 操作对象 / 影响范围：独立成块，和标题、说明拉开层级；内容过长时内部滚动。 */
+.confirm-impact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code-bg);
+}
+
+.confirm-impact-label {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* 命令、路径等原样内容：可滚动查看，长行在窄窗里换行而不是把弹窗撑宽。 */
+.confirm-details {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.confirm-actions .btn.danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--accent-text);
+}
+
+.confirm-actions .btn.danger:hover {
+  filter: brightness(1.04);
+}
+
+/* 窄窗：按钮铺满一行，文案不因压缩而折成单字。 */
+@media (max-width: 520px) {
+  .confirm-backdrop {
+    padding: 16px;
+  }
+
+  .confirm-dialog {
+    width: 100%;
+    padding: 16px;
+  }
+
+  .confirm-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* 单行输入框：和应用内确认框同一套弹层，只是中间多一个字段。 */
+.prompt-dialog { width: min(430px, calc(100vw - 32px)); }
+.prompt-copy { padding-top: 2px; }
+.prompt-field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; color: var(--text-3); font-size: 10.5px; }
+.prompt-input {
+  width: 100%; border: 1px solid var(--border-2); border-radius: 8px;
+  background: var(--surface-raised); color: var(--text); font: 13px var(--sans);
+  padding: 8px 10px; outline: none;
+}
+.prompt-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }

@@ -1,0 +1,1141 @@
+/* Right dock polish: one header rhythm, one empty state, one collapsible area.
+   Scoped to RealDock so the fallback Dock keeps its own look. Colours and spacing
+   come from ui/tokens.css and DESIGN.md; no component below re-invents them. */
+
+/* ---- Header: title on the left, status and refresh on the right ---- */
+/* 固定高度和底部发丝边，让切换页签时内容起点不上下跳。 */
+.dock-polished .dock-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dock-polished .dock-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.dock-polished .dock-path svg {
+  flex: none;
+}
+
+.dock-polished .dock-path span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 状态胶囊只占右侧需要的位置，窄栏时文字先省略，刷新按钮始终可点。 */
+.dock-polished .dock-follow {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 58%;
+  min-width: 0;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dock-polished .dock-follow .state-dot {
+  flex: none;
+  margin: 0;
+}
+
+.dock-polished .dock-follow-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-polished .dock-follow .icon-btn.tiny {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+}
+
+/* 聚焦开关：文字不换行，选中时用强调色标出“正在占用主区”。 */
+.dock-polished .dock-focus-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+.dock-polished .dock-focus-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* 各内层面板的工具行/返回行/地址行共用一条 34px 的头部节奏。 */
+.dock-polished :is(.diff-head, .real-terminal-bar, .browser-bar, .explorer-head) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dock-polished :is(.diff-head, .real-terminal-bar, .browser-bar, .explorer-head, .explorer-preview-head, .browser-net-head) > :is(.icon-btn, .btn) {
+  flex: none;
+}
+
+.dock-polished :is(.diff-head, .real-terminal-bar, .browser-bar, .explorer-head, .explorer-preview-head, .browser-net-head) .icon-btn.tiny {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+}
+
+.dock-polished .diff-file,
+.dock-polished .explorer-path {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dock-polished .diff-file {
+  font-size: 11px;
+}
+
+/* 地址栏随头部收窄，避免浏览器面板的头部比终端高出一截。 */
+.dock-polished .browser-bar .real-input {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+/* 分区标题和它右侧的刷新/清理按钮是一组，按钮不因窄栏换行而错位。 */
+.dock-polished .section-label {
+  flex: none;
+  min-width: 0;
+  min-height: 24px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+.dock-polished .section-label > .right,
+.dock-polished .section-label > .settings-inline-actions,
+.dock-polished .section-label > .task-chain-right {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dock-polished .settings-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.dock-polished .settings-inline-actions .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* ---- Empty, loading and error states ---- */
+/* 一句说明一块卡片；空态和加载态共用外壳与留白，切换时不会推动下面的内容。 */
+.dock-polished :is(.dock-empty, .dock-state, .browser-empty) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 64px;
+  margin: 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.dock-polished .dock-state-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.dock-polished .dock-state-action .btn {
+  flex: none;
+}
+
+/* 加载态只多一枚中性转圈；减少动态效果时保留文字。 */
+.dock-polished .dock-state[data-kind='loading']::before {
+  content: '';
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--fill-2);
+  border-top-color: var(--text-2);
+  border-radius: 50%;
+  animation: dock-state-spin 800ms linear infinite;
+}
+
+@keyframes dock-state-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-polished .dock-state[data-kind='loading']::before {
+    animation: none;
+  }
+}
+
+.dock-polished .dock-state[data-kind='error'] {
+  border-style: solid;
+  border-color: var(--danger-bg);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* 子面板的错误沿用同一套底色、圆角和换行，不另造一种提示。 */
+.dock-polished :is(.real-error, .real-terminal-error, .browser-net-error) {
+  padding: 7px 9px;
+  border: 1px solid var(--danger-bg);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 终端和浏览器的空态本身就是整块内容区，保持居中，不额外压出滚动条。 */
+.dock-polished .real-terminal-empty {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 120px;
+  padding: 14px 12px;
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* 端口折叠区在终端下方：终端固定占满折叠前的剩余高度，展开时只让内容区滚动，
+   折叠头因此不被上方的 xterm 挤动。58px = 16px 组间距 + 42px 收起的 summary。 */
+.dock-polished .real-terminal-panel > .real-terminal-manager {
+  flex: 0 0 calc(100% - 58px);
+  height: auto;
+  min-height: 320px;
+}
+
+/* 没有端口折叠区时终端独占整块内容区，不留 58px 的空档。 */
+.dock-polished .real-terminal-panel:not(:has(> .dock-section)) > .real-terminal-manager {
+  flex-basis: 100%;
+}
+
+/* xterm 默认给视口铺黑底；换成语义背景后，底部和滚动条槽不再露出黑边。 */
+.dock-polished .xterm-viewport {
+  background-color: var(--bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
+}
+
+.dock-polished .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dock-polished .xterm-viewport::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border-2);
+  background-clip: padding-box;
+}
+
+.dock-polished .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- Collapsible sections: 子执行 / 工作树 / 端口 / 检查历史 ---- */
+/* 圆角卡片 + 固定 32px 的 summary；展开只多出内容，不改变头部高度。 */
+.dock-polished .dock-section,
+.dock-polished .check-history {
+  flex: none;
+  margin-top: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.dock-polished .dock-section > summary,
+.dock-polished .check-history > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.dock-polished .dock-section > summary::-webkit-details-marker,
+.dock-polished .check-history > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dock-polished .dock-section > summary::before,
+.dock-polished .check-history > summary::before {
+  content: '▸';
+  flex: none;
+  color: var(--text-3);
+  font-size: 9px;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.dock-polished .dock-section[open] > summary::before,
+.dock-polished .check-history[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.dock-polished .dock-section > summary:hover,
+.dock-polished .check-history > summary:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.dock-polished .dock-section > summary:focus-visible,
+.dock-polished .check-history > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* 内容区四周留白一致；summary 自身不参与，因此开关不会让头部跳动。 */
+.dock-polished .dock-section > :not(summary),
+.dock-polished .check-history > :not(summary) {
+  padding: 0 10px 10px;
+}
+
+.dock-polished .check-history > ul {
+  margin: 0;
+  padding: 0 10px 10px;
+}
+
+/* 折叠区里的 PortsPanel / WorktreesPanel 带 .panel[data-active] 的 display:flex，
+   会盖过浏览器对关闭 details 的默认隐藏；这里显式收起，保证关闭时内容不穿出来。 */
+.dock-polished details:not([open]) > :not(summary) {
+  display: none;
+}
+
+/* ---- Scrolling: only the content area scrolls, never under the scrollbar ---- */
+.dock-polished .dock-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 12px 12px 20px;
+}
+
+/* 交付内层页签固定在内容区顶部，只让下面的面板滚动。 */
+.dock-polished .delivery-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  margin: -12px -12px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.dock-polished .panel,
+.dock-polished .real-stack,
+.dock-polished .note,
+.dock-polished .reply {
+  min-width: 0;
+}
+
+.dock-polished .note {
+  overflow-wrap: anywhere;
+}
+
+/* 长内容留在自己的滚动盒里；稳定留出滚动条槽位，正文不被覆盖。 */
+.dock-polished .dock-body,
+.dock-polished .git-view-body,
+.dock-polished :is(
+  .real-output,
+  .real-diff,
+  .diff-lines,
+  .agent-call-result,
+  .browser-net-body,
+  .browser-net-list,
+  .browser-net-console,
+  .browser-net-rules,
+  .explorer-list,
+  .explorer-markdown,
+  .explorer-preview pre,
+  .real-terminal-body
+) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
+  scrollbar-gutter: stable;
+}
+
+.dock-polished .dock-body::-webkit-scrollbar,
+.dock-polished :is(
+  .real-output,
+  .real-diff,
+  .diff-lines,
+  .agent-call-result,
+  .browser-net-body,
+  .browser-net-list,
+  .browser-net-console,
+  .browser-net-rules,
+  .explorer-list,
+  .explorer-markdown,
+  .explorer-preview pre,
+  .real-terminal-body
+)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dock-polished .dock-body::-webkit-scrollbar-thumb,
+.dock-polished :is(
+  .real-output,
+  .real-diff,
+  .diff-lines,
+  .agent-call-result,
+  .browser-net-body,
+  .browser-net-list,
+  .browser-net-console,
+  .browser-net-rules,
+  .explorer-list,
+  .explorer-markdown,
+  .explorer-preview pre,
+  .real-terminal-body
+)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border-2);
+  background-clip: padding-box;
+}
+
+.dock-polished .dock-body::-webkit-scrollbar-track,
+.dock-polished :is(
+  .real-output,
+  .real-diff,
+  .diff-lines,
+  .agent-call-result,
+  .browser-net-body,
+  .browser-net-list,
+  .browser-net-console,
+  .browser-net-rules,
+  .explorer-list,
+  .explorer-markdown,
+  .explorer-preview pre,
+  .real-terminal-body
+)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---- Button groups stay on one line and keep their column widths ---- */
+/* 主操作组（提交、分支、验收）不换行，等分列宽，窄栏里也不会挤成两行错位。 */
+.dock-polished .plan-actions,
+.dock-polished .git-branch-row {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.dock-polished .plan-actions {
+  gap: 6px;
+}
+
+.dock-polished .plan-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding-inline: 6px;
+}
+
+/* 次要动作（抓取、拉取）用 ghost 样式，不参与等分，避免在窄栏里变成两段漂着的文字。 */
+.dock-polished .plan-actions .btn.ghost {
+  flex: 0 0 auto;
+}
+
+.dock-polished .plan-actions .btn,
+.dock-polished .git-branch-row .btn,
+.dock-polished .section-label .btn,
+.dock-polished .settings-inline-actions .btn {
+  white-space: nowrap;
+}
+
+.dock-polished .git-branch-row .real-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 浏览器操作按钮数量随截图状态变化，允许整齐换行；行内按钮保持自身宽度。 */
+.dock-polished .browser-actions {
+  align-items: center;
+  row-gap: 4px;
+}
+
+.dock-polished .browser-actions .btn {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* 页签和 header 固定高度，只有内容区滚动；否则大文件列表会把页签压成一条被裁掉的线。 */
+.dock-polished > .dock-tabs { flex: 0 0 auto; min-height: 34px; overflow-y: hidden; }
+.dock-polished > .dock-head { flex: 0 0 auto; }
+.dock-polished > .dock-body { flex: 1 1 0; min-height: 0; }
+
+/* ---- Metric strip: three fixed columns, digits that do not move ---- */
+/* 等分列宽 + tabular-nums：计数从个位涨到两位时，相邻列和上下文字不跟着跳动。 */
+.dock-polished .real-stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dock-polished .real-stat {
+  min-width: 0;
+}
+
+.dock-polished .real-stat b {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/* ---- Turn progress: a hairline only while the turn runs ---- */
+/* 运行中在本轮内容顶部显示一条 2px 推进线；完成或失败时完全不铺色块。 */
+.dock-polished .turn-progress {
+  position: relative;
+  flex: none;
+  height: 2px;
+  margin: -4px 0 -2px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.dock-polished .turn-progress > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36%;
+  border-radius: inherit;
+  background: var(--info);
+  animation: dock-turn-progress 1.3s ease-in-out infinite;
+}
+
+@keyframes dock-turn-progress {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-polished .turn-progress > span {
+    width: 100%;
+    opacity: 0.45;
+    animation: none;
+  }
+}
+
+/* ---- Turn tools: groups by action, one quiet row each ---- */
+/* 组头比正文小一档；工具行只保留状态点、名称和截断目标，悬停查看完整目标。 */
+.dock-polished .tool-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.dock-polished .tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dock-polished .tool-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 7px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+}
+
+.dock-polished .tool-group-count {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-polished .real-tool.polished-tool {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  align-self: stretch;
+  padding: 4px 7px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+}
+
+.dock-polished .real-tool.polished-tool:hover {
+  background: var(--fill);
+}
+
+.dock-polished .tool-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0;
+}
+
+.dock-polished .tool-target {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Changed files: a directory tree instead of one flat list ---- */
+/* 目录行只做分组，文件行保留点击打开 diff；增删数和状态点都靠右/靠前对齐，窄栏也不换行。 */
+.dock-polished .changed-tree-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.dock-polished .changed-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dock-polished .changed-tree-repo {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 7px;
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 550;
+}
+
+.dock-polished .changed-tree-repo svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.dock-polished .changed-tree-repo span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 顶部汇总：当前文件树的文件数与增删合计，随折叠状态不变。 */
+.dock-polished .changed-tree-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 7px 4px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-polished .changed-tree-summary .add {
+  color: var(--ok);
+}
+
+.dock-polished .changed-tree-summary .del {
+  color: var(--danger);
+}
+
+/* 目录行是可折叠按钮：箭头只表示开合，文件数和增删合计始终靠右。 */
+.dock-polished .changed-dir-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 22px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dock-polished .changed-dir-head:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.dock-polished .changed-dir-head svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.dock-polished .changed-dir-chevron {
+  transition: transform 120ms ease;
+}
+
+.dock-polished .changed-dir-head[aria-expanded='false'] .changed-dir-chevron {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-polished .changed-dir-chevron {
+    transition: none;
+  }
+}
+
+.dock-polished .changed-dir-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .changed-dir-totals {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 5px;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-polished .changed-dir-totals .add {
+  color: var(--ok);
+}
+
+.dock-polished .changed-dir-totals .del {
+  color: var(--danger);
+}
+
+.dock-polished .changed-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--radius-xs);
+}
+
+.dock-polished .changed-file:hover {
+  background: var(--fill);
+}
+
+.dock-polished .changed-file-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dock-polished .changed-file-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.dock-polished .changed-file-dot.added,
+.dock-polished .changed-file-dot.untracked {
+  background: var(--ok);
+}
+
+.dock-polished .changed-file-dot.modified {
+  background: var(--info);
+}
+
+.dock-polished .changed-file-dot.deleted {
+  background: var(--danger);
+}
+
+.dock-polished .changed-file-dot.renamed {
+  background: var(--accent);
+}
+
+.dock-polished .changed-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .changed-file-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-polished .changed-file-counts .add {
+  color: var(--ok);
+}
+
+.dock-polished .changed-file-counts .del {
+  color: var(--danger);
+}
+
+.dock-polished .changed-file-action {
+  display: none;
+  flex: none;
+  padding: 2px 5px;
+  font-size: 10px;
+}
+
+.dock-polished .changed-file:hover .changed-file-action,
+.dock-polished .changed-file:focus-within .changed-file-action {
+  display: inline-flex;
+}
+
+/* 工具分组头就是折叠按钮：点一下收起几十条命令，计数仍在。 */
+.dock-polished .tool-group-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  align-items: center;
+  border-radius: 5px;
+  font: inherit;
+  text-align: left;
+}
+.dock-polished .tool-group-head:hover { background: var(--fill); color: var(--text-2); }
+.dock-polished .tool-group-chevron { flex: none; transition: transform 140ms ease; transform: rotate(90deg); }
+.dock-polished .tool-group-head[aria-expanded='false'] .tool-group-chevron { transform: rotate(0deg); }
+@media (prefers-reduced-motion: reduce) {
+  .dock-polished .tool-group-chevron { transition: none; }
+}
+
+/* ---- Git: a fixed commit bar over three independently scrolling views ---- */
+/* 提交区固定在顶部；改动、历史、分支各自滚动，长改动列表不会把整页拖长。 */
+.dock-polished .git-panel {
+  height: 100%;
+  min-height: 0;
+  gap: 10px;
+}
+
+/* 非 diff 视图只让内层滚动；打开 diff 时仍沿用整页滚动，保持原有阅读方式。 */
+.dock-polished .dock-body:has(> .git-panel:not(.git-panel-diff)) {
+  overflow: hidden;
+  padding-bottom: 12px;
+}
+
+.dock-polished .git-panel-diff {
+  height: auto;
+}
+
+.dock-polished .git-commit-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dock-polished .git-change-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-polished .git-change-summary .add {
+  color: var(--ok);
+}
+
+.dock-polished .git-change-summary .del {
+  color: var(--danger);
+}
+
+.dock-polished .git-change-summary .git-change-branch {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-polished .git-view-tabs {
+  flex: none;
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.dock-polished .git-view-tabs button {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  padding: 3px 10px;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.dock-polished .git-view-tabs button:hover {
+  color: var(--text);
+}
+
+.dock-polished .git-view-tabs button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 550;
+  box-shadow: var(--shadow-xs);
+}
+
+.dock-polished .git-view-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.dock-polished .git-view-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.dock-polished .git-view-body::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border-2);
+  background-clip: padding-box;
+}
+
+.dock-polished .git-view-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dock-polished .git-view-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* ---- Focus mode: the dock borrows the main column ---- */
+/* 聚焦时右栏跨到主区列（侧栏、原生标题栏和底部状态栏不动），宽度随窗口自适应；
+   退出只是撤掉这个声明，原来的右栏列宽由网格和 --dock-width 原样接管。 */
+.frame .dock.dock-focused {
+  position: relative;
+  z-index: 20;
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+
+/* 聚焦时右栏边界不再是可拖的分隔线，避免拖拽条盖在新内容上。 */
+.frame .dock.dock-focused ~ .dock-resizer {
+  display: none;
+}
+
+/* 网格会先放置跨列的右栏，再自动放置主区；不钉住主区的话它会被挤到隐式第 4 列，
+   聚焦反而只剩两列之间的宽度。窄窗只有一个网格列，因此只在宽窗生效。 */
+@media (min-width: 901px) {
+  .frame:has(> .dock-focused) .main {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+/* 窄窗里右栏本来就是抽屉；聚焦时铺满窗口，仍给底部状态栏让出 26px。 */
+@media (max-width: 900px) {
+  .frame.narrow-dock-open .dock.dock-focused {
+    left: 0;
+    width: auto;
+  }
+}
+
+/* A diff fills the dock instead of stopping at 420px and leaving half the column empty. */
+.dock-polished .dock-body:has(> .diff-panel) { overflow: hidden; display: flex; flex-direction: column; }
+.dock-polished .diff-panel { flex: 1 1 auto; min-height: 0; gap: 0; }
+.dock-polished .diff-panel > .diff-head { flex: 0 0 auto; margin-bottom: 6px; }
+.dock-polished .diff-panel > .diff-review {
+  flex: 1 1 auto; min-height: 0; margin-top: 0; display: flex; flex-direction: column;
+}
+.dock-polished .diff-panel > .diff-review > .diff-lines { flex: 1 1 auto; max-height: none; min-height: 0; }
+
+/* Git diff fills the whole dock: the panel is a flex column and only the lines scroll. */
+.dock-polished .dock-body:has(> .git-panel-diff) { overflow: hidden; display: flex; flex-direction: column; }
+.dock-polished .git-panel-diff { height: 100%; flex: 1 1 auto; min-height: 0; gap: 0; }
+.dock-polished .git-panel-diff > .diff-head { flex: 0 0 auto; margin-bottom: 6px; }
+.dock-polished .git-panel-diff > .diff-review {
+  flex: 1 1 auto; min-height: 0; margin-top: 0; display: flex; flex-direction: column;
+}
+.dock-polished .git-panel-diff > .diff-review > .diff-lines { flex: 1 1 auto; max-height: none; min-height: 0; }
+
+/* ---- Tabs: one roving focus stop, ring visible inside the scroll strip ---- */
+/* 页签组横向滚动时，默认外扩的焦点环会被容器裁掉；向内收 2px 仍然清晰可见。
+   scroll-margin 让键盘移动后的页签完整滚入视野，不会只露出半截。 */
+.dock-polished .dock-tab,
+.dock-polished .delivery-tabs button {
+  scroll-margin-inline: 6px;
+}
+
+.dock-polished .dock-tab:focus-visible,
+.dock-polished .delivery-tabs button:focus-visible {
+  outline-offset: -2px !important;
+}
+
+.dock-polished > .dock-tabs {
+  scroll-padding-inline: 6px;
+  overscroll-behavior-x: contain;
+}
+
+/* 空态 tabpanel 没有可聚焦内容时仍可进入；焦点环向内收，避免盖住第一行文字。 */
+.dock-polished [role='tabpanel']:focus-visible {
+  outline-offset: -2px !important;
+}
+
+/* ---- Lazy panels: a stable skeleton band before the chunk arrives ---- */
+/* 预算：终端/浏览器/PR/导览/任务链等分块不再进入首屏主包；占位至少 200px，
+   与多数面板首屏相当，分块到达前后下方内容不跳。窄栏再收紧到 160px。 */
+.dock-polished .dock-lazy-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 200px;
+  padding: 4px 0;
+}
+
+.dock-polished .dock-lazy-note {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.dock-polished .dock-lazy-line {
+  flex: none;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--fill);
+}
+
+.dock-polished .dock-lazy-line:nth-child(2) {
+  width: 84%;
+}
+
+.dock-polished .dock-lazy-line:nth-child(3) {
+  width: 66%;
+}
+
+.dock-polished .dock-lazy-line:nth-child(4) {
+  width: 74%;
+}
+
+/* 只有允许动态效果时才呼吸；减少动态效果的用户看到静态骨架和加载文字。 */
+@media (prefers-reduced-motion: no-preference) {
+  .dock-polished .dock-lazy-line {
+    animation: dock-lazy-pulse 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes dock-lazy-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (max-width: 900px) {
+  .dock-polished .dock-lazy-panel {
+    min-height: 160px;
+  }
+}
+
+/* 终端/浏览器首次加载时占位也撑满面板；分块到达后终端区不再整体跳一次。
+   终端的高度节奏与 .real-terminal-manager 一致：有端口折叠区时让出 58px。 */
+.dock-polished .real-terminal-panel > .dock-lazy-panel {
+  flex: 0 0 calc(100% - 58px);
+  min-height: 320px;
+}
+
+.dock-polished .real-terminal-panel:not(:has(> .dock-section)) > .dock-lazy-panel {
+  flex-basis: 100%;
+}
+
+.dock-polished .real-browser-panel > .dock-lazy-panel {
+  flex: 1 1 auto;
+  min-height: 240px;
+}

@@ -1,0 +1,198 @@
+import {
+  isBrowserTool,
+  type ChatDiff,
+  type ChatImage,
+  type ChatItem,
+  type TaskCheckStatus,
+  type TaskRepo
+} from '@antumi/protocol'
+
+type TurnItem = Extract<ChatItem, { kind: 'turn' }>
+
+export type TurnFileChange = {
+  path: string
+  // 相对所属仓库根的展示路径，统一用 / 分隔；文件在仓库外时退回原路径。
+  // 行内只放相对路径，否则 Windows 盘符前缀会把文件名挤出可视区域。
+  displayPath: string
+  // core 接受的仓库路径：任务取用户选择的 repo.path，自由会话取项目目录。
+  // 任务文件匹配不到仓库时为 null，调用方不能拿别的路径去试探，否则 core 会拒绝。
+  project: string | null
+  change: ChatDiff['change']
+  additions: number
+  deletions: number
+}
+
+// 比较路径前缀时统一分隔符；Windows 盘符路径大小写不敏感。
+function comparablePath(value: string): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
+function isUnder(root: string, file: string): boolean {
+  const parent = comparablePath(root)
+  const child = comparablePath(file)
+  return child === parent || child.startsWith(`${parent}/`)
+}
+
+type RepoMatch = {
+  // core 接受的仓库路径。
+  project: string
+  // 实际包含文件的检出目录，用于把绝对路径还原成相对路径。
+  root: string
+  length: number
+}
+
+// Agent 的 cwd 是任务主 worktree，所以相对路径归主仓库；
+// 绝对路径按 worktree / 仓库路径的最长前缀匹配，避免同名目录选错仓库。
+function matchTaskRepo(filePath: string, repos: readonly TaskRepo[]): RepoMatch | null {
+  const isAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|[\\/])/.test(filePath)
+  if (!isAbsolute) {
+    const primary = repos.find((repo) => !repo.reference) ?? repos[0]
+    return primary ? { project: primary.path, root: primary.worktreePath || primary.path, length: 0 } : null
+  }
+  let match: RepoMatch | null = null
+  for (const repo of repos) {
+    for (const root of [repo.worktreePath, repo.path]) {
+      if (!root || !isUnder(root, filePath)) continue
+      const length = comparablePath(root).length
+      if (!match || length > match.length) match = { project: repo.path, root, length }
+    }
+  }
+  return match
+}
+
+export function taskRepoForFile(filePath: string, repos: readonly TaskRepo[]): string | null {
+  return matchTaskRepo(filePath, repos)?.project ?? null
+}
+
+// 展示路径统一成正斜杠，只剥掉匹配仓库根的前缀；比较时忽略盘符大小写，切片仍保留原大小写。
+// 绝对路径落在仓库外时保留完整路径，由行内省略号处理（至少文件名还能单独显示）。
+function displayPathFor(filePath: string, root: string | null): string {
+  const normalized = filePath.replace(/\\/g, '/')
+  const isAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|[\\/])/.test(filePath)
+  if (!root || !isAbsolute) return normalized
+  const comparableRoot = comparablePath(root)
+  const comparableFile = comparablePath(normalized)
+  if (comparableFile === comparableRoot) return ''
+  return comparableFile.startsWith(`${comparableRoot}/`)
+    ? normalized.slice(comparableRoot.length + 1)
+    : normalized
+}
+
+function patchCounts(patch: string): { additions: number; deletions: number } {
+  let additions = 0
+  let deletions = 0
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('+') && !line.startsWith('+++')) additions += 1
+    else if (line.startsWith('-') && !line.startsWith('---')) deletions += 1
+  }
+  return { additions, deletions }
+}
+
+// 回合项在回合结束时落库，排在它所在阶段的所有工具之后；最后一个即最新回合。
+export function latestTurn(items: readonly ChatItem[]): TurnItem | null {
+  let latest: TurnItem | null = null
+  for (const item of items) {
+    if (item.kind === 'turn') latest = item
+  }
+  return latest
+}
+
+// 只回滚最新回合所在阶段的文件；工作区里其他未提交改动归 Git 页，不在这里重复。
+// taskRepos 有值表示任务会话：文件要映射回用户选择的仓库；null/undefined 表示自由会话。
+export function turnFileChanges(
+  items: readonly ChatItem[],
+  turn: TurnItem,
+  projectPath: string,
+  taskRepos?: readonly TaskRepo[] | null
+): TurnFileChange[] {
+  const routeOf = (path: string): { project: string | null; root: string | null } => {
+    if (!taskRepos) return { project: projectPath || null, root: projectPath || null }
+    const match = matchTaskRepo(path, taskRepos)
+    return { project: match?.project ?? null, root: match?.root ?? null }
+  }
+  const byPath = new Map<string, TurnFileChange>()
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.stageId !== turn.stageId) continue
+    for (const diff of item.diffs) {
+      const counts = patchCounts(diff.patch)
+      const existing = byPath.get(diff.path)
+      if (existing) {
+        existing.additions += counts.additions
+        existing.deletions += counts.deletions
+        existing.change = diff.change
+      } else {
+        const route = routeOf(diff.path)
+        byPath.set(diff.path, {
+          path: diff.path,
+          displayPath: displayPathFor(diff.path, route.root),
+          project: route.project,
+          change: diff.change,
+          additions: counts.additions,
+          deletions: counts.deletions
+        })
+      }
+    }
+  }
+  return [...byPath.values()]
+}
+
+// 浏览器证据只认浏览器工具带回来的截图；同一次调用可能重复列出同一张图，按附件 id 去重。
+export function turnBrowserEvidence(items: readonly ChatItem[], turn: TurnItem): ChatImage[] {
+  const seen = new Set<string>()
+  const evidence: ChatImage[] = []
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.stageId !== turn.stageId) continue
+    if (!isBrowserTool(item.name)) continue
+    for (const image of item.images ?? []) {
+      if (seen.has(image.id)) continue
+      seen.add(image.id)
+      evidence.push(image)
+    }
+  }
+  return evidence
+}
+
+export function compactTokens(count: number): string {
+  if (count >= 100_000) return `${Math.round(count / 1000)}k`
+  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(count)
+}
+
+export function durationLabel(ms: number): string {
+  if (ms < 1000) return '<1s'
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return rest > 0 ? `${minutes}m${rest}s` : `${minutes}m`
+}
+
+export function turnDurationLabel(turn: TurnItem): string | null {
+  return turn.durationMs === null ? null : durationLabel(turn.durationMs)
+}
+
+// 有分项时显示输入/输出；只有总量（部分 Agent 只报总量）时显示总量。
+export function turnUsageLabel(turn: TurnItem): string | null {
+  const usage = turn.usage
+  if (usage) {
+    if ('input' in usage) return `↑${compactTokens(usage.input)} ↓${compactTokens(usage.output)}`
+    return `共 ${compactTokens(usage.total)} tokens`
+  }
+  const models = turn.metering?.models
+  if (!models?.length) return null
+  const input = models.reduce((total, model) => total + model.input, 0)
+  const output = models.reduce((total, model) => total + model.output, 0)
+  return input > 0 || output > 0 ? `↑${compactTokens(input)} ↓${compactTokens(output)}` : null
+}
+
+const CHECK_STATUS_LABELS: Record<TaskCheckStatus, string> = {
+  passed: '通过',
+  failed: '失败',
+  stopped: '已停止',
+  stale: '已过期'
+}
+
+export function checkStatusLabel(status: TaskCheckStatus): string {
+  return CHECK_STATUS_LABELS[status]
+}

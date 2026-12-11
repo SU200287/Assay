@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { app, net, session, shell, WebContentsView, type DownloadItem, type Event, type Session, type WebContents } from 'electron'
-import { chromium } from 'playwright-core'
+import { app, net, session, shell, WebContentsView, type BrowserWindow, type DownloadItem, type Event, type Session, type WebContents } from 'electron'
+import { chromium, type Page } from 'playwright-core'
 import { BROWSER_HOST_PROTOCOL_VERSION, writePrivateJson, type BrowserHostResult } from '@antumi/protocol/node'
-import { BROWSER_VIEWPORT, normalizeBrowserUrl, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
+import { AppSnapshot, BROWSER_VIEWPORT, browserMockMatches, normalizeBrowserUrl, type BrowserMockRule, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
 import * as actions from './actions'
 import { HostError } from './host-error'
 import { HostGate } from './host-gate'
@@ -15,15 +16,79 @@ import { applyViewport, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
 import { BrowserCapture } from './browser-capture'
+import { canShowAgentCursor, clearAgentCursor, showAgentCursor, type AgentCursorSink } from './agent-cursor'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
+import { createComputerProvider } from '../computer/computer-service'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
 // Longer than the gate's wait, so a navigation held for the user is not a timeout.
 const NAVIGATION_TIMEOUT_MS = 35_000
 const READY: BrowserStatus = { state: 'ready', running: true }
+
+// Keys an agent may send to the app window. Named keys get Chromium's own names; a single
+// character is sent as itself, so ctrl+n and ctrl+, reach the shortcuts the renderer listens for.
+const APP_KEY_CODES: Record<string, string> = {
+  enter: 'Enter', return: 'Enter', escape: 'Escape', esc: 'Escape', tab: 'Tab', space: 'Space',
+  backspace: 'Backspace', delete: 'Delete', insert: 'Insert', home: 'Home', end: 'End',
+  pageup: 'PageUp', pagedown: 'PageDown',
+  arrowup: 'ArrowUp', arrowdown: 'ArrowDown', arrowleft: 'ArrowLeft', arrowright: 'ArrowRight',
+  up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight'
+}
+type AppKeyModifier = 'shift' | 'control' | 'alt' | 'command' | 'meta'
+const APP_KEY_MODIFIERS: Record<string, AppKeyModifier> = {
+  shift: 'shift', ctrl: 'control', control: 'control', alt: 'alt', option: 'alt', cmd: 'command', command: 'command', meta: 'meta'
+}
+
+// 只接受已知按键或组合键；未知按键明确报错，避免 Agent 以为按下了却没有效果。
+function appKeyStroke(raw: string): { keyCode: string; modifiers: AppKeyModifier[] } {
+  const parts = raw.split('+').map((part) => part.trim()).filter(Boolean)
+  const key = parts.at(-1)
+  if (!key) throw new HostError('app-key-unknown', '按键不能为空')
+  const modifiers: AppKeyModifier[] = []
+  for (const part of parts.slice(0, -1)) {
+    const modifier = APP_KEY_MODIFIERS[part.toLowerCase()]
+    if (!modifier) throw new HostError('app-key-unknown', `不支持的组合键：${raw}`)
+    modifiers.push(modifier)
+  }
+  const named = APP_KEY_CODES[key.toLowerCase()]
+  if (named) return { keyCode: named, modifiers }
+  if (Array.from(key).length === 1) return { keyCode: key.toLowerCase(), modifiers }
+  throw new HostError('app-key-unknown', `不支持的按键：${raw}。可用 Enter、Escape、Tab、ArrowUp/Down/Left/Right、Backspace、Delete，或 ctrl+n 这样的组合。`)
+}
+
+// What the snapshot runs in the window's page. It keeps only what a user could click or type in,
+// and names each element by what the accessibility tree would say, so an agent can pick one out.
+const APP_SNAPSHOT_SCRIPT = String.raw`(() => {
+  const selector = 'button,input,textarea,select,a[href],[role="button"],[role="tab"],[contenteditable="true"]'
+  const elements = []
+  for (const node of document.querySelectorAll(selector)) {
+    if (elements.length >= 200) break
+    if (!(node instanceof HTMLElement)) continue
+    const rect = node.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) continue
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+    const clean = (value) => (value || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+    const role = node.getAttribute('role') || (node.tagName === 'A' ? 'link' : node.tagName === 'BUTTON' ? 'button' : node.tagName === 'SELECT' ? 'combobox' : node.tagName === 'TEXTAREA' || node.isContentEditable ? 'textbox' : node.tagName === 'INPUT' ? (node.getAttribute('type') === 'checkbox' ? 'checkbox' : 'textbox') : 'generic')
+    // Never read a field's value: a snapshot must not hand one conversation another chat's draft
+    // or a credential the user typed. Buttons and tabs are named by their text, fields by labels.
+    const name = clean(node.getAttribute('aria-label') || node.getAttribute('placeholder') || node.getAttribute('title') || (node.matches('button,a,[role="button"],[role="tab"]') ? node.innerText : ''))
+    elements.push({ index: elements.length, role, name, x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) })
+  }
+  const text = elements.length
+    ? elements.map((el) => '- [' + el.index + '] ' + el.role + ' "' + el.name.replace(/"/g, "'") + '" @ (' + el.x + ',' + el.y + ') ' + el.width + 'x' + el.height).join('\n')
+    : '（没有可交互元素）'
+  return { text, elements }
+})()`
+
+// insertText does nothing when no field has focus; say so rather than pretend the text went in.
+const APP_HAS_FOCUSED_INPUT_SCRIPT = String.raw`(() => {
+  const el = document.activeElement
+  return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable))
+})()`
 
 type Navigation = BrowserHostResult<'navigate'>
 
@@ -100,7 +165,7 @@ export type BrowserHost = {
 // out), and how a finished download is put there for core to read.
 export type BrowserServer = { proxy: string | null; mirror: DownloadMirror | null }
 
-export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null): Promise<BrowserHost> {
+export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null, mainWindow: () => BrowserWindow | null = () => null): Promise<BrowserHost> {
   const tabSession = session.fromPartition(PARTITION)
   // Chromium sends loopback addresses past any proxy unless told not to.
   if (remote?.proxy) await tabSession.setProxy({ proxyRules: remote.proxy, proxyBypassRules: '<-loopback>' })
@@ -113,8 +178,42 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   let closing = false
 
   const registry = new TabRegistry(() => server?.emit({ event: 'tabs', tabs: registry.list() }))
+  // OS-level control of other applications. The provider starts its sidecar only on first use.
+  const computer = createComputerProvider()
   const downloads = new BrowserDownloads(path.join(app.getPath('downloads'), 'Antumi'), (downloads) => server?.emit({ event: 'downloads', downloads }), remote?.mirror ?? null)
   const tabOf = (webContentsId: number) => registry.all().find((tab) => views.get(tab.id)?.webContents.id === webContentsId) ?? null
+  // ---- 调试用网络 mock
+  // 规则只保存在宿主内存、按标签页隔离；命中时由 Playwright 的 route.fulfill 直接返回响应，
+  // 页面拿到的就是模拟结果，core 和界面都不参与请求处理。路由拦截一旦装上便常驻，
+  // 没有规则时只是 continue，避免反复 unroute 造成竞态。
+  const mockRules = new Map<string, BrowserMockRule[]>()
+  const mockRouted = new WeakSet<Page>()
+  const installMockRoute = (tab: Tab): void => {
+    const page = tab.page
+    if (!mockRules.get(tab.id)?.length || mockRouted.has(page)) return
+    mockRouted.add(page)
+    void page.route('**/*', async (route) => {
+      // 用捕获的 page 反查标签，devtools 恢复后旧 page 的处理器不会误作用到新 page。
+      const current = registry.byPage(page)
+      const rule = current
+        ? (mockRules.get(current.id) ?? []).find((each) => each.enabled && browserMockMatches(each.pattern, route.request().url()))
+        : undefined
+      if (!rule) {
+        await route.continue().catch(() => {})
+        return
+      }
+      // 跨域请求回显 Origin：否则浏览器会按 CORS 拦掉 mock 响应，同源请求不受影响。
+      const origin = route.request().headers()['origin']
+      const headers = origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' } : undefined
+      try {
+        await route.fulfill({ status: rule.status, contentType: rule.contentType, body: rule.body, ...(headers ? { headers } : {}) })
+        rule.hits += 1
+      } catch {
+        // 规则内容本身不合法时退回真实请求，避免页面卡在未处理的拦截上。
+        await route.continue().catch(() => {})
+      }
+    }).catch(() => {})
+  }
   const onDownload = (_event: Event, item: DownloadItem, contents: WebContents) => {
     const tab = tabOf(contents.id)
     if (tab) downloads.start(item, tab)
@@ -149,11 +248,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
 
   const forget = (tab: Tab) => {
     const view = views.get(tab.id)
+    // 标签关闭、切换归属都意味着这次 Agent 的可见指针不再有意义。
+    void clearAgentCursor(tab.page)
     if (view) slot.release(view)
     views.delete(tab.id)
     pluginPartitions.delete(tab.id)
     awake.delete(tab.id)
     captures.delete(tab.id)
+    mockRules.delete(tab.id)
     slot.tabClosed(tab.id)
     registry.remove(tab.id)
   }
@@ -253,7 +355,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // The user clicking or typing in the page takes the tab, as navigating it from the panel does:
     // where it goes then is theirs to say, and the agent waits. Scrolling to read does not.
     contents.on('input-event', (_event, input) => {
-      if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
+      const acting = agentActing.has(tab.id)
+      const byUser = userInputs.note(tab.id, input.type, acting, Date.now())
+      // 用户接管页面时收回 Agent 的可见指针，避免把两边操作混在一起。
+      if (byUser && !acting) void clearAgentCursor(tab.page)
+      if (byUser) server?.emit({ event: 'userInput', tabId: tab.id })
     })
     contents.on('will-prevent-unload', (event) => {
       if (confirmLeave()) event.preventDefault()
@@ -264,6 +370,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   const goto = async (tab: Tab, to: BrowserNavigateTo): Promise<Navigation> => {
+    // devtools 关闭后标签页会换成新的 page，导航前补装一次规则路由。
+    installMockRoute(tab)
     const { page } = tab
     try {
       if ('url' in to) await page.goto(normalizeBrowserUrl(to.url), { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS })
@@ -283,12 +391,17 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   // An action on a tab, then the page as it stands afterwards.
-  const act = (tabId: string, run: (tab: Tab) => Promise<void>): Promise<BrowserHostResult<'click'>> => keepAwake(tabId, async () => {
+  const act = (tabId: string, run: (tab: Tab, cursor: AgentCursorSink) => Promise<void>): Promise<BrowserHostResult<'click'>> => keepAwake(tabId, async () => {
     const tab = registry.get(tabId)
     registry.touch(tab)
     agentActing.add(tabId)
+    // 只在动作真的拿到页面坐标时才画指针；宿主不知道位置的调用不会出现假指针。
+    const cursor: AgentCursorSink = (point) => {
+      if (!views.has(tabId) || !canShowAgentCursor(tab, tab.page.isClosed())) return
+      showAgentCursor(tab.page, point)
+    }
     try {
-      await run(tab)
+      await run(tab, cursor)
       await actions.settle(tab.page)
     } finally {
       agentActing.delete(tabId)
@@ -304,12 +417,122 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     gate.cancelAll()
     tabSession.removeListener('will-download', onDownload)
     downloads.dispose()
+    computer.dispose()
     await Promise.all(registry.all().map((tab) => tab.attachment.close()))
     await server?.close()
     await rm(hostFile, { force: true }).catch(() => {})
   }
 
+  // The app's own window, for the app-scoped methods below. An agent drives the same window the
+  // user has; with it closed, or still loading, there is nothing yet for it to drive.
+  const appWindow = (): BrowserWindow => {
+    const win = mainWindow()
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) throw new HostError('app-window-closed', 'Antumi 主窗口已关闭，请先打开应用窗口')
+    return win
+  }
+  const appContents = (): { win: BrowserWindow; contents: WebContents } => {
+    const win = appWindow()
+    // 加载中直接返回可读错误，避免 executeJavaScript 长时间无响应或作用在旧页面上。
+    if (win.webContents.isLoadingMainFrame()) throw new HostError('app-window-loading', 'Antumi 主窗口正在加载，请稍后再试')
+    return { win, contents: win.webContents }
+  }
+  // A click or a key reaches the page only while its window has focus, as a real one would.
+  const focusApp = (win: BrowserWindow, contents: WebContents): void => {
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.show()
+    win.focus()
+    contents.focus()
+  }
+  const appDrag = (contents: WebContents, fromX: number, fromY: number, toX: number, toY: number): void => {
+    const from = { x: Math.round(fromX), y: Math.round(fromY) }
+    const to = { x: Math.round(toX), y: Math.round(toY) }
+    contents.sendInputEvent({ type: 'mouseMove', ...from, button: 'left' })
+    contents.sendInputEvent({ type: 'mouseDown', ...from, button: 'left', clickCount: 1 })
+    for (let step = 1; step <= 8; step++) {
+      // buttons: 1 tells the page the left button is still held, as a real drag reports.
+      const move: { type: 'mouseMove'; x: number; y: number; button: 'left'; buttons: number } = {
+        type: 'mouseMove',
+        x: Math.round(from.x + ((to.x - from.x) * step) / 8),
+        y: Math.round(from.y + ((to.y - from.y) * step) / 8),
+        button: 'left',
+        buttons: 1
+      }
+      contents.sendInputEvent(move)
+    }
+    contents.sendInputEvent({ type: 'mouseUp', ...to, button: 'left', clickCount: 1 })
+  }
+
   server = await startHostServer({
+    'app.snapshot': async () => {
+      const { contents } = appContents()
+      try {
+        return AppSnapshot.parse(await contents.executeJavaScript(APP_SNAPSHOT_SCRIPT, true))
+      } catch (error) {
+        throw new HostError('app-unavailable', `无法读取 Antumi 窗口：${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
+    'app.screenshot': async () => {
+      const { contents } = appContents()
+      try {
+        const image = await contents.capturePage()
+        if (image.isEmpty()) throw new HostError('app-unavailable', '无法截取 Antumi 窗口')
+        return { jpeg: image.toJPEG(80).toString('base64') }
+      } catch (error) {
+        if (error instanceof HostError) throw error
+        throw new HostError('app-unavailable', `无法截取 Antumi 窗口：${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
+    'app.click': ({ x, y, button }) => {
+      const { win, contents } = appContents()
+      focusApp(win, contents)
+      const pressed = button ?? 'left'
+      const point = { x: Math.round(x), y: Math.round(y) }
+      contents.sendInputEvent({ type: 'mouseMove', ...point, button: pressed })
+      contents.sendInputEvent({ type: 'mouseDown', ...point, button: pressed, clickCount: 1 })
+      contents.sendInputEvent({ type: 'mouseUp', ...point, button: pressed, clickCount: 1 })
+      return { ok: true }
+    },
+    'app.drag': ({ fromX, fromY, toX, toY }) => {
+      const { win, contents } = appContents()
+      focusApp(win, contents)
+      appDrag(contents, fromX, fromY, toX, toY)
+      return { ok: true }
+    },
+    'app.type': async ({ text }) => {
+      const { win, contents } = appContents()
+      focusApp(win, contents)
+      const focused = await contents.executeJavaScript(APP_HAS_FOCUSED_INPUT_SCRIPT, true).catch(() => false)
+      if (!focused) throw new HostError('app-no-input', '没有获得焦点的输入框，请先用 app.click 点击要输入的位置')
+      contents.insertText(text)
+      return { ok: true }
+    },
+    'app.key': ({ key }) => {
+      const stroke = appKeyStroke(key)
+      const { win, contents } = appContents()
+      focusApp(win, contents)
+      contents.sendInputEvent({ type: 'keyDown', keyCode: stroke.keyCode, modifiers: stroke.modifiers })
+      contents.sendInputEvent({ type: 'keyUp', keyCode: stroke.keyCode, modifiers: stroke.modifiers })
+      return { ok: true }
+    },
+    'app.command': async (command) => {
+      const { contents } = appContents()
+      try {
+        // The renderer's bridge listens for this event and runs the same store actions its UI uses.
+        await contents.executeJavaScript(`window.dispatchEvent(new CustomEvent('assay:ui-command', { detail: ${JSON.stringify(command)} }))`, true)
+        return { ok: true }
+      } catch (error) {
+        throw new HostError('app-unavailable', `无法执行界面命令：${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
+    // Other applications on this machine. Each call is app-scoped; core enforces the user's
+    // 桌面控制 setting and the conversation's read-only limits before forwarding.
+    'computer.capabilities': () => computer.capabilities(),
+    'computer.permissions': ({ open }) => computer.permissions(open === true),
+    'computer.apps': ({ allowedMonitors }) => computer.listApps(allowedMonitors),
+    'computer.windows': ({ app, allowedMonitors }) => computer.listWindows(app, allowedMonitors),
+    'computer.launch': ({ app, activate }) => computer.launch(app, activate === true),
+    'computer.snapshot': (params) => computer.snapshot(params),
+    'computer.action': (params) => computer.action(params),
     'plugin.session': async ({ key, site, request }) => {
       const partition = `persist:antumi-plugin-${key}`
       const current = session.fromPartition(partition)
@@ -415,14 +638,27 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!jpeg) jpeg = await keepAwake(tabId, () => actions.screenshot(tab.page, options))
       return { tab: registry.describe(tab), jpeg: jpeg.toString('base64') }
     },
-    click: ({ tabId, ...params }) => act(tabId, (tab) => actions.click(tab.page, params)),
-    type: ({ tabId, ...params }) => act(tabId, (tab) => actions.type(tab.page, params)),
+    click: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.click(tab.page, params, cursor)),
+    type: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.type(tab.page, params, cursor)),
     press: ({ tabId, ...params }) => act(tabId, (tab) => actions.press(tab.page, params)),
-    hover: ({ tabId, ...params }) => act(tabId, (tab) => actions.hover(tab.page, params)),
-    scroll: ({ tabId, ...params }) => act(tabId, (tab) => actions.scroll(tab.page, params)),
-    select: ({ tabId, ...params }) => act(tabId, (tab) => actions.select(tab.page, params)),
+    hover: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.hover(tab.page, params, cursor)),
+    scroll: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.scroll(tab.page, params, cursor)),
+    select: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.select(tab.page, params, cursor)),
     wait: ({ tabId, ...params }) => act(tabId, (tab) => actions.wait(tab.page, params)),
-    upload: ({ tabId, ...params }) => act(tabId, (tab) => actions.upload(tab.page, params)),
+    drag: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.drag(tab.page, params, cursor)),
+    evaluate: ({ tabId, script }) => keepAwake(tabId, async () => {
+      const tab = registry.get(tabId)
+      registry.touch(tab)
+      agentActing.add(tabId)
+      try {
+        const value = await actions.evaluate(tab.page, { script })
+        await actions.settle(tab.page)
+        return { tab: registry.describe(tab), snapshot: await actions.snapshot(tab.page), value }
+      } finally {
+        agentActing.delete(tabId)
+      }
+    }),
+    upload: ({ tabId, ...params }) => act(tabId, (tab, cursor) => actions.upload(tab.page, params, cursor)),
     'downloads.list': () => downloads.list(),
     'downloads.action': async ({ id, action }) => {
       if (action === 'cancel') downloads.cancel(id)
@@ -436,6 +672,32 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     console: async ({ tabId, sinceNavigation, requestId }) => {
       const tab = registry.get(tabId)
       return { ...registry.console(tab, sinceNavigation ?? false), network: tab.network.list(), ...(requestId ? { request: await tab.network.detail(requestId) } : {}) }
+    },
+    'mock.rules': ({ tabId }) => {
+      registry.get(tabId)
+      return { rules: [...(mockRules.get(tabId) ?? [])] }
+    },
+    'mock.add': ({ tabId, pattern, status, contentType, body }) => {
+      const tab = registry.get(tabId)
+      const rule: BrowserMockRule = { id: randomUUID(), tabId, pattern, status, contentType, body, enabled: true, hits: 0, createdAt: Date.now() }
+      const rules = mockRules.get(tabId) ?? []
+      rules.push(rule)
+      mockRules.set(tabId, rules)
+      installMockRoute(tab)
+      return { rule }
+    },
+    'mock.set': ({ tabId, ruleId, enabled }) => {
+      registry.get(tabId)
+      const rule = (mockRules.get(tabId) ?? []).find((each) => each.id === ruleId)
+      if (!rule) throw new HostError('browser-mock-rule-not-found', '规则不存在')
+      rule.enabled = enabled
+      return { rule }
+    },
+    'mock.clear': ({ tabId, ruleId }) => {
+      registry.get(tabId)
+      const rules = ruleId ? (mockRules.get(tabId) ?? []).filter((each) => each.id !== ruleId) : []
+      mockRules.set(tabId, rules)
+      return { rules: [...rules] }
     },
     'host.resolve': ({ checkId, allow }) => {
       gate.resolve(checkId, allow)

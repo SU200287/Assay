@@ -1,0 +1,1108 @@
+/* 侧栏细节打磨：hover 操作条、折叠动效、搜索状态、收件箱层级、底部与窄窗。
+   颜色只取 ui/tokens.css 的语义变量，不新增色值。 */
+
+/* ---------- 滚动条与分组节奏 ---------- */
+.sidebar .side-scroll {
+  padding: 0 8px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
+}
+
+.sidebar .side-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.sidebar .side-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar .side-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--border-2);
+  background-clip: padding-box;
+}
+
+.sidebar .side-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+  background-clip: padding-box;
+}
+
+/* 项目之间留一点空隙，滚动时仍能看出分组；不改变行本身高度。 */
+.sidebar .project + .project {
+  margin-top: 4px;
+}
+
+/* ---------- 项目行：色条、当前项与状态 ---------- */
+/* 项目色只落成左缘一条 2px 细竖条；当前项只给极浅底，不跟随悬停整行加重。 */
+.sidebar .project-row {
+  position: relative;
+  gap: 6px;
+  padding-left: 10px;
+  border-radius: 6px;
+}
+
+.sidebar .project-row .p-color-bar {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  width: 2px;
+  height: 13px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  opacity: 0.55;
+  transition: height 120ms ease, opacity 120ms ease;
+}
+
+.sidebar .project-row:hover .p-color-bar,
+.sidebar .project-row.current .p-color-bar,
+.sidebar .project-row.pinned .p-color-bar {
+  opacity: 0.9;
+}
+
+.sidebar .project-row.current .p-color-bar {
+  height: 16px;
+}
+
+.sidebar .project-row.folded .p-color-bar {
+  height: 10px;
+  opacity: 0.4;
+}
+
+/* 底色和画布混成不透明色，吸顶时不会透出下面滚动的会话。 */
+.sidebar .project-row.current {
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg));
+}
+
+.sidebar .project-row.current .p-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* 折叠后整行退到次级：名称、文件夹、图钉一起变淡，色条同步缩短。 */
+.sidebar .project-row.folded .p-name {
+  color: var(--text-2);
+}
+
+.sidebar .project-row.folded .p-ico,
+.sidebar .project-row.folded .p-pin {
+  opacity: 0.55;
+}
+
+/* 置顶图钉与会话置顶共用同一枚 accent 图钉，大小和重量保持一致。 */
+.sidebar .project-row .p-pin {
+  flex: none;
+  opacity: 0.9;
+}
+
+.sidebar .project-row .p-collapse,
+.sidebar .project-row .p-ico {
+  flex: none;
+}
+
+/* 折叠箭头默认隐去，和加号、更多菜单一起在悬停或键盘聚焦时出现；
+   已折叠的项目保留箭头，提示可以展开。 */
+.sidebar .project-row .p-collapse {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.sidebar .project-row:hover .p-collapse,
+.sidebar .project-row:focus-within .p-collapse,
+.sidebar .project-row.menu-open .p-collapse,
+.sidebar .project-row.folded .p-collapse {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ---------- 分组标题与项目计数 ---------- */
+/* “项目/任务/需要我”统一成小号、拉开字距的分组标签；右侧只保留图标工具。 */
+.sidebar .projects-head {
+  padding: 8px 6px 4px;
+}
+
+.sidebar .projects-head .section-label {
+  padding-left: 4px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.sidebar .projects-head .project-tools {
+  gap: 0;
+}
+
+.sidebar .projects-head .project-tools .icon-btn.tiny {
+  width: 20px;
+  height: 20px;
+  color: var(--text-3);
+}
+
+.sidebar .projects-head .project-tools .icon-btn.tiny:hover:not(:disabled) {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+.sidebar .projects-head .project-tools .icon-btn.tiny:disabled {
+  color: var(--text-3);
+  opacity: 0.3;
+}
+
+/* 每个项目的会话数只是辅助信息，悬停或被选中时才回到正常对比度。 */
+.sidebar .p-count {
+  color: var(--text-3);
+  font-size: 9.5px;
+  opacity: 0.65;
+  transition: opacity 120ms ease;
+}
+
+.sidebar .project-row:hover .p-count,
+.sidebar .project-row.current .p-count,
+.sidebar .project-row.pinned .p-count {
+  opacity: 1;
+}
+
+/* ---------- 项目 hover 操作条 ---------- */
+/* 操作按钮常驻布局，只切换透明度，悬停时标题宽度不跳。 */
+.sidebar .project-row .p-add {
+  display: grid;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.sidebar .project-row .project-menu-wrap {
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.sidebar .project-row:hover .p-add,
+.sidebar .project-row:focus-within .p-add,
+.sidebar .project-row.menu-open .p-add {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar .project-row:hover .project-menu-wrap,
+.sidebar .project-row:focus-within .project-menu-wrap,
+.sidebar .project-row.menu-open .project-menu-wrap {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* 标题与计数保持单行省略；完整标题由 title 提示补充。 */
+.sidebar .p-name,
+.sidebar .p-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .project-row {
+  transition: background-color 120ms ease;
+}
+
+/* 项目与会话的置顶状态共用同一种 accent 图钉。 */
+.sidebar .p-pin,
+.sidebar .chat-pin {
+  flex: none;
+  color: var(--accent);
+}
+
+.sidebar .project-row.pinned .p-name,
+.sidebar .chat-row.pinned .chat-title {
+  color: var(--text);
+}
+
+/* 选色样本的当前颜色用一圈描边标出，和悬停缩放区分开。 */
+.sidebar .project-colors {
+  flex-wrap: wrap;
+}
+
+.sidebar .project-color {
+  width: 16px;
+  height: 16px;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.sidebar .project-color:hover {
+  transform: scale(1.1);
+}
+
+.sidebar .project-color.selected {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--accent);
+}
+
+/* 折叠全部后箭头翻转，和单个项目的折叠方向一致。 */
+.sidebar .collapse-all svg {
+  transition: transform 160ms ease;
+}
+
+.sidebar .collapse-all.all-collapsed svg {
+  transform: rotate(180deg);
+}
+
+/* ---------- 会话 hover 操作条 ---------- */
+/* 右侧始终为操作按钮留出 30px，悬停只显示按钮，不回收标题宽度。 */
+.sidebar .chat-row .chat-item {
+  padding-right: 30px;
+}
+
+.sidebar .chat-row:hover .chat-item,
+.sidebar .chat-row:focus-within .chat-item {
+  padding-right: 30px;
+}
+
+.sidebar .chat-row .chat-more {
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.sidebar .chat-row .chat-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebar .chat-title,
+.sidebar .chat-snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 未读点与状态点统一成 6px 圆点；未读点用淡底衬托，不抢状态色。 */
+.sidebar .chat-title.unread::before {
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-bg);
+  vertical-align: 1px;
+}
+
+.sidebar .agent-state-dot {
+  width: 6px;
+  height: 6px;
+  border-width: 1.5px;
+}
+
+.sidebar .state-dot {
+  width: 6px;
+  height: 6px;
+}
+
+/* ---------- 项目折叠动效 ---------- */
+/* 收起时内容仍挂载，用 grid 行高过渡收起，避免列表闪现和焦点丢失。 */
+.sidebar .chat-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 180ms ease;
+}
+
+.sidebar .chat-collapse.folded {
+  grid-template-rows: 0fr;
+}
+
+.sidebar .chat-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar .chat-collapse-inner > .chat-list {
+  margin-bottom: 0;
+}
+
+.sidebar .chat-collapse.folded .chat-list {
+  border-left-color: transparent;
+}
+
+.sidebar .p-collapse svg {
+  transition: transform 160ms ease;
+}
+
+/* ---------- 搜索 ---------- */
+/* 搜索始终可用，但默认只留图标、占位文字和“/”提示；悬停才给浅底，
+   聚焦才抬起边框，避免常驻输入框压过项目列表。 */
+.sidebar .search {
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.sidebar .search:hover {
+  border-color: transparent;
+  background: var(--fill);
+}
+
+.sidebar .search.has-query {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.sidebar .search:focus-within {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+
+/* 自定义清除按钮已覆盖原生 search 的叉号，避免出现两个。 */
+.sidebar .search input::-webkit-search-cancel-button,
+.sidebar .search input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.sidebar .search-kbd {
+  flex: none;
+  min-width: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--border-2);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.sidebar .search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .search-clear:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* 复用 plus 图标旋转成叉号，不额外引入图标。 */
+.sidebar .search-clear svg {
+  transform: rotate(45deg);
+}
+
+.sidebar .search-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+  padding: 0 4px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.sidebar .search-note.loading {
+  color: var(--text-2);
+}
+
+.sidebar .search-note.error {
+  color: var(--danger);
+}
+
+.sidebar .search-note button {
+  margin-left: 2px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--accent);
+  font-size: inherit;
+  text-decoration: none;
+}
+
+.sidebar .search-note button:hover {
+  background: var(--accent-bg);
+}
+
+.sidebar .search-spinner {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 1.5px solid var(--border-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: sidebar-spin 700ms linear infinite;
+}
+
+@keyframes sidebar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 命中只画一条 accent 下划线，保留正文颜色，标题和摘要都不整段变色。 */
+.sidebar .search-hit {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.sidebar .side-empty.search-state {
+  margin: 8px 6px;
+  border-style: solid;
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+/* 搜索空态里直接给出退出动作，和顶部的清除按钮行为一致。 */
+.sidebar .side-empty .search-clear-empty {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  line-height: 1.5;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .side-empty .search-clear-empty:hover {
+  background: var(--accent-bg);
+}
+
+/* ---------- 侧栏视图与计数 ---------- */
+.sidebar .side-view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .side-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.sidebar .side-view-switch button[aria-pressed='true'] .side-count {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* ---------- 会话生命周期：结算、休眠、归档 ---------- */
+/* 四个分区共用一排低矮的切换按钮；计数只在非零时出现，避免空列表也占视觉重量。 */
+.sidebar .lifecycle-switch {
+  display: flex;
+  gap: 2px;
+  padding: 6px 6px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sidebar .lifecycle-switch::-webkit-scrollbar {
+  display: none;
+}
+
+.sidebar .lifecycle-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 22px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.4;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .lifecycle-switch button:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.sidebar .lifecycle-switch button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sidebar .lifecycle-switch .side-count {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-size: 8.5px;
+}
+
+.sidebar .lifecycle-switch button[aria-pressed='true'] .side-count {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.sidebar .lifecycle-total {
+  margin-left: 5px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0;
+}
+
+.sidebar .lifecycle-section {
+  margin-top: 2px;
+}
+
+.sidebar .lifecycle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 一行一个会话：标题和所属项目在左，动作在悬停/聚焦时出现，默认保持安静。 */
+.sidebar .lifecycle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 35px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+.sidebar .lifecycle-row:hover,
+.sidebar .lifecycle-row:focus-within {
+  background: var(--fill);
+}
+
+.sidebar .lifecycle-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.sidebar .lifecycle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sidebar .lifecycle-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .lifecycle-meta {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .lifecycle-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.sidebar .lifecycle-row:hover .lifecycle-actions,
+.sidebar .lifecycle-row:focus-within .lifecycle-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar .lifecycle-action {
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 9.5px;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .lifecycle-action:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.sidebar .lifecycle-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sidebar .lifecycle-action.danger:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--danger);
+}
+
+/* 撤销条停在底部操作栏上方；5 秒后自己消失，不拦截侧栏滚动。 */
+.sidebar .lifecycle-undo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.sidebar .lifecycle-undo-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar .lifecycle-undo-action {
+  flex: none;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.sidebar .lifecycle-undo-action:hover {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+/* 暂停时长的二级菜单：仍挂在同一个 portal 里，避免再开一层浮层。 */
+.chat-menu .chat-menu-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 4px 4px 14px;
+}
+
+.chat-menu .chat-menu-sub button {
+  font-size: 10.5px;
+}
+
+/* 标题右侧的收件箱总数退成纯数字，筛选和“全部已读”仍然在下方工具条里。 */
+.sidebar .needs-total {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  color: var(--warn);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* ---------- “需要我”收件箱 ---------- */
+/* 收件箱工具条只留一条分隔线，筛选和批量动作共用同一种低调按钮。 */
+.sidebar .needs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 6px 6px;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar .needs-filters,
+.sidebar .needs-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.sidebar .needs-toolbar :is(.needs-filter, .needs-action) {
+  min-height: 20px;
+  border-radius: var(--radius-xs);
+}
+
+.sidebar .needs-actions {
+  margin-left: auto;
+}
+
+.sidebar .needs-action {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.sidebar .needs-action:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.sidebar .needs-action.accent {
+  color: var(--accent);
+}
+
+.sidebar .needs-action.accent:hover:not(:disabled) {
+  background: var(--accent-bg);
+}
+
+.sidebar .needs-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 行内“已读”始终占位，悬停或键盘聚焦才出现，列表默认保持安静。 */
+.sidebar .needs-row .needs-read {
+  flex: none;
+  align-self: center;
+  width: 34px;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.sidebar .needs-row:hover .needs-read,
+.sidebar .needs-row:focus-within .needs-read {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar .needs-read:hover {
+  background: var(--accent-bg);
+}
+
+/* 筛选按钮上的小计数：只在有提醒时出现，不额外占一行。 */
+.sidebar .needs-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 3px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.sidebar .needs-filter.active .needs-filter-count {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* 一行提醒：标题、分类/项目/年龄、具体请求。分类用颜色点题，文字仍保留可读。 */
+.sidebar .needs-row .needs-item {
+  gap: 2px;
+}
+
+.sidebar .needs-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.sidebar .needs-kind {
+  flex: none;
+  font-weight: 600;
+}
+
+.sidebar .needs-kind-wait {
+  color: var(--warn);
+}
+
+.sidebar .needs-kind-failed {
+  color: var(--danger);
+}
+
+.sidebar .needs-kind-done {
+  color: var(--ok);
+}
+
+.sidebar .needs-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+}
+
+.sidebar .needs-age {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+.sidebar .needs-request {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+/* 空态：先说明现在没事，再给出切回全部或恢复忽略的动作。 */
+.sidebar .needs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 6px;
+  padding: 18px 12px;
+  border: 1px dashed var(--border-2);
+  border-radius: 8px;
+  text-align: center;
+}
+
+.sidebar .needs-empty-mark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.sidebar .needs-empty-title {
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.sidebar .needs-empty-hint {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.sidebar .needs-empty-action {
+  margin-top: 2px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  transition: background-color 120ms ease;
+}
+
+.sidebar .needs-empty-action:hover {
+  background: var(--accent-bg);
+}
+
+.sidebar .needs-history-chevron {
+  flex: none;
+  transform: rotate(-90deg);
+  transition: transform 160ms ease;
+}
+
+.sidebar .needs-history-head .archive-toggle[aria-expanded='true'] .needs-history-chevron {
+  transform: rotate(0deg);
+}
+
+.sidebar .needs-history-head .needs-filter {
+  margin-left: auto;
+}
+
+/* ---------- 底部操作 ---------- */
+.sidebar .side-foot {
+  gap: 8px;
+}
+
+.sidebar .side-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.sidebar .side-foot-actions .side-settings {
+  width: 30px;
+  height: 30px;
+}
+
+.sidebar .side-foot-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+.sidebar .side-foot-status .side-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 窄窗 ---------- */
+@media (max-width: 1180px) {
+  .sidebar .side-brand {
+    padding: 10px 10px 4px;
+  }
+
+  .sidebar .side-actions {
+    padding: 8px 10px;
+  }
+
+  .sidebar .side-scroll {
+    padding: 0 6px 10px;
+  }
+
+  /* 窄窗里让标题优先，快捷键提示和项目计数让位。 */
+  .sidebar .new-chat kbd,
+  .sidebar .search-kbd,
+  .sidebar .p-count {
+    display: none;
+  }
+
+  .sidebar .needs-actions {
+    margin-left: 0;
+  }
+}
+
+/* ---------- 触摸设备 ---------- */
+/* 触摸没有稳定的悬停状态；折叠、加号、更多菜单和“已读”必须常驻可见，否则无法操作。 */
+@media (hover: none) {
+  .sidebar .project-row .p-collapse,
+  .sidebar .project-row .p-add,
+  .sidebar .project-row .project-menu-wrap,
+  .sidebar .chat-row .chat-more,
+  .sidebar .needs-row .needs-read,
+  .sidebar .lifecycle-row .lifecycle-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sidebar .chat-row .chat-item {
+    padding-right: 30px;
+  }
+}
+
+/* ---------- 减少动态效果 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar .chat-collapse,
+  .sidebar .p-collapse svg,
+  .sidebar .collapse-all svg,
+  .sidebar .chat-row .chat-more,
+  .sidebar .project-row .p-collapse,
+  .sidebar .project-row .p-add,
+  .sidebar .project-row .project-menu-wrap,
+  .sidebar .search,
+  .sidebar .search-clear,
+  .sidebar .needs-read,
+  .sidebar .needs-history-chevron,
+  .sidebar .side-view-switch button,
+  .sidebar .lifecycle-switch button,
+  .sidebar .lifecycle-row,
+  .sidebar .lifecycle-actions,
+  .sidebar .lifecycle-action,
+  .sidebar .project-color,
+  .sidebar .project-row,
+  .sidebar .project-row .p-color-bar,
+  .sidebar .p-count,
+  .sidebar .side-empty .search-clear-empty {
+    transition: none;
+  }
+
+  .sidebar .search-spinner,
+  .sidebar .state-dot.run,
+  .sidebar .agent-state-dot.run,
+  .sidebar .agent-avatar.is-run {
+    animation: none;
+  }
+}
+
+/* 会话菜单不能被下一个项目/会话行盖住：有菜单时让折叠容器和项目参与上层堆叠。 */
+.sidebar .chat-collapse-inner:has(.chat-menu) { overflow: visible; }
+.sidebar .project:has(.chat-menu) { position: relative; z-index: 50; }
+.sidebar .chat-row:has(.chat-menu) { z-index: 60; }
+.sidebar .chat-menu-wrap { z-index: 70; }
+.sidebar .chat-menu { z-index: 80; }
+
+/* 菜单挂在 body 上用屏幕坐标定位，彻底绕开侧栏滚动和层叠裁剪。 */
+.chat-menu-portal {
+  position: fixed !important;
+  right: auto !important;
+  z-index: 1000;
+}

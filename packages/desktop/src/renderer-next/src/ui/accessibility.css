@@ -1,0 +1,178 @@
+/* Accessibility overrides for the shell. This file is imported after the component styles so
+   keyboard focus, readable secondary text and reduced-motion preferences survive them.
+   All colours come from tokens.css; nothing here introduces a component-specific palette. */
+
+/* The shipped --text-3 sits at 4.25:1 on the light --bg and 3.87:1 on the dark --surface.
+   Nudging it toward --text-2 clears 4.5:1 while keeping the token-based palette. */
+:root,
+:root[data-theme='light'],
+:root[data-theme='dark'],
+:root:not([data-theme='light']) {
+  /* Fallback for a browser without color-mix; Electron 44 takes the mixed value below. */
+  --text-3: var(--text-2);
+  --text-3: color-mix(in srgb, var(--text-2) 92%, var(--text));
+}
+
+/* Placeholders are text, not decoration: use the secondary text token so they stay readable
+   in both themes. Existing component rules already point at --text-3. */
+::placeholder {
+  color: var(--text-2) !important;
+  opacity: 1;
+}
+
+/* Disabled controls stay visibly inactive through cursor and contrast, without the very low
+   opacity (0.35–0.55) that dropped their labels below a readable contrast. At 0.9 the
+   secondary text token still clears 4.5:1 in light mode. */
+:where(button, input, select, textarea, [role='button']):disabled,
+:where([aria-disabled='true']) {
+  opacity: 0.9 !important;
+  cursor: not-allowed;
+}
+
+/* Wrapper labels inherit a separate opacity in some panels; keep the wrapper at full opacity
+   and let the disabled control itself provide the inactive cue. */
+:where(label, .sr-check, .auto-run-row):has(:disabled) {
+  opacity: 1 !important;
+}
+
+/* One focus ring for links, buttons, fields, menus, tabs and focusable cards. Using
+   :focus-visible leaves pointer clicks looking exactly as before. The offset separates the
+   ring from filled buttons and prevents it disappearing into an accent fill. */
+:where(
+  a[href],
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  [tabindex]:not([tabindex='-1']),
+  [contenteditable='true'],
+  [role='button'],
+  [role='menuitem'],
+  [role='menuitemcheckbox'],
+  [role='menuitemradio'],
+  [role='option'],
+  [role='tab'],
+  [role='switch'],
+  [role='checkbox'],
+  [role='radio']
+):focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px !important;
+}
+
+/* The skip link moves focus to <main>, which is programmatically focusable rather than a
+   control. Keep its ring inside the viewport so the destination is visible. */
+main:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: -2px !important;
+}
+
+/* Visible on keyboard focus, out of the way otherwise. No transition, so it also works when
+   motion is reduced. */
+.skip-link {
+  position: fixed;
+  left: 12px;
+  top: 8px;
+  z-index: 1000;
+  transform: translateY(calc(-100% - 16px));
+  padding: 7px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: var(--shadow-float);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Prevent the page itself from scrolling sideways at narrow widths. Inner scrollers
+   (diffs, tabs, output panes) keep their own overflow. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+@supports (overflow: clip) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+}
+
+#root,
+.frame,
+.main,
+.sidebar,
+.dock {
+  max-width: 100%;
+  min-width: 0;
+}
+
+body {
+  overflow-wrap: break-word;
+}
+
+/* At a narrow window, text-bearing controls wrap instead of clipping their labels. Icon-only
+   controls and horizontally scrolling tab strips keep their fixed geometry. */
+@media (max-width: 900px) {
+  .btn,
+  .chip,
+  .status,
+  .tool-btn:not(.icon-only),
+  .select-chip,
+  .composer-chip {
+    height: auto;
+    min-height: 22px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .chip {
+    line-height: 1.35;
+  }
+
+  .composer-actions {
+    min-width: 0;
+  }
+
+  /* With a dock open the conversation can be only a few hundred pixels wide even though the
+     window is 900px. Drop the breadcrumb and status chips as the 820px layout already does,
+     and let the title take the remaining width instead of wrapping a chip into one character
+     per line. */
+  .thread-head .crumb,
+  .thread-head .chip {
+    display: none;
+  }
+
+  .thread-head h1 {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .head-right {
+    flex: none;
+  }
+}
+
+/* Shorten rather than remove motion: a one-step animation still lands on its final state, so
+   spinners, status glows and accordion transitions remain visible without movement. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

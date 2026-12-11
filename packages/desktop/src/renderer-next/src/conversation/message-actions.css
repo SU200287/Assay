@@ -1,0 +1,471 @@
+/* 消息操作条与工具卡的层级。颜色只取 tokens.css 的变量，这里只补 shell.css 未覆盖的
+   交互与结构：hover/focus-within 显示、触屏常驻、复制反馈和工具卡状态/操作行。 */
+
+/* 用户气泡在宽窗口里不再无限拉长；小窗保留足够行宽，长句子仍贴着左右边收拢。 */
+.msg-user-wrap {
+  max-width: min(78%, 560px);
+}
+
+/* 已接受、尚未进入聊天记录的消息：先按用户消息显示，等 core 写入后换成正式条目。 */
+.msg-user-wrap[data-pending='true'] .msg-user {
+  opacity: 0.72;
+}
+
+/* 助手正文与紧随其后的工具时间线之间只加一条发丝线，避免整段对话被卡片切开。 */
+.assistant-block + .activity-group,
+.assistant-block + .real-tool-wrap {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+/* 消息操作条：默认收起，hover 或键盘 focus 时出现；触屏没有 hover，直接常驻。 */
+.message-action-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.message-action {
+  white-space: nowrap;
+}
+
+.msg-user-wrap:focus-within .message-action,
+.assistant-block:focus-within .message-action,
+.real-tool-wrap:focus-within .message-action,
+.real-turn:hover .message-action,
+.real-turn:focus-within .message-action {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.message-action:focus-visible,
+.tool-action:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  color: var(--text-2);
+}
+
+.message-action[data-copied='true'],
+.tool-action[data-copied='true'] {
+  color: var(--ok);
+}
+
+.message-action[data-failed='true'],
+.tool-action[data-failed='true'] {
+  color: var(--danger);
+}
+
+@media (hover: none) {
+  .message-action {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* 失败轮的“重试”不依赖 hover：失败本来就需要显眼，禁用时说明没有可用的重试记录。 */
+.real-turn {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.real-turn-failed .message-action {
+  opacity: 1;
+  pointer-events: auto;
+  color: var(--danger);
+}
+
+.real-turn-failed .message-action:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
+/* 工具卡标题：行为、目标、状态/耗时在同一行；目标过长时截断，避免撑宽聊天列。 */
+.real-tool-wrap .real-tool {
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  font: inherit;
+  font-family: var(--font);
+  text-align: left;
+}
+
+/* 有输出的工具行本身就是展开/收起按钮；没有输出时保持普通一行。 */
+.real-tool-wrap button.real-tool {
+  appearance: none;
+  cursor: pointer;
+}
+
+.real-tool-wrap button.real-tool:hover {
+  background: var(--fill-2);
+}
+
+.real-tool-wrap button.real-tool:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.real-tool .tool-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.real-tool .tool-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.real-tool .tool-meta .tool-duration,
+.real-tool .tool-meta .tool-running {
+  margin-left: 0;
+}
+
+.tool-expand {
+  flex: none;
+  color: var(--text-3);
+  transition: transform 140ms ease;
+}
+
+.real-tool[aria-expanded='true'] .tool-expand {
+  transform: rotate(180deg);
+}
+
+/* 工具类型各留语义色：搜索、浏览器用信息蓝，文件变更用完成绿，预览用强调色；
+   MCP 和命令保持中性，不把所有工具图标统一染成一种颜色。 */
+.tool-kind-command .real-tool > svg:first-child {
+  color: var(--text-2);
+}
+
+.tool-kind-search .real-tool > svg:first-child,
+.tool-kind-browser .real-tool > svg:first-child {
+  color: var(--info);
+}
+
+.tool-kind-edit .real-tool > svg:first-child {
+  color: var(--ok);
+}
+
+.tool-kind-preview .real-tool > svg:first-child {
+  color: var(--accent);
+}
+
+.tool-kind-mcp .real-tool > svg:first-child {
+  color: var(--text-2);
+}
+
+/* 输出只在标题行展开后渲染；头部保留类型名称和行数，正文沿用 shell 的滚动代码块。 */
+.tool-output-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.tool-output-head .tool-output-lines {
+  margin-left: auto;
+}
+
+/* 输出默认收起；展开后先给操作行，再给正文。 */
+.tool-output-lines {
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.tool-output-tools,
+.tool-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-output-tools {
+  margin-top: 6px;
+}
+
+.tool-recovery {
+  padding-top: 2px;
+}
+
+.tool-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-3);
+  padding: 2px 7px;
+  font-size: 10px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.tool-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-2);
+}
+
+.tool-action:disabled {
+  cursor: not-allowed;
+  color: var(--text-3);
+  opacity: 0.7;
+}
+
+/* 失败状态只在标题行左侧留一条危险色轨道，输出正文仍保持可读；提高选择器权重，
+   避免被 chrome.css 的 .tool-failed .real-tool 边框覆盖。 */
+.real-tool-wrap.tool-failed > .real-tool {
+  border-left: 2px solid var(--danger);
+  padding-left: 8px;
+  border-radius: 2px 5px 5px 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-action,
+  .tool-action {
+    transition: none;
+  }
+}
+
+/* 每轮页脚：像仪表读数，默认可见，不靠 hover 才告知状态。 */
+.turn-meta {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.real-turn .turn-copy {
+  opacity: 1;
+  pointer-events: auto;
+  padding: 1px 4px;
+}
+.real-turn .turn-copy:hover { color: var(--text); }
+
+/* Agent 交接弹窗与统一确认框同一套尺寸、边线和浮层节奏，不再各用一套圆角与阴影。 */
+.agent-handoff-backdrop {
+  z-index: 220;
+  padding: 24px;
+  background: rgb(0 0 0 / 32%);
+  backdrop-filter: blur(2px);
+}
+
+.agent-handoff {
+  width: min(440px, 100%);
+  max-height: calc(100vh - 48px);
+  gap: 18px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+
+.agent-handoff:focus {
+  outline: none;
+}
+
+.agent-handoff-head h2 {
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+
+.agent-handoff-head p {
+  font-size: 12.5px;
+}
+
+.agent-handoff-actions {
+  padding-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.agent-handoff-note textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* 窄窗与确认框一致：按钮铺满一行，弹窗不贴边。 */
+@media (max-width: 520px) {
+  .agent-handoff-backdrop {
+    padding: 16px;
+  }
+
+  .agent-handoff {
+    width: 100%;
+    padding: 16px;
+  }
+
+  .agent-handoff-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* 用户消息里的图片：缩略图排在文字上方，点击仍由 AttachmentImage 放大。 */
+/* 对齐 Orca 1.4.259：发送后的图片是 80px 方块缩略图，点击再放大。 */
+.msg-user-images {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px;
+  max-width: 100%; margin-bottom: 6px;
+}
+.msg-user-images .shot-open { display: block; border-radius: 6px; overflow: hidden; }
+.msg-user-image {
+  display: block; width: 80px; height: 80px; max-width: 80px; max-height: 80px;
+  object-fit: cover; border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+}
+
+/* 图片跟文字在同一个消息框内，按 Orca 的 80px 方块排列。 */
+.msg-user .msg-user-images { justify-content: flex-start; margin-bottom: 6px; }
+.msg-user-text { white-space: pre-wrap; }
+
+/* 聊天查找：命中来自 ChatItem 数据，正文高亮用 CSS Custom Highlight；
+   折叠的工具输出和计划详情在跳转时先展开，再滚动到对应位置。 */
+.chat-find {
+  flex: none;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.chat-find-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.chat-find-bar > svg:first-child {
+  flex: none;
+  color: var(--text-3);
+}
+
+.chat-find-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.chat-find-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.chat-find-count {
+  flex: none;
+  min-width: 48px;
+  text-align: right;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-find-previous svg { transform: rotate(180deg); }
+.chat-find-close svg { transform: rotate(45deg); }
+
+::highlight(chat-find-all) {
+  background: color-mix(in srgb, var(--warn) 30%, transparent);
+  color: var(--text);
+}
+
+::highlight(chat-find-current) {
+  background: color-mix(in srgb, var(--warn) 70%, var(--surface));
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* 首个回复到达前先占一行，让聊天不再是空白；占位在聊天列内，不影响输入框位置。 */
+.pending-reply {
+  gap: 10px;
+}
+
+.pending-reply-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.pending-reply-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.pending-reply-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-3);
+  animation: pending-reply-dot 1.2s infinite ease-in-out;
+}
+
+.pending-reply-dots i:nth-child(2) { animation-delay: 0.15s; }
+.pending-reply-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+.pending-reply-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pending-reply-skeleton span {
+  position: relative;
+  width: min(440px, 100%);
+  height: 8px;
+  border-radius: 999px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.pending-reply-skeleton span:last-child {
+  width: min(280px, 70%);
+}
+
+.pending-reply-skeleton span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 70%, transparent), transparent);
+  animation: pending-reply-shimmer 1.4s infinite;
+}
+
+@keyframes pending-reply-dot {
+  0%, 80%, 100% { opacity: 0.35; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes pending-reply-shimmer {
+  100% { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pending-reply-dots i,
+  .pending-reply-skeleton span::after {
+    animation: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .chat-find {
+    padding: 8px 16px;
+  }
+}
+

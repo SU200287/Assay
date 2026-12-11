@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { agentDescriptor, type AgentCall, type DelegationTarget } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { AgentCompare } from './AgentCompare'
+import { OrchestrationBoard } from './OrchestrationBoard'
 
 const stateLabel: Record<string, string> = {
   queued: '排队',
@@ -26,6 +28,10 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
   const [instruction, setInstruction] = useState('')
   const [dispatching, setDispatching] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [intervening, setIntervening] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const [broadcast, setBroadcast] = useState(false)
+  const [view, setView] = useState<'list' | 'compare' | 'orchestration'>('list')
 
   useEffect(() => {
     if (!rpc) return
@@ -69,11 +75,18 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
     setDispatching(true)
     setError(null)
     try {
-      const call = target.profileId
-        ? await rpc.call('agentCalls.dispatch', { id: conversationId, profileId: target.profileId, instruction: body })
-        : await rpc.call('agentCalls.dispatch', { id: conversationId, agent: target.agent, instruction: body })
-      setCalls((calls) => [call, ...calls.filter((each) => each.id !== call.id)])
+      const chosen = broadcast ? targets : [target]
+      const calls = await Promise.all(
+        chosen.map((each) =>
+          each.profileId
+            ? rpc.call('agentCalls.dispatch', { id: conversationId, profileId: each.profileId, instruction: body })
+            : rpc.call('agentCalls.dispatch', { id: conversationId, agent: each.agent, instruction: body })
+        )
+      )
+      setCalls((current) => [...calls, ...current.filter((each) => !calls.some((call) => call.id === each.id))])
       setInstruction('')
+      // 广播的目标就是横向比较，委派成功后直接切到对比视图；单个委派仍留在列表。
+      if (broadcast) setView('compare')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -91,8 +104,77 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
     if (next) setCalls((calls) => calls.map((each) => (each.id === next.id ? next : each)))
   }
 
+  const steer = async (call: AgentCall) => {
+    if (!rpc || !note.trim()) return
+    setError(null)
+    try {
+      await rpc.call('agentCalls.steer', { id: conversationId, callId: call.id, text: note.trim() })
+      setNote('')
+      setIntervening(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const redirect = async (call: AgentCall) => {
+    if (!rpc || !note.trim()) return
+    setError(null)
+    try {
+      const next = await rpc.call('agentCalls.redirect', { id: conversationId, callId: call.id, note: note.trim() })
+      setCalls((calls) => calls.map((each) => (each.id === next.id ? next : each)))
+      setNote('')
+      setIntervening(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
+  const resume = async (call: AgentCall) => {
+    if (!rpc) return
+    setError(null)
+    try {
+      const next = await rpc.call('agentCalls.resume', {
+        id: conversationId,
+        callId: call.id,
+        ...(note.trim() ? { note: note.trim() } : {})
+      })
+      setCalls((calls) => calls.map((each) => (each.id === next.id ? next : each)))
+      setNote('')
+      setIntervening(null)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    }
+  }
+
   return (
     <div className="real-agents">
+      {/* 列表保留逐条干预；对比把同一指令的多份结果并排；编排按父会话→子 Agent 展示 worker 树。 */}
+      <div className="agent-view-toggle" role="group" aria-label="子 Agent 视图">
+        <button
+          type="button"
+          aria-pressed={view === 'list'}
+          className={view === 'list' ? 'agent-view-tab active' : 'agent-view-tab'}
+          onClick={() => setView('list')}
+        >
+          列表
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'compare'}
+          className={view === 'compare' ? 'agent-view-tab active' : 'agent-view-tab'}
+          onClick={() => setView('compare')}
+        >
+          对比
+        </button>
+        <button
+          type="button"
+          aria-pressed={view === 'orchestration'}
+          className={view === 'orchestration' ? 'agent-view-tab active' : 'agent-view-tab'}
+          onClick={() => setView('orchestration')}
+        >
+          编排
+        </button>
+      </div>
       {error ? <div className="note real-error">{error}</div> : null}
       <div className="agent-dispatch">
         <select
@@ -111,6 +193,10 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
             <option value="0">没有可委派的 Agent</option>
           )}
         </select>
+        <label className="agent-broadcast">
+          <input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />
+          同一指令同时发给全部可用 Agent，便于对比
+        </label>
         <textarea
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
@@ -124,10 +210,14 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
           disabled={dispatching || !targets.length || !instruction.trim()}
           onClick={() => void dispatch()}
         >
-          委派
+          {broadcast ? `同时委派 ${targets.length}` : '委派'}
         </button>
       </div>
-      {calls.length === 0 ? (
+      {view === 'compare' ? (
+        <AgentCompare calls={calls} />
+      ) : view === 'orchestration' ? (
+        <OrchestrationBoard conversationId={conversationId} />
+      ) : calls.length === 0 ? (
         <div className="note">这个会话还没有委派子任务。Agent 调用子 Agent 后，进度和结果会出现在这里。</div>
       ) : (
         calls.map((call) => {
@@ -148,12 +238,62 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
                 <span className="agent-call-agent">{agentDescriptor(call.profile.agent).label}</span>
                 <span className="agent-call-state">{stateLabel[call.state] ?? call.state}</span>
                 {live ? (
-                  <button type="button" className="tool-btn agent-call-cancel" onClick={() => void cancel(call)}>
-                    停止
+                  <>
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => {
+                        setIntervening(intervening === call.id ? null : call.id)
+                        setNote('')
+                      }}
+                    >
+                      干预
+                    </button>
+                    <button type="button" className="tool-btn agent-call-cancel" onClick={() => void cancel(call)}>
+                      停止
+                    </button>
+                  </>
+                ) : call.state === 'failed' || call.state === 'cancelled' ? (
+                  <button
+                    type="button"
+                    className="tool-btn"
+                    onClick={() => {
+                      setIntervening(intervening === call.id ? null : call.id)
+                      setNote('')
+                    }}
+                  >
+                    继续
                   </button>
                 ) : null}
               </div>
               <p className="agent-call-instruction">{call.instruction}</p>
+              {intervening === call.id ? (
+                <div className="agent-call-intervene">
+                  <textarea
+                    value={note}
+                    onChange={(event) => setNote(event.target.value)}
+                    rows={2}
+                    placeholder={live ? '补充要求，或改成新的方向' : '继续时的说明，可选'}
+                    aria-label="子 Agent 干预内容"
+                  />
+                  <div className="agent-call-intervene-actions">
+                    {live ? (
+                      <>
+                        <button type="button" className="btn small" disabled={!note.trim()} onClick={() => void steer(call)}>
+                          补充要求
+                        </button>
+                        <button type="button" className="btn small" disabled={!note.trim()} onClick={() => void redirect(call)}>
+                          转向
+                        </button>
+                      </>
+                    ) : (
+                      <button type="button" className="btn small primary" onClick={() => void resume(call)}>
+                        继续执行
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
               {call.waiting ? <div className="note">{waitingLabel[call.waiting] ?? call.waiting}</div> : null}
               {call.result ? <pre className="agent-call-result">{call.result}</pre> : null}
               {call.error ? <div className="note real-error">{call.error}</div> : null}

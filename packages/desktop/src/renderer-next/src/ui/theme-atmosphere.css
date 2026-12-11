@@ -1,0 +1,589 @@
+/*
+ * 氛围层：在语义令牌之上补画布质感、表面层级和控件细节。
+ * 只负责观感，不改布局、尺寸、DOM 或交互；所有颜色仍来自 tokens.css。
+ * 选择器都带 body / 容器前缀，确保在组件样式之后仍能生效（本文件在 shell.css 顶部导入）。
+ */
+
+/* ---------- 画布：中性灰 + 极淡网格 + 两处柔和光晕 ---------- */
+html body {
+  background: var(--bg);
+  font-feature-settings: 'kern' 1, 'liga' 1;
+  letter-spacing: 0.004em;
+  text-rendering: optimizeLegibility;
+}
+
+html body ::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--text);
+}
+
+body .frame {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(62% 46% at 6% -10%, color-mix(in srgb, var(--text) 3%, transparent), transparent 62%),
+    radial-gradient(52% 42% at 102% 0%, color-mix(in srgb, var(--text) 3%, transparent), transparent 66%),
+    linear-gradient(to right, color-mix(in srgb, var(--text) 3%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--text) 3%, transparent) 1px, transparent 1px);
+  background-size: auto, auto, 34px 34px, 34px 34px;
+}
+
+/* 侧栏半透明，让画布和网格透出一点；主区铺实表面，右栏再抬一层。 */
+body .sidebar {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 72%, transparent));
+  border-right-color: color-mix(in srgb, var(--border) 78%, transparent);
+}
+
+body .main {
+  background:
+    radial-gradient(84% 36% at 50% 0%, color-mix(in srgb, var(--text) 2.5%, transparent), transparent 74%),
+    var(--surface);
+}
+
+body .dock {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-left-color: var(--border);
+}
+
+body .status-bar {
+  background: color-mix(in srgb, var(--surface) 82%, var(--bg));
+  border-top-color: color-mix(in srgb, var(--border) 88%, transparent);
+}
+
+body .thread-head,
+body .chapter-bar {
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+body .dock-tabs {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+}
+
+/* ---------- 表面层级：三类卡片共用发丝边 + 一档轻阴影 ---------- */
+body :is(
+  .run,
+  .step-card,
+  .ask-card,
+  .plan-card,
+  .evidence,
+  .turn-evidence,
+  .agent-dispatch,
+  .todos-card,
+  .notice-card,
+  .preview-card,
+  .real-stat,
+  .real-file,
+  .real-check,
+  .agent-call,
+  .browser-card,
+  .pr-card,
+  .worktree-row,
+  .port-row,
+  .record,
+  .draft-no-project
+) {
+  border-color: color-mix(in srgb, var(--border) 88%, transparent);
+  box-shadow: var(--shadow-xs);
+}
+
+body .dock-polished :is(
+  .real-stat,
+  .real-file,
+  .real-check,
+  .agent-call,
+  .browser-card,
+  .pr-card,
+  .worktree-row,
+  .port-row,
+  .record,
+  .todos-card,
+  .notice-card,
+  .preview-card,
+  .turn-evidence
+) {
+  border-color: color-mix(in srgb, var(--border) 86%, transparent);
+  box-shadow: var(--shadow-xs);
+}
+
+body .dock-polished :is(.dock-section, .check-history) {
+  border-color: color-mix(in srgb, var(--border) 88%, transparent);
+  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface-sunken) 34%, var(--surface)));
+  box-shadow: var(--shadow-xs);
+}
+
+/* 右栏的“本轮的改动/检查”是一格数字表：用发丝网格分开，整体仍是一张卡片。 */
+body .dock-polished .facts {
+  border-color: var(--border-2);
+  background: var(--border-2);
+  box-shadow: var(--shadow-xs);
+}
+
+body .dock-polished .fact {
+  background: var(--surface-raised);
+}
+
+/* ---------- 按钮：静止时像一块薄片，悬停才抬起来 ---------- */
+body .btn {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+body .btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+body .btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+body .btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body .btn.ghost:hover {
+  background: var(--fill);
+}
+
+body .btn.primary {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--text));
+  color: var(--accent-text);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 18%),
+    0 1px 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+body .btn.primary:hover {
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 22%),
+    0 3px 10px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+body .btn[disabled],
+body .btn:disabled {
+  box-shadow: none;
+  transform: none;
+}
+
+body .icon-btn {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: color-mix(in srgb, var(--border-2) 86%, transparent);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+body .icon-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+body .icon-btn.tiny {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body .tool-btn,
+body .select-chip,
+body .composer-chip,
+body .message-action,
+body .chapter-link,
+body .activity-group-head {
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .new-chat {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+body .new-chat:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+/* ---------- 侧栏：选中行是一张轻卡片，不是一条描边 ---------- */
+body .sidebar .search {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 32%, transparent);
+}
+
+body .sidebar .search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow-xs);
+}
+
+body .sidebar .chat-item:hover,
+body .sidebar .project-row:hover,
+body .sidebar .task-row:hover {
+  background: var(--fill);
+}
+
+body .sidebar .chat-item[aria-current='true'] {
+  background: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent), var(--shadow-xs);
+}
+
+body .sidebar .chat-item[aria-current='true'] .chat-title {
+  font-weight: 600;
+}
+
+body .sidebar .side-empty {
+  border-color: color-mix(in srgb, var(--border-2) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 56%, transparent);
+}
+
+/* ---------- Chip、tab、菜单：发丝边和浮层阴影保持同一套 ---------- */
+body .chip {
+  background: var(--surface-raised);
+  border-color: color-mix(in srgb, var(--border-2) 84%, transparent);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .chip:hover {
+  border-color: var(--border-strong);
+}
+
+body .chip.accent,
+body .chip.ok,
+body .chip.state-ok,
+body .chip.state-run,
+body .chip.state-wait {
+  box-shadow: none;
+  border-color: transparent;
+}
+
+body .dock-tab {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .dock-tab[aria-selected='true'] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-2), var(--shadow-xs);
+}
+
+body :is(.chat-menu, .head-menu, .select-menu, .composer-picker, .composer-menu, .project-menu) {
+  background: color-mix(in srgb, var(--surface-raised) 96%, transparent);
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(18px) saturate(1.08);
+}
+
+body :is(.chat-menu, .head-menu, .select-menu, .composer-picker, .composer-menu) button:hover,
+body .select-menu-option:hover,
+body .composer-picker-item:hover,
+body .composer-menu-item:hover {
+  background: var(--fill);
+}
+
+body kbd {
+  background: var(--surface-raised);
+  border-color: var(--border-2);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+}
+
+/* ---------- 会话：输入框外壳与用户气泡 ---------- */
+body .composer {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: var(--border-2);
+  box-shadow: var(--shadow), inset 0 1px 0 color-mix(in srgb, #ffffff 40%, transparent);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+body .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
+  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow);
+}
+
+body .draft-composer {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-float), inset 0 1px 0 color-mix(in srgb, #ffffff 40%, transparent);
+}
+
+body .draft-composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
+  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow-float);
+}
+
+/* 用户气泡的颜色和边由 tokens 的 --user-bubble 决定，这里不再盖一层灰渐变。 */
+
+body .project-choice {
+  background: var(--surface);
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .project-choice:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+body .project-choice[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  box-shadow: none;
+}
+
+/* ---------- 欢迎页：保留两栏骨架，光晕收敛到暖色相 ---------- */
+body .welcome {
+  background:
+    radial-gradient(76% 58% at 10% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%),
+    radial-gradient(58% 48% at 100% 0%, color-mix(in srgb, var(--text) 3%, transparent), transparent 66%),
+    linear-gradient(180deg, var(--surface-raised) 0%, var(--bg) 100%);
+}
+
+body .welcome::before {
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--text) 2.6%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--text) 2.6%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+  opacity: 0.5;
+  mask-image: radial-gradient(120% 82% at 22% 0%, #000 0%, transparent 72%);
+}
+
+body .welcome-card {
+  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  border-color: var(--border-2);
+  box-shadow: var(--shadow);
+}
+
+body .welcome-project {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .welcome-project:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+body .welcome-mark,
+body .thread-empty-mark {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 24%),
+    0 2px 8px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+/* ---------- 设置：浮层、导航和卡片形成三层 ---------- */
+body .settings-redesign-overlay {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+  backdrop-filter: blur(10px) saturate(1.04);
+}
+
+body .settings-redesign {
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  border-color: var(--border-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+body .settings-redesign .sr-topbar {
+  background: color-mix(in srgb, var(--surface-raised) 92%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border) 86%, transparent);
+}
+
+body .settings-redesign .sr-nav {
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  border-right-color: color-mix(in srgb, var(--border) 86%, transparent);
+}
+
+body .settings-redesign .sr-nav-item {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+body .settings-redesign .sr-nav-item:hover {
+  background: var(--fill);
+}
+
+body .settings-redesign .sr-nav-item[aria-current='page'] {
+  background: var(--accent-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+body .settings-redesign .sr-card {
+  background: var(--surface-raised);
+  border-color: color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+
+body .settings-redesign .sr-inset {
+  background: color-mix(in srgb, var(--surface-sunken) 62%, var(--surface));
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+body .settings-redesign .sr-theme-option {
+  background: var(--surface-raised);
+  border-color: var(--border-2);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .settings-redesign .sr-theme-option:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+body .settings-redesign .sr-theme-option[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+body .settings-redesign .sr-search input {
+  background: var(--surface);
+  border-color: var(--border-2);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+body .settings-redesign .sr-switch-knob {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+}
+
+/* ---------- 右栏空态：和卡片同一套边线，但更安静 ---------- */
+body .dock-polished :is(.dock-empty, .dock-state, .browser-empty) {
+  border-color: color-mix(in srgb, var(--border-2) 78%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 62%, var(--surface-sunken)), var(--surface));
+}
+
+body .thread-empty-prompt {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-xs);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+body .thread-empty-prompt:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow);
+}
+
+/* ---------- 排版：标题收紧，数字对齐，小标签保持安静 ---------- */
+body .thread-head h1,
+body .sr-content-head h2,
+body .thread-empty h2,
+body .accept-title,
+body .plan-title {
+  letter-spacing: -0.018em;
+  font-weight: 600;
+}
+
+body .draft-kicker,
+body .section-label,
+body .sr-subheading {
+  letter-spacing: 0.06em;
+}
+
+body .mono,
+body code,
+body kbd,
+body .run-stats,
+body .run-time,
+body .real-stat b,
+body .welcome-facts b,
+body .fact .v,
+body .sr-mono,
+body .status-meter,
+body .todo-progress,
+body .todos-progress {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 细滚动条：只在内容区出现，和纸面保持低对比。 */
+body :is(.thread-scroll, .dock-body, .sr-content, .side-scroll) {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-3) 46%, transparent) transparent;
+}
+
+body :is(.thread-scroll, .dock-body, .sr-content, .side-scroll)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+body :is(.thread-scroll, .dock-body, .sr-content, .side-scroll)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-3) 46%, transparent);
+  background-clip: padding-box;
+}
+
+body :is(.thread-scroll, .dock-body, .sr-content, .side-scroll)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 减少动态效果：只保留颜色变化，不移动控件 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  body .btn,
+  body .btn:hover,
+  body .btn:active,
+  body .icon-btn,
+  body .new-chat,
+  body .chip,
+  body .dock-tab,
+  body .project-choice,
+  body .welcome-project,
+  body .thread-empty-prompt,
+  body .settings-redesign .sr-theme-option,
+  body .settings-redesign .sr-nav-item,
+  body .composer {
+    transition: none;
+    transform: none;
+  }
+}

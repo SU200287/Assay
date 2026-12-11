@@ -1,0 +1,315 @@
+/* The PR review view: provider threads, real diff rows for inline drafts, and the one submit
+   action. Colours and shapes come from ui/tokens.css so both themes keep the dock's hierarchy. */
+.pr-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pr-review-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pr-review-heading {
+  min-width: 0;
+}
+
+.pr-review-subtitle {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-review-state {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 7px 9px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.pr-review-state.failed {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.pr-review-unsupported {
+  border-left: 2px solid var(--warn);
+  padding-left: 7px;
+}
+
+.pr-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  min-width: 0;
+}
+
+.pr-review-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pr-review-count {
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-3);
+  padding: 0 6px;
+  font-size: 9.5px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.pr-review-threads,
+.pr-review-comments,
+.pr-review-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pr-review-thread {
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 7px 8px;
+  min-width: 0;
+}
+
+.pr-review-thread.resolved {
+  border-left-color: var(--ok);
+  opacity: 0.86;
+}
+
+.pr-review-thread-head,
+.pr-review-comment-head,
+.pr-review-draft-head,
+.pr-review-compose-head,
+.pr-review-submit-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pr-review-anchor {
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  padding: 0;
+  font-size: 10px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pr-review-anchor:hover {
+  text-decoration: underline;
+}
+
+.pr-review-resolved {
+  border-radius: var(--radius-pill);
+  padding: 0 6px;
+  font-size: 9.5px;
+}
+
+.pr-review-resolved.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.pr-review-resolved.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.pr-review-comment {
+  border-top: 1px dashed var(--border);
+  padding-top: 5px;
+  min-width: 0;
+}
+
+.pr-review-comment:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.pr-review-comment-head {
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.pr-review-comment-head a {
+  color: var(--info);
+  text-decoration: none;
+}
+
+.pr-review-comment-head a:hover {
+  text-decoration: underline;
+}
+
+.pr-review-author {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.pr-review-body {
+  margin: 3px 0 0;
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pr-review-reply,
+.pr-review-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.pr-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.pr-review-file-select {
+  width: 100%;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 10px;
+  padding: 3px 5px;
+}
+
+.pr-review-file {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.pr-review-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 6px;
+  border-left: 2px solid transparent;
+}
+
+.pr-review-line.addition {
+  background: var(--diff-add);
+  border-left-color: var(--diff-add-line);
+}
+
+.pr-review-line.deletion {
+  background: var(--diff-del);
+  border-left-color: var(--diff-del-line);
+}
+
+.pr-review-line-no {
+  flex: none;
+  width: 38px;
+  color: var(--text-3);
+  text-align: right;
+  user-select: none;
+}
+
+.pr-review-line-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pr-review-line-add {
+  flex: none;
+  opacity: 0.35;
+}
+
+.pr-review-line:hover .pr-review-line-add,
+.pr-review-line-add:focus-visible {
+  opacity: 1;
+}
+
+.pr-review-draft {
+  border: 1px dashed var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 6px 8px;
+  min-width: 0;
+}
+
+.pr-review-draft.stale {
+  border-color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.pr-review-verdicts {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.pr-review-verdicts button {
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-3);
+  padding: 2px 9px;
+  font-size: 10px;
+}
+
+.pr-review-verdicts button.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.pr-review-verdicts button:disabled {
+  opacity: 0.6;
+}
+
+.pr-review-submit-row {
+  justify-content: space-between;
+}
+
+@media (max-width: 640px) {
+  .pr-review-file {
+    max-height: 220px;
+  }
+}

@@ -2,6 +2,7 @@ import type { Locator, Page } from 'playwright-core'
 import { BROWSER_VIEWPORT, MAX_BROWSER_UPLOAD_BYTES, type browserActions, type BrowserViewport } from '@antumi/protocol'
 import type { BrowserHostParsedParams } from '@antumi/protocol/node'
 import type { z } from 'zod'
+import { cursorPhaseForAction, pointFromBox, type AgentCursorSink } from './agent-cursor'
 import { blockedMessage, elementFailure } from './element-failure'
 import { HostError } from './host-error'
 
@@ -61,22 +62,32 @@ async function withElement<T>(ref: string, action: () => Promise<T>): Promise<T>
   }
 }
 
-export async function click(page: Page, params: Params<'click'>): Promise<void> {
-  await withElement(params.ref, () =>
-    refLocator(page, params.ref).click({
+// 把元素中心交给可见指针。取不到真实位置时什么都不画，不猜测坐标。
+async function pointOf(locator: Locator): Promise<{ x: number; y: number } | null> {
+  return pointFromBox(await locator.boundingBox({ timeout: ACTION_TIMEOUT_MS }).catch(() => null))
+}
+
+export async function click(page: Page, params: Params<'click'>, cursor?: AgentCursorSink): Promise<void> {
+  await withElement(params.ref, async () => {
+    const locator = refLocator(page, params.ref)
+    const point = await pointOf(locator)
+    if (point) cursor?.({ phase: cursorPhaseForAction('click'), ...point })
+    await locator.click({
       button: params.button,
       clickCount: params.double ? 2 : 1,
       modifiers: params.modifiers,
       timeout: ACTION_TIMEOUT_MS
     })
-  )
+  })
 }
 
-export async function upload(page: Page, params: Omit<BrowserHostParsedParams<'upload'>, 'tabId'>): Promise<void> {
+export async function upload(page: Page, params: Omit<BrowserHostParsedParams<'upload'>, 'tabId'>, cursor?: AgentCursorSink): Promise<void> {
   const files = params.files.map((file) => ({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.data, 'base64') }))
   if (files.reduce((total, file) => total + file.buffer.length, 0) > MAX_BROWSER_UPLOAD_BYTES) throw new HostError('browser-upload-too-large', '每次上传文件总大小不能超过 20 MiB')
   await withElement(params.ref, async () => {
     const locator = refLocator(page, params.ref)
+    const point = await pointOf(locator)
+    if (point) cursor?.({ phase: cursorPhaseForAction('upload'), ...point })
     const input = await locator.evaluate((element) => element.tagName === 'INPUT' && element.getAttribute('type')?.toLowerCase() === 'file', undefined, { timeout: ACTION_TIMEOUT_MS })
     if (input) await locator.setInputFiles(files, { timeout: ACTION_TIMEOUT_MS })
     else {
@@ -86,9 +97,11 @@ export async function upload(page: Page, params: Omit<BrowserHostParsedParams<'u
   })
 }
 
-export async function type(page: Page, params: Params<'type'>): Promise<void> {
+export async function type(page: Page, params: Params<'type'>, cursor?: AgentCursorSink): Promise<void> {
   await withElement(params.ref, async () => {
     const locator = refLocator(page, params.ref)
+    const point = await pointOf(locator)
+    if (point) cursor?.({ phase: cursorPhaseForAction('type'), ...point })
     if (params.replace) {
       await locator.fill(params.text, { timeout: ACTION_TIMEOUT_MS })
     } else {
@@ -103,11 +116,16 @@ export async function press(page: Page, params: Params<'press'>): Promise<void> 
   await page.keyboard.press(params.key)
 }
 
-export async function hover(page: Page, params: Params<'hover'>): Promise<void> {
-  await withElement(params.ref, () => refLocator(page, params.ref).hover({ timeout: ACTION_TIMEOUT_MS }))
+export async function hover(page: Page, params: Params<'hover'>, cursor?: AgentCursorSink): Promise<void> {
+  await withElement(params.ref, async () => {
+    const locator = refLocator(page, params.ref)
+    const point = await pointOf(locator)
+    if (point) cursor?.({ phase: cursorPhaseForAction('hover'), ...point })
+    await locator.hover({ timeout: ACTION_TIMEOUT_MS })
+  })
 }
 
-export async function scroll(page: Page, params: Params<'scroll'>): Promise<void> {
+export async function scroll(page: Page, params: Params<'scroll'>, cursor?: AgentCursorSink): Promise<void> {
   const distance = (params.amount ?? 3) * SCROLL_STEP
   const deltas: Record<typeof params.direction, [number, number]> = {
     up: [0, -distance],
@@ -127,11 +145,33 @@ export async function scroll(page: Page, params: Params<'scroll'>): Promise<void
     if (box) at = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   }
   await page.mouse.move(at.x, at.y)
+  cursor?.({ phase: cursorPhaseForAction('scroll'), x: at.x, y: at.y })
   await page.mouse.wheel(deltaX, deltaY)
 }
 
-export async function select(page: Page, params: Params<'select'>): Promise<void> {
-  await withElement(params.ref, () => refLocator(page, params.ref).selectOption(params.values, { timeout: ACTION_TIMEOUT_MS }))
+export async function select(page: Page, params: Params<'select'>, cursor?: AgentCursorSink): Promise<void> {
+  await withElement(params.ref, async () => {
+    const locator = refLocator(page, params.ref)
+    const point = await pointOf(locator)
+    if (point) cursor?.({ phase: cursorPhaseForAction('select'), ...point })
+    await locator.selectOption(params.values, { timeout: ACTION_TIMEOUT_MS })
+  })
+}
+
+export async function drag(page: Page, params: Params<'drag'>, cursor?: AgentCursorSink): Promise<void> {
+  await withElement(params.fromRef, async () => {
+    const from = refLocator(page, params.fromRef)
+    const to = refLocator(page, params.toRef)
+    const start = await pointOf(from)
+    const end = await pointOf(to)
+    if (start) cursor?.({ phase: cursorPhaseForAction('drag'), ...start })
+    if (end) cursor?.({ phase: cursorPhaseForAction('drag'), ...end })
+    await from.dragTo(to, { timeout: ACTION_TIMEOUT_MS })
+  })
+}
+
+export async function evaluate(page: Page, params: Params<'evaluate'>): Promise<unknown> {
+  return await page.evaluate(params.script)
 }
 
 export async function wait(page: Page, params: Params<'wait'>): Promise<void> {

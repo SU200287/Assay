@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import { AGENT_KINDS } from '@antumi/protocol'
 import { pickProjectFolder, useCore } from '../core/core'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
+import { AgentMark } from '../ui/AgentMark'
+import { OnboardingChecklist } from './OnboardingChecklist'
+import { openSettingsAt } from './settings-deeplink'
+import { useOnboardingState } from './onboarding-store'
 import './welcome.css'
 
 function nameOf(path: string): string {
@@ -14,13 +17,41 @@ export function Welcome() {
   const recent = useCore((state) => state.recentProjects)
   const conversations = useCore((state) => state.conversations)
   const rememberProject = useCore((state) => state.rememberProject)
-  const openDraft = useShell((state) => state.openDraft)
-  const setDraftProject = useShell((state) => state.setDraftProject)
+  const createDeferred = useCore((state) => state.createDeferred)
+  const select = useCore((state) => state.select)
+  const openChat = useShell((state) => state.openChat)
   const notify = useShell((state) => state.notify)
+  const onboardingActive = useOnboardingState().status === 'active'
   const [picking, setPicking] = useState(false)
 
   const running = conversations.filter((conversation) => conversation.starting || conversation.chat?.turn === 'running').length
   const waiting = conversations.filter((conversation) => conversation.chat?.turn === 'awaiting').length
+  const recentChats = conversations.slice(0, 5)
+  const openConversation = (id: string) => {
+    openChat(id)
+    void select(id)
+  }
+  const chatState = (conversation: (typeof conversations)[number]): string => {
+    if (conversation.starting || conversation.chat?.turn === 'running') return '执行中'
+    if (conversation.chat?.turn === 'awaiting') return '等你回答'
+    if (conversation.lastTurn?.state === 'failed') return '本轮失败'
+    if (conversation.lastTurn?.state === 'interrupted') return '已停止'
+    if (conversation.lastTurn?.state === 'completed') return '已完成'
+    return '空闲'
+  }
+
+  const startIn = async (path: string) => {
+    if (picking) return
+    setPicking(true)
+    try {
+      const id = await createDeferred([path], { agent: 'claude' })
+      openChat(id)
+    } catch (error) {
+      notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setPicking(false)
+    }
+  }
 
   const openProject = async () => {
     if (picking) return
@@ -29,18 +60,13 @@ export function Welcome() {
       const path = await pickProjectFolder()
       if (!path) return
       rememberProject(path)
-      setDraftProject(path)
-      openDraft()
+      const id = await createDeferred([path], { agent: 'claude' })
+      openChat(id)
     } catch (error) {
-      notify(`选择项目失败：${error instanceof Error ? error.message : String(error)}`)
+      notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setPicking(false)
     }
-  }
-
-  const startIn = (path: string) => {
-    setDraftProject(path)
-    openDraft()
   }
 
   return (
@@ -67,7 +93,17 @@ export function Welcome() {
               <Icon name="plus" size={13} />
               {picking ? '正在选择…' : '打开本地项目'}
             </button>
-            <button type="button" className="btn" onClick={openDraft}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                // A new session opens the conversation page; with no project yet, choose one first.
+                const first = recent[0]
+                if (status === 'connected' && first) void startIn(first)
+                else void openProject()
+              }}
+              disabled={picking}
+            >
               新聊天
             </button>
           </div>
@@ -82,7 +118,7 @@ export function Welcome() {
             {recent.length ? (
               <div className="welcome-projects">
                 {recent.slice(0, 5).map((path) => (
-                  <button type="button" className="welcome-project" key={path} title={path} onClick={() => startIn(path)}>
+                  <button type="button" className="welcome-project" key={path} title={path} onClick={() => void startIn(path)}>
                     <span className="welcome-project-icon">
                       <Icon name="folder" size={14} />
                     </span>
@@ -109,65 +145,81 @@ export function Welcome() {
         <aside className="welcome-aside">
           <div className="welcome-card">
             <div className="welcome-card-head">
-              <span>工作台</span>
-              <span className={`state-dot ${status === 'connected' ? 'ok' : status === 'error' ? 'bad' : ''}`} aria-hidden="true" />
+              <span>继续最近</span>
+              <span className="welcome-live">
+                {running ? `${running} 运行中` : waiting ? `${waiting} 等你` : `${conversations.length} 个会话`}
+              </span>
             </div>
-            <div className="welcome-facts">
-              <div>
-                <b>{status === 'connected' ? '已连接' : status === 'connecting' ? '连接中' : status === 'error' ? '连接失败' : '未连接'}</b>
-                <span>core</span>
+            {recentChats.length ? (
+              <div className="welcome-recent">
+                {recentChats.map((conversation) => (
+                  <button
+                    key={conversation.id}
+                    type="button"
+                    className="welcome-recent-row"
+                    onClick={() => openConversation(conversation.id)}
+                  >
+                    <span className="agent-avatar" data-agent={conversation.agent} aria-hidden="true">
+                      <AgentMark agent={conversation.agent} size={12} />
+                    </span>
+                    <span className="welcome-recent-text">
+                      <strong>{conversation.title}</strong>
+                      <small>
+                        {nameOf(conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath)} · {chatState(conversation)}
+                      </small>
+                    </span>
+                    <Icon name="chevron" size={11} className="welcome-project-go" />
+                  </button>
+                ))}
               </div>
-              <div>
-                <b>{AGENT_KINDS.length}</b>
-                <span>可选 Agent</span>
+            ) : (
+              <div className="welcome-empty">
+                <strong>还没有会话</strong>
+                <span>打开一个项目，第一轮会出现在这里。</span>
               </div>
-              <div>
-                <b>{running}</b>
-                <span>运行中</span>
-              </div>
-              <div>
-                <b className={waiting ? 'welcome-wait' : undefined}>{waiting}</b>
-                <span>等你处理</span>
-              </div>
-            </div>
+            )}
             <button
               type="button"
               className="btn ghost welcome-settings"
-              onClick={() => window.dispatchEvent(new Event('assay:open-settings'))}
+              onClick={() => openSettingsAt({ section: 'agent', anchor: 'settings-agent-cli' })}
             >
               <Icon name="gear" size={13} />
               检查 Agent 安装与登录
             </button>
           </div>
 
-          <div className="welcome-card">
-            <div className="welcome-card-head">
-              <span>第一次使用</span>
+          <OnboardingChecklist />
+
+          {!onboardingActive ? (
+            <div className="welcome-card">
+              <div className="welcome-card-head">
+                <span>第一次使用</span>
+              </div>
+              <ol className="welcome-steps">
+                <li>
+                  <span>1</span>
+                  <div>
+                    <strong>打开项目</strong>
+                    <small>选一个本地仓库，不需要先配置。</small>
+                  </div>
+                </li>
+                <li>
+                  <span>2</span>
+                  <div>
+                    <strong>让 Agent 自己验证</strong>
+                    <small>它会在共享浏览器里打开页面、复现问题、截图确认。</small>
+                  </div>
+                </li>
+                <li>
+                  <span>3</span>
+                  <div>
+                    <strong>验收这一轮</strong>
+                    <small>看过程证据，接受或退回，不用翻一长串日志。</small>
+                  </div>
+                </li>
+              </ol>
             </div>
-            <ol className="welcome-steps">
-              <li>
-                <span>1</span>
-                <div>
-                  <strong>打开项目</strong>
-                  <small>选一个本地仓库，不需要先配置。</small>
-                </div>
-              </li>
-              <li>
-                <span>2</span>
-                <div>
-                  <strong>让 Agent 自己验证</strong>
-                  <small>它会在共享浏览器里打开页面、复现问题、截图确认。</small>
-                </div>
-              </li>
-              <li>
-                <span>3</span>
-                <div>
-                  <strong>验收这一轮</strong>
-                  <small>看过程证据，接受或退回，不用翻一长串日志。</small>
-                </div>
-              </li>
-            </ol>
-          </div>
+          ) : null}
 
           <div className="welcome-note">
             <kbd>Ctrl</kbd> + <kbd>,</kbd> 随时打开设置 · <kbd>Ctrl</kbd> + <kbd>N</kbd> 新建聊天

@@ -1,0 +1,39 @@
+/* 会话正文性能预算（.perf-bench 的 1000 条 / 352 轮基准）：
+   首屏只挂载最新 6 轮，向上每次补 6 轮；初始 DOM 目标 < 5k 节点，首屏提交目标 < 800ms。
+   窗口里尚未滚到的 Markdown 用占位高度延迟解析，避免一次首屏解析整段长回复。 */
+
+.thread-chunk {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+/* 已挂载窗口之前还有旧轮次时的入口；同时作为补挂下一页的观察哨。 */
+.thread-window-more {
+  display: flex;
+  justify-content: center;
+  min-height: 24px;
+}
+
+/* 延迟解析的 Markdown：高度由内联 minHeight 保留，不画骨架，避免长会话滚动条跳动。 */
+.thread-lazy-markdown.is-deferred {
+  pointer-events: none;
+}
+
+/* 大 diff 分批渲染时，列表两端的进度与“再显示”入口。 */
+.diff-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.diff-more.top {
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}

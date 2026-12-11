@@ -1,0 +1,100 @@
+/* 设置里的插件管理区：已安装、推荐与手动安装共用一套紧凑的行布局。 */
+.plugins-panel { gap: 9px; }
+
+.plugins-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.plugins-tab {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-2);
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.plugins-tab:hover { background: var(--fill); color: var(--text); }
+.plugins-tab.active { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+
+.plugins-list,
+.plugins-market { display: flex; flex-direction: column; gap: 6px; }
+
+.plugins-row,
+.plugins-market-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 8px 10px;
+}
+
+.plugins-main,
+.plugins-market-main { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+
+.plugins-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.plugins-name strong { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugins-id { color: var(--text-3); font-size: 9.5px; }
+
+.plugins-meta { color: var(--text-3); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 插件声明的自绘页面：只列出标签，真正的页面由插件页面宿主打开。 */
+.plugins-pages { color: var(--text-3); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.plugins-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+.plugins-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: none;
+  max-width: 58%;
+}
+
+.plugins-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 10.5px; }
+
+.plugins-rollback { display: inline-flex; align-items: center; gap: 4px; }
+.plugins-rollback select,
+.plugins-form select {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  padding: 3px 5px;
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.plugins-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  padding: 6px 8px;
+}
+.plugins-confirm span { flex: 1; min-width: 160px; color: var(--text-2); font-size: 10.5px; line-height: 1.5; }
+
+.plugins-market-desc { color: var(--text-2); font-size: 10.5px; line-height: 1.5; }
+.plugins-market-desc.muted { color: var(--text-3); font-size: 10px; }
+.plugins-market-link { align-self: flex-start; color: var(--info); font-size: 10px; text-decoration: none; }
+.plugins-market-link:hover { text-decoration: underline; }
+
+.plugins-form { display: flex; flex-direction: column; gap: 6px; }
+.plugins-form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.plugins-form-row .real-input { flex: 1; min-width: 160px; }
+
+.plugins-hint { color: var(--text-3); font-size: 10px; line-height: 1.5; }
+.plugins-empty { color: var(--text-3); font-size: 11px; }
+.plugins-error { color: var(--danger); font-size: 10.5px; line-height: 1.5; word-break: break-word; }
+.plugins-status { color: var(--ok); font-size: 10.5px; line-height: 1.5; }
+
+@media (max-width: 620px) {
+  .plugins-row,
+  .plugins-market-row { flex-direction: column; }
+  .plugins-actions { max-width: none; width: 100%; justify-content: flex-start; }
+}

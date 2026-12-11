@@ -6,6 +6,13 @@ export type DockTab = 'turn' | 'accept' | 'files' | 'git' | 'check' | 'terminal'
 export type Theme = 'light' | 'dark' | null
 export type Answer = { question: string; answer: string; custom: boolean }
 
+// 通知的语气只影响图标和进度线颜色，不改变调用方传入的文案。
+export type ToastTone = 'info' | 'success' | 'error'
+// 动作由通知发起，例如“重试”；调用方负责动作本身的副作用。
+export type ToastAction = { label: string; run: () => void }
+export type ToastOptions = { tone?: ToastTone; action?: ToastAction }
+export type ToastMessage = { id: number; message: string; tone: ToastTone; action: ToastAction | null }
+
 const questionTitle = (key: string): string => questions.find((question) => question.key === key)?.title ?? key
 
 const storedTheme = (): Theme => {
@@ -22,9 +29,13 @@ type ShellState = {
   dockTab: DockTab
   activeChatId: string
   draft: boolean
+  // Opening the draft as a chat or a task; the task entry uses this.
+  draftMode: 'chat' | 'task'
   // The project the new-chat draft sends to. Shared so adding a folder in the sidebar selects it.
   draftProject: string
   theme: Theme
+  // The right panel's width in pixels. App clamps it to the window and remembers the clamped value.
+  dockWidth: number
   planApproved: boolean
   nextPlanVisible: boolean
   nextPlanApproved: boolean
@@ -38,14 +49,20 @@ type ShellState = {
   returnSent: boolean
   annotationSent: boolean
   committed: boolean
-  toast: string | null
+  boardOpen: boolean
+  composerSeed: { text: string; nonce: number } | null
+  // 所有待展示的通知；ToastHost 只同时挂载前三条，其余自然排队。
+  toasts: ToastMessage[]
   setView: (view: View) => void
   setDockTab: (tab: DockTab) => void
+  setBoardOpen: (open: boolean) => void
+  insertComposer: (text: string) => void
   openChat: (id: string) => void
-  openDraft: () => void
+  openDraft: (mode?: 'chat' | 'task') => void
   setDraftProject: (project: string) => void
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
+  setDockWidth: (width: number) => void
   answer: (key: string, value: string) => void
   answerCustom: (key: string, text: string) => void
   submitAsk: () => void
@@ -58,17 +75,23 @@ type ShellState = {
   sendAnnotation: () => void
   commit: () => void
   stop: () => void
-  notify: (message: string) => void
-  clearToast: () => void
+  // 保留原有的 notify(message) 调用；第二个参数仅用于语气和可选动作。
+  notify: (message: string, options?: ToastOptions) => void
+  dismissToast: (id: number) => void
 }
+
+// 通知 id 只在本次会话内保证唯一，React 用它做列表 key 和关闭定位。
+let nextToastId = 0
 
 export const useShell = create<ShellState>((set, get) => ({
   view: 'thread',
   dockTab: 'turn',
   activeChatId: 'export',
   draft: false,
+  draftMode: 'chat',
   draftProject: '报表服务',
   theme: storedTheme(),
+  dockWidth: 600,
   planApproved: true,
   nextPlanVisible: false,
   nextPlanApproved: false,
@@ -82,12 +105,16 @@ export const useShell = create<ShellState>((set, get) => ({
   returnSent: false,
   annotationSent: false,
   committed: false,
-  toast: null,
+  boardOpen: false,
+  composerSeed: null,
+  toasts: [],
 
   setView: (view) => set({ view, dockTab: view === 'accept' ? 'accept' : view === 'dock' ? 'files' : 'turn', draft: false }),
   setDockTab: (dockTab) => set({ dockTab, draft: false, view: dockTab === 'accept' ? 'accept' : dockTab === 'files' ? 'dock' : 'thread' }),
+  setBoardOpen: (boardOpen) => set({ boardOpen }),
+  insertComposer: (text) => set({ composerSeed: { text, nonce: Date.now() } }),
   openChat: (activeChatId) => set({ activeChatId, draft: false, view: 'thread', dockTab: 'turn' }),
-  openDraft: () => set({ draft: true, view: 'thread', dockTab: 'turn' }),
+  openDraft: (draftMode = 'chat') => set({ draft: true, draftMode, view: 'thread', dockTab: 'turn' }),
   setDraftProject: (draftProject) => set({ draftProject }),
   setTheme: (theme) => {
     set({ theme })
@@ -102,6 +129,9 @@ export const useShell = create<ShellState>((set, get) => ({
     const current = get().theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     get().setTheme(current === 'dark' ? 'light' : 'dark')
   },
+  // App owns the clamping and the stored value; this only takes a width the bridge or the pointer
+  // gave it.
+  setDockWidth: (dockWidth) => set({ dockWidth }),
 
   answer: (key, value) => set((state) => {
     const option = questions.find((question) => question.key === key)?.options.find((each) => each.value === value)
@@ -157,6 +187,16 @@ export const useShell = create<ShellState>((set, get) => ({
     get().notify('已提交到 fix/export-csv（未推送）')
   },
   stop: () => get().notify('已停止本轮；检查输出已保留'),
-  notify: (toast) => set({ toast }),
-  clearToast: () => set({ toast: null })
+  notify: (message, options) => set((state) => ({
+    toasts: [
+      ...state.toasts,
+      {
+        id: ++nextToastId,
+        message,
+        tone: options?.tone ?? 'info',
+        action: options?.action ?? null
+      }
+    ]
+  })),
+  dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }))
 }))

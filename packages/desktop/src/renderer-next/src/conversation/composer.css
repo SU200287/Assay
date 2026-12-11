@@ -1,0 +1,757 @@
+/* Composer 的三层结构、/ 与 @ 触发菜单和发送状态。颜色全部取自 tokens.css。 */
+
+.composer .composer-input {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* 用户消息里的提及：显示短名，hover 看完整路径/标题。 */
+.msg-user-text .chat-mention {
+  display: inline-flex;
+  max-width: 100%;
+  margin: 0 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--text-2);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+/* 附件缩略图：在既有 64px 基础上略微收紧圆角，和输入框的层级更清晰。 */
+.composer .composer-images {
+  padding: 0 0 6px;
+}
+
+.composer .composer-image {
+  width: 58px;
+  height: 58px;
+  border-radius: 9px;
+}
+
+.composer .composer-image img {
+  border-radius: inherit;
+}
+
+/* 触发菜单锚定在输入框上方；命令很多时列表自己滚动，不把 composer 撑高。 */
+.composer-menu {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  max-height: min(52vh, 420px);
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+}
+
+.composer-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+}
+
+.composer-menu-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.composer-menu-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.composer-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.composer-menu-group + .composer-menu-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.composer-menu-group-title {
+  padding: 5px 8px 3px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.composer-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-menu-item:hover,
+.composer-menu-item.is-active {
+  background: var(--accent-bg);
+  color: var(--text);
+}
+
+.composer-menu-glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  min-height: 17px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.composer-menu-item.is-active .composer-menu-glyph {
+  color: var(--accent);
+}
+
+.composer-menu-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.composer-menu-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 550;
+  color: inherit;
+}
+
+.composer-menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 描述最多两行，长说明不会把菜单项撑成一段。 */
+.composer-menu-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.composer-menu-item.is-active .composer-menu-desc {
+  color: var(--text-2);
+}
+
+.composer-menu-arg {
+  flex: none;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--text-3);
+  padding: 0 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.composer-menu-item mark.match {
+  border-radius: 3px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  padding: 0 1px;
+}
+
+.composer-menu-item.is-active mark.match {
+  background: var(--surface);
+}
+
+.composer-menu-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 12px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.composer-menu-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.composer-menu-hint,
+.composer-menu-focus {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-menu-focus {
+  flex: none;
+  color: var(--text-2);
+}
+
+/* 发送失败时就地显示，重试按钮复用同一份草稿和图片；只用危险色细线，不铺红底。 */
+.composer-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--border));
+  border-radius: 7px;
+  background: transparent;
+  color: var(--danger);
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.composer-error-text {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-error-retry {
+  flex: none;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.composer-error-retry:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.composer-error-retry:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.composer-error-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.composer-error-close:hover {
+  opacity: 1;
+}
+
+/* 发送按钮三态：空、可发送、发送中；停止按钮沿用既有外观。 */
+.composer .send.is-empty {
+  background: var(--fill-2);
+  color: var(--text-3);
+}
+
+.composer .send.is-ready {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.composer .send.is-sending {
+  background: var(--accent);
+  color: var(--accent-text);
+  cursor: progress;
+}
+
+.composer .send.is-sending:disabled {
+  opacity: 1;
+}
+
+.composer .send-spinner {
+  width: 12px;
+  height: 12px;
+  border-color: transparent;
+  border-top-color: var(--accent-text);
+}
+
+/* Agent / Provider / 模型芯片保持同一行高和垂直基线。 */
+.composer-bar .composer-actions {
+  align-items: center;
+}
+
+.composer-actions .composer-chip,
+.composer-actions .select-chip {
+  box-sizing: border-box;
+  height: 26px;
+}
+
+.composer-actions .select-menu-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* Provider / 账号芯片包一层，用来在不改动 SelectChip 的情况下提供禁用原因 tooltip。 */
+.composer-actions .composer-chip-slot {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-bar .tool-btn.composer-at.active {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+/* 排队提示只占自己的高度，消息再多也不挤压输入框。 */
+.queued-bar {
+  flex: none;
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+/* 队列头：折叠按钮和“插入/全部发送”同一行；窄窗时操作换行，仍可点。 */
+.queued-head-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.queued-head-row .queued-head {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.queued-head-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 6px;
+}
+
+.queued-header-action {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.queued-header-action:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.queued-header-action:disabled {
+  color: var(--text-3);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* 暂停的队列用警告色说明“不是不能发，而是暂缓自动发出”；原因来自 core。 */
+.queued-bar.is-paused {
+  border-color: color-mix(in srgb, var(--warn) 36%, var(--border));
+}
+
+.queued-bar.is-paused .queued-title {
+  color: var(--warn);
+}
+
+.queued-pause-mark {
+  flex: none;
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.queued-pause-note {
+  padding: 0 10px 6px;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+/* 回复引用：贴在输入框上方，引用内容单行截断，移除按钮不挤占正文。 */
+.composer .composer-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--fill);
+}
+
+.composer-reply-icon {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.composer-reply-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.composer-reply-author {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.composer-reply-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.composer-reply-remove {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-reply-remove:hover {
+  background: var(--fill-2);
+  color: var(--text);
+}
+
+/* 900px 时 Agent、Provider、账号、模型和权限可能同时出现；允许换行并限制单个芯片宽度，
+   让它们各行填满而不是把输入框底部撑出横向滚动。 */
+@media (max-width: 900px) {
+  .composer-bar .composer-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .composer-actions .composer-chip-slot,
+  .composer-actions .select-menu-wrap {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .composer-actions .composer-chip {
+    max-width: min(46vw, 200px);
+  }
+}
+
+@media (max-width: 720px) {
+  .composer-menu {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 4px);
+    max-height: min(58vh, 360px);
+  }
+
+  .composer .composer-image {
+    width: 52px;
+    height: 52px;
+  }
+
+  .composer-bar .composer-actions {
+    gap: 4px;
+  }
+
+  .composer-actions .composer-chip {
+    max-width: 44vw;
+  }
+}
+
+/* 焦点由整个输入框的单层细描边表达，textarea 自己不再套一圈粗橙框。
+   shell.css 的 :focus-within 还带 3px 外环，这里用同样的选择器覆盖成只有一条边。 */
+.composer textarea:focus-visible,
+.composer textarea:focus { outline: none !important; }
+/* theme-atmosphere.css 的 body .composer:focus-within 特异性更高，这里用 .main 前缀压过它。 */
+.main .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
+  box-shadow: var(--shadow-xs);
+}
+
+/* 底部控制区只保留信息本身：无边框、无箭头，hover 才出现轻背景。 */
+.composer-actions .composer-chip {
+  border: 0;
+  background: transparent;
+  padding: 4px 7px;
+  color: var(--text-2);
+  gap: 6px;
+}
+.composer-actions .composer-chip:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* Agent 菜单：图标 + 名字；当前项用赤陶短线，不再重复“交给 X”。 */
+.agent-option { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.agent-option strong { font-weight: 550; font-size: 12px; }
+.select-menu-option-main { min-width: 0; }
+.composer-actions .select-menu { min-width: 188px; padding: 5px; border-radius: 10px; }
+.composer-actions .select-menu-option { padding: 7px 8px; border-radius: 7px; }
+.composer-actions .select-menu-option[aria-selected='true'] {
+  background: var(--accent-bg);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.composer-actions .select-menu-option strong { font-size: 12px; }
+
+/* 上下文刻度：只读 core 的真实数据，细环加一个百分比，作为安静的辅助信息。 */
+.composer-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 26px;
+  margin: 0 2px;
+  color: var(--text-3);
+}
+
+.composer-context-ring {
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
+}
+
+.composer-context-track {
+  fill: none;
+  stroke: var(--fill-2);
+  stroke-width: 2;
+}
+
+.composer-context-fill {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dasharray 200ms ease;
+}
+
+.composer-context-value {
+  color: var(--text-3);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* 用到 75% 以上才转成提醒色，平时保持中性，不跟发送按钮争夺注意力。 */
+.composer-context.is-warn {
+  color: var(--warn);
+}
+
+.composer-context.is-warn .composer-context-value {
+  color: var(--warn);
+}
+
+.composer-context.is-high {
+  color: var(--danger);
+}
+
+.composer-context.is-high .composer-context-value {
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-context-fill {
+    transition: none;
+  }
+}
+
+@media (max-width: 720px) {
+  /* 窄窗先让出百分比文字的宽度，保留小环本身。 */
+  .composer-context-value {
+    display: none;
+  }
+}
+
+/* 应用内 Agent 交接，替代 Electron 不支持的 window.prompt。 */
+.agent-handoff-backdrop {
+  position: fixed; inset: 0; z-index: 220; display: grid; place-items: center;
+  padding: 24px; background: rgb(0 0 0 / 32%); backdrop-filter: blur(3px);
+}
+.agent-handoff {
+  width: min(420px, 100%); display: flex; flex-direction: column; gap: 14px;
+  padding: 18px; border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  background: var(--surface-raised); box-shadow: var(--shadow-lg); color: var(--text);
+}
+.agent-handoff-head { display: flex; align-items: flex-start; gap: 11px; }
+.agent-handoff-head h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+.agent-handoff-head p { margin: 3px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
+.agent-handoff-note { display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: 11px; }
+.agent-handoff-note textarea {
+  width: 100%; resize: vertical; border: 1px solid var(--border-2); border-radius: var(--radius);
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12px; line-height: 1.55; padding: 8px 9px;
+}
+.agent-handoff-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 输入栏最左侧唯一的附件入口：圆形、无边框，hover 才浮出浅底。 */
+.composer-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.composer-plus:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+.composer-plus:disabled { opacity: 0.5; }
+
+/* Antumi 式发送：运行中只保留一个停止主按钮；有内容时悬停/聚焦才展开发送方式。 */
+.send-anchor { position: relative; display: inline-flex; align-items: center; }
+.send-options {
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 20;
+  min-width: 188px; padding: 5px; display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  background: var(--surface-raised); box-shadow: var(--shadow-float);
+  opacity: 0; visibility: hidden; transform: translateY(3px); pointer-events: none;
+  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease;
+}
+.send-anchor:hover .send-options,
+.send-anchor:focus-within .send-options { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
+.send-options button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; border: 0; border-radius: 7px; background: transparent;
+  color: var(--text); padding: 7px 8px; font: inherit; font-size: 11.5px; text-align: left;
+}
+.send-options button:hover:not(:disabled) { background: var(--fill); }
+.send-options button:disabled { color: var(--text-3); cursor: not-allowed; }
+.send-options kbd { color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
+@media (prefers-reduced-motion: reduce) {
+  .send-options { transition: none; }
+}
+
+/* Model menu: the effort chips sit under the model list, as Antumi's picker does. */
+.select-menu-efforts {
+  margin-top: 4px; padding: 7px 4px 3px; border-top: 1px solid var(--border);
+}
+.select-menu-efforts-label { padding: 0 4px 5px; color: var(--text-3); font-size: 9.5px; }
+.select-menu-efforts-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+.select-menu-effort {
+  border: 1px solid var(--border); border-radius: 999px; background: transparent;
+  color: var(--text-2); padding: 3px 9px; font: inherit; font-size: 10px;
+}
+.select-menu-effort:hover { background: var(--fill); color: var(--text); }
+.select-menu-effort[aria-checked='true'] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.composer-chip-effort { color: var(--text-3); font-size: 9.5px; white-space: nowrap; }
+.composer-send-preference { border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: 10px; padding: 3px 6px; }
+.composer-send-preference:hover { color: var(--text); }
+
+/* 空输入时 Agent 建议的 ghost 入口；只是提示，不抢输入框焦点。 */
+.composer-suggestion {
+  display: inline-flex; align-items: center; gap: 5px;
+  max-width: 220px; padding: 3px 6px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-3); font: inherit; font-size: 10.5px;
+  overflow: hidden; white-space: nowrap;
+}
+.composer-suggestion span { overflow: hidden; text-overflow: ellipsis; }
+.composer-suggestion:hover { background: var(--fill); color: var(--text-2); }
+
+.send-separator { height: 1px; margin: 4px 2px; background: var(--border); }
+.send-options-note {
+  padding: 5px 8px 4px; color: var(--warn); font-size: 10px; line-height: 1.4;
+}
+
+/* 定时发送：从发送菜单打开后独立停留，不随 hover 菜单一起消失。 */
+.schedule-send {
+  position: absolute; right: 10px; bottom: calc(100% + 6px); z-index: 50;
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(320px, calc(100vw - 32px)); padding: 12px;
+  border: 1px solid var(--border-2); border-radius: var(--radius-lg);
+  background: var(--surface-raised); box-shadow: var(--shadow-float); color: var(--text);
+}
+.schedule-send-head { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.schedule-send-head .grow { flex: 1; }
+.schedule-send-close {
+  padding: 2px 4px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-3); font-size: 15px; line-height: 1;
+}
+.schedule-send-close:hover { background: var(--fill); color: var(--text); }
+.schedule-send-note { margin: 0; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+.schedule-send-modes { display: flex; gap: 4px; }
+.schedule-send-mode {
+  flex: 1; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: transparent; color: var(--text-2); font: inherit; font-size: 11px;
+}
+.schedule-send-mode[aria-pressed='true'] {
+  border-color: var(--accent); background: var(--accent-bg); color: var(--accent);
+}
+.schedule-send-time {
+  box-sizing: border-box; width: 100%; padding: 7px 8px;
+  border: 1px solid var(--border-2); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 11.5px;
+}
+.schedule-send-blocked { margin: 0; color: var(--warn); font-size: 10.5px; line-height: 1.5; }
+.schedule-send-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.schedule-send-actions .btn { padding: 5px 10px; font-size: 11px; }

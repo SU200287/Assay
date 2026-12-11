@@ -25,6 +25,10 @@ extraResources:
     to: backend/plugins
   - from: out/backend/node_modules/node-pty
     to: backend/node_modules/node-pty
+  # The Windows UI Automation sidecar, run by the app's main process as a PowerShell child.
+  - from: resources/computer-use-windows
+    to: computer-use-windows
+    filter: ['runtime.ps1']
   # The backend as another Linux machine runs it: a WSL distro on Windows, an SSH host anywhere
   # (docs/WSL.md, docs/REMOTE.md), packed on Linux by pack-linux-backend. A build made without it
   # simply offers neither.

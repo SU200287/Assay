@@ -1,36 +1,134 @@
+/* 消息 Markdown 的排版：标题、列表、引用和表格只用字号、字重与发丝线分层；
+   颜色只给链接和代码高亮，取值全部来自 tokens.css。 */
 .markdown { white-space: normal; font-size: 13px; line-height: 1.68; color: var(--text); overflow-wrap: anywhere; }
 .real-reply.markdown { white-space: normal; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
+.markdown .md-fold-body > :first-child { margin-top: 0; }
+.markdown .md-fold-body > :last-child { margin-bottom: 0; }
+
+/* 段落与标题：标题比正文大 1.25 / 1.15 / 1.05 倍，h4 及以下与正文同号。 */
 .markdown p { margin: 0 0 8px; }
-.markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 14px 0 7px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
-.markdown h1 { font-size: 17px; }
-.markdown h2 { font-size: 15px; }
-.markdown h3 { font-size: 13.5px; }
-.markdown ul, .markdown ol { margin: 5px 0 9px; padding-left: 20px; }
-.markdown li { margin: 2px 0; }
-.markdown li > p { margin: 0; }
-.markdown a { color: var(--accent); text-decoration: none; }
-.markdown a:hover { text-decoration: underline; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: 16px 0 8px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+.markdown h1 { font-size: 1.25em; }
+.markdown h2 { font-size: 1.15em; }
+.markdown h3 { font-size: 1.05em; }
+.markdown h4, .markdown h5, .markdown h6 { font-size: 1em; }
+
+/* 列表：符号用弱化色，嵌套列表收紧间距；任务列表去掉符号。 */
+.markdown ul, .markdown ol { margin: 6px 0 10px; padding-left: 20px; }
+.markdown li { margin: 3px 0; }
+.markdown li::marker { color: var(--text-3); }
+.markdown li > p { margin: 0 0 4px; }
+.markdown li > p:last-child { margin-bottom: 0; }
+.markdown li > ul, .markdown li > ol { margin: 3px 0; }
+.markdown .contains-task-list { padding-left: 2px; list-style: none; }
+.markdown input[type='checkbox'] { margin-right: 5px; vertical-align: -1px; accent-color: var(--accent); }
+
+/* 链接允许在长 URL 内断行，避免撑破消息宽度。 */
+.markdown a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.markdown a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .markdown strong { font-weight: 600; }
-.markdown code { font-family: var(--mono); font-size: 0.92em; background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.5px 4px; }
-.markdown pre { margin: 0; }
-.markdown pre code { display: block; border: 0; background: transparent; padding: 10px 12px; overflow: auto; font-size: 11px; line-height: 1.55; }
-.md-pre { position: relative; margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--code-bg); overflow: hidden; }
-.md-copy { position: absolute; top: 5px; right: 6px; z-index: 1; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text-3); font-size: 9.5px; padding: 2px 6px; opacity: 0; transition: opacity 120ms ease; }
-.md-pre:hover .md-copy, .md-copy:focus-visible { opacity: 1; }
-.markdown blockquote { margin: 8px 0; padding: 4px 10px; border-left: 3px solid var(--border-2); color: var(--text-2); }
-.markdown hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
-.md-table { overflow-x: auto; margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 6px; }
-.markdown table { border-collapse: collapse; width: 100%; font-size: 11.5px; }
-.markdown th, .markdown td { border-bottom: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+
+/* 行内代码与围栏代码共用一套底色；围栏块在下方单独排。 */
+.markdown code { font-family: var(--mono); font-size: 0.92em; background: var(--code-bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.5px 4px; overflow-wrap: anywhere; }
+
+.markdown blockquote { margin: 10px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--border-2); color: var(--text-2); }
+.markdown blockquote > :last-child { margin-bottom: 0; }
+.markdown hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+
+/* 围栏代码块：标题行放语言和操作，代码区横向滚动，行号是可选的左侧 gutter。 */
+/* GitHub callout：引用块加左侧色条和标题，标记文本已由 remark 插件移除。 */
+.md-alert {
+  --alert: var(--info);
+  margin: 10px 0 12px; padding: 6px 12px;
+  border-left: 3px solid var(--alert); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--alert) 8%, transparent);
+}
+.md-alert::before { display: block; margin-bottom: 2px; color: var(--alert); font-weight: 600; }
+.md-alert[data-alert='note']::before { content: '说明'; }
+.md-alert[data-alert='tip'] { --alert: var(--ok); }
+.md-alert[data-alert='tip']::before { content: '提示'; }
+.md-alert[data-alert='important'] { --alert: var(--accent); }
+.md-alert[data-alert='important']::before { content: '重要'; }
+.md-alert[data-alert='warning'] { --alert: var(--warn); }
+.md-alert[data-alert='warning']::before { content: '警告'; }
+.md-alert[data-alert='caution'] { --alert: var(--danger); }
+.md-alert[data-alert='caution']::before { content: '注意'; }
+
+.md-mermaid { margin: 10px 0 12px; }
+.md-mermaid-head {
+  display: flex; align-items: center; gap: 8px; min-height: 28px;
+  padding: 2px 6px 2px 10px; border: 1px solid var(--border); border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--fill);
+}
+.md-mermaid-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.md-mermaid-figure {
+  padding: 12px; border: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: var(--surface); overflow: auto;
+}
+.md-mermaid-figure svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.md-mermaid-source-actions { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.md-mermaid-error { margin: -4px 0 12px; color: var(--warn); font-size: 11px; }
+/* mermaid 排版用的临时元素：固定定位，不参与页面尺寸计算，也不会闪一下滚动条。 */
+.md-mermaid-scratch {
+  position: fixed; top: 0; left: 0; width: 100%; height: 0;
+  overflow: hidden; visibility: hidden; pointer-events: none;
+}
+
+.md-code { margin: 10px 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--code-bg); overflow: hidden; }
+.md-code-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 6px 2px 10px; border-bottom: 1px solid var(--border); background: var(--fill); }
+.md-code-lang { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--mono); font-size: 11px; line-height: 1.5; }
+.md-code-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
+.md-code-action { border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-3); font: inherit; font-family: var(--font); font-size: 10.5px; line-height: 1; padding: 4px 6px; cursor: pointer; }
+.md-code-action:hover { background: var(--fill-2); color: var(--text); }
+.md-code-action[aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); }
+.md-code-action[data-copied='true'] { color: var(--ok); }
+.md-code-action[data-failed='true'] { color: var(--danger); }
+.md-code-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.md-code-body { display: flex; align-items: stretch; }
+.md-code-gutter { flex: none; padding: 10px 8px 10px 10px; border-right: 1px solid var(--border); color: var(--text-3); font-family: var(--mono); font-size: 12px; line-height: 1.6; text-align: right; font-variant-numeric: tabular-nums; user-select: none; }
+.md-code-gutter span { display: block; }
+.md-code pre { flex: 1; min-width: 0; margin: 0; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
+.md-code pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.markdown .md-code pre code { display: block; width: max-content; min-width: 100%; padding: 10px 12px; border: 0; background: transparent; font-size: 12px; line-height: 1.6; white-space: pre; overflow-wrap: normal; word-break: normal; }
+.md-code[data-wrap] .md-code-body pre { overflow-x: hidden; }
+.md-code[data-wrap] .md-code-body pre code {
+  width: auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+}
+.md-code-run { color: var(--accent); }
+
+/* 表格：外层负责横向滚动，表格按内容撑开，宽表不会挤扁列或撑破消息。 */
+.md-table { margin: 10px 0 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
+.markdown table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; }
+.markdown th, .markdown td { border-bottom: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
 .markdown th { background: var(--fill); font-weight: 600; }
 .markdown tr:last-child td { border-bottom: 0; }
-.md-image { display: block; max-width: 100%; max-height: 420px; border-radius: 6px; border: 1px solid var(--border); margin: 6px 0; }
-.markdown input[type='checkbox'] { margin-right: 5px; }
+
+/* 图片：限宽限高，点击后在覆盖层里按视口放大；加载失败退回 alt 文本。 */
+.md-image-open { display: block; max-width: 100%; margin: 8px 0; padding: 0; border: 0; background: none; text-align: left; cursor: zoom-in; }
+.md-image { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--border); border-radius: var(--radius-xs); object-fit: contain; }
+.md-image-missing { color: var(--text-3); font-size: 12px; }
+.md-image-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 28px; background: color-mix(in srgb, var(--bg) 96%, transparent); cursor: zoom-out; }
+.md-image-full { max-width: min(94vw, 1400px); max-height: 90vh; border: 1px solid var(--border-2); border-radius: var(--radius-sm); box-shadow: var(--shadow-float); object-fit: contain; cursor: zoom-out; }
+.md-image-close { position: fixed; top: 14px; right: 18px; padding: 5px 9px; border: 1px solid var(--border-2); border-radius: var(--radius-xs); background: var(--surface); box-shadow: var(--shadow); color: var(--text-2); font: inherit; font-size: 11px; cursor: pointer; }
+.md-image-close:hover { background: var(--fill); color: var(--text); }
+.md-image-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* 长回复折叠：内容仍留在 DOM 里，只在外层限高裁剪，末尾渐变提示还有内容。 */
+.md-fold { position: relative; }
+.md-fold-clipped { overflow: hidden; }
+.md-fold-clipped::after { content: ''; position: absolute; inset: auto 0 0; height: 72px; background: linear-gradient(to bottom, transparent, var(--bg)); pointer-events: none; }
+.md-fold-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0; padding: 3px 9px; border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface); color: var(--text-2); font: inherit; font-family: var(--font); font-size: 11px; line-height: 1.5; cursor: pointer; }
+.md-fold-toggle:hover { background: var(--fill); color: var(--text); }
+.md-fold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* highlight.js 的语法色，沿用界面已有的语义令牌。 */
 .markdown .hljs-comment, .markdown .hljs-quote { color: var(--text-3); font-style: italic; }
-.markdown .hljs-keyword, .markdown .hljs-selector-tag, .markdown .hljs-literal, .markdown .hljs-section, .markdown .hljs-link { color: var(--accent); }
-.markdown .hljs-string, .markdown .hljs-attr, .markdown .hljs-template-variable, .markdown .hljs-addition { color: var(--ok); }
-.markdown .hljs-number, .markdown .hljs-symbol, .markdown .hljs-bullet, .markdown .hljs-variable { color: var(--warn); }
-.markdown .hljs-title, .markdown .hljs-built_in, .markdown .hljs-type { color: var(--text); font-weight: 600; }
+.markdown .hljs-keyword, .markdown .hljs-selector-tag, .markdown .hljs-literal, .markdown .hljs-section, .markdown .hljs-link, .markdown .hljs-meta { color: var(--accent); }
+.markdown .hljs-string, .markdown .hljs-attr, .markdown .hljs-template-variable, .markdown .hljs-addition, .markdown .hljs-regexp { color: var(--ok); }
+.markdown .hljs-number, .markdown .hljs-symbol, .markdown .hljs-bullet, .markdown .hljs-variable, .markdown .hljs-tag { color: var(--warn); }
+.markdown .hljs-title, .markdown .hljs-built_in, .markdown .hljs-type, .markdown .hljs-name { color: var(--text); font-weight: 600; }
 .markdown .hljs-deletion { color: var(--danger); }
+.markdown .hljs-emphasis { font-style: italic; }
+.markdown .hljs-strong { font-weight: 600; }

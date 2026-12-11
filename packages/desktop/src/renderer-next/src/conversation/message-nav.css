@@ -1,0 +1,283 @@
+/* 右侧消息刻度（Orca 的 message rail）。静止时是一列低对比短横，悬停整列后变长；
+   当前读到的消息始终比其余刻度长一档，长会话则改用旁边的消息列表。 */
+.message-rail {
+  position: absolute;
+  top: 50%;
+  /* 组件会按实际滚动条宽度覆盖这个值；兜底值按 Windows 较宽的 17px 滚动条预留。 */
+  right: 28px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 24px;
+  transform: translateY(-50%);
+}
+
+.message-rail-tick {
+  display: flex;
+  flex: none;
+  width: 100%;
+  height: 11px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 4.5px 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.message-rail-tick::before {
+  content: '';
+  width: 8px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+  transition: width 150ms ease-out, background-color 150ms ease-out;
+}
+
+/* 正在读的那条：静止时也更容易看见。 */
+.message-rail-tick.is-active::before {
+  width: 10px;
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+/* 指针进入整列刻度：其余刻度变长，当前刻度变成实色长条。 */
+.message-rail:hover .message-rail-tick::before,
+.message-rail:focus-within .message-rail-tick::before {
+  width: 12px;
+  background: color-mix(in srgb, var(--text) 50%, transparent);
+}
+
+.message-rail:hover .message-rail-tick.is-active::before,
+.message-rail:focus-within .message-rail-tick.is-active::before {
+  width: 20px;
+  background: var(--text);
+}
+
+.message-rail-tick:hover::before,
+.message-rail-tick.is-preview::before,
+.message-rail-tick:focus-visible::before {
+  width: 20px;
+  background: var(--text);
+}
+
+/* 跳转时旧分页还在读入：刻度自己提示“正在定位”。 */
+.message-rail-tick.is-pending::before {
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+  animation: message-rail-pulse 1s ease-in-out infinite;
+}
+
+/* 短会话的悬停预览：贴着对应刻度向左侧展开，不抢占指针事件。 */
+.message-rail-preview {
+  position: absolute;
+  /* 刻度列 24px + 10px 间距（组件按滚动条宽度覆盖）。 */
+  right: 62px;
+  z-index: 20;
+  width: 288px;
+  max-width: calc(100% - 72px);
+  padding: 10px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  transform: translateY(-50%);
+  pointer-events: none;
+  animation: message-rail-fade 120ms ease-out both;
+}
+
+.message-rail-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.message-rail-preview-text {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* 全部消息列表：紧贴刻度左侧，纵向居中。 */
+.message-nav {
+  position: absolute;
+  top: 50%;
+  right: 62px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(300px, calc(100vw - 72px));
+  max-height: min(60vh, calc(100% - 40px));
+  overflow: hidden;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  transform: translateY(-50%);
+  animation: message-rail-fade 150ms ease-out both;
+}
+
+.message-nav-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.message-nav-head input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: 12px var(--font);
+}
+
+.message-nav-count {
+  flex: none;
+  color: var(--text-3);
+  font: 10px var(--mono);
+}
+
+.message-nav-loading {
+  flex: none;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.message-nav-list {
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.message-nav-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.message-nav-row:hover,
+.message-nav-row:focus-visible {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* 当前阅读位置：左侧一条强调竖线，文字加粗；和 hover 填充分开表达。 */
+.message-nav-row.is-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.message-nav-row.is-current::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 3px;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+
+.message-nav-number {
+  flex: none;
+  width: 26px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-align: right;
+  font-weight: 400;
+}
+
+.message-nav-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-nav-mark {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.message-nav-time {
+  flex: none;
+  min-width: 50px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-align: right;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.message-nav-empty {
+  padding: 18px 10px;
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: center;
+}
+
+.message-nav-hit {
+  animation: message-nav-hit 1.6s ease-out;
+}
+
+@keyframes message-nav-hit {
+  0% { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--radius); }
+  100% { box-shadow: 0 0 0 2px transparent; border-radius: var(--radius); }
+}
+
+@keyframes message-rail-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes message-rail-pulse {
+  50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-rail-tick::before,
+  .message-rail-preview,
+  .message-nav,
+  .message-nav-hit {
+    animation: none;
+    transition: none;
+  }
+
+  .message-nav-hit {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+}

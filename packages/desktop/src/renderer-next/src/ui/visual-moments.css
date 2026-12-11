@@ -1,0 +1,104 @@
+/* Signature moments: one per surface, never repeated decoration. */
+
+/* The current conversation gets a quiet copper rail rather than a full selected fill. */
+.chat-item[aria-current='true'] {
+  position: relative;
+  background: linear-gradient(90deg, var(--accent-bg), transparent 72%);
+}
+.chat-item[aria-current='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* The empty conversation reads as an instrument panel: rings around the agent mark, numbered starts. */
+.thread-empty-mark {
+  position: relative;
+  isolation: isolate;
+}
+.thread-empty-mark::before,
+.thread-empty-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.thread-empty-mark::before {
+  width: 54px;
+  height: 54px;
+}
+.thread-empty-mark::after {
+  width: 78px;
+  height: 78px;
+  border-color: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.thread-empty-actions {
+  counter-reset: start;
+}
+.thread-empty-prompt {
+  counter-increment: start;
+  position: relative;
+  padding-left: 34px !important;
+  transition: transform 160ms ease, border-color 160ms ease, background-color 160ms ease;
+}
+.thread-empty-prompt::before {
+  content: counter(start, decimal-leading-zero);
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.thread-empty-prompt:hover {
+  transform: translateX(2px);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
+/* Right dock metrics become one thin strip instead of three heavy cards. */
+.real-stat-row {
+  gap: 0 !important;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+.real-stat {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 8px 11px !important;
+  min-height: 0 !important;
+}
+.real-stat + .real-stat {
+  border-left: 1px solid var(--border) !important;
+}
+.real-stat b {
+  font-family: var(--mono);
+  font-size: 19px !important;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.real-stat span {
+  font-size: 9px !important;
+  letter-spacing: 0.04em;
+  color: var(--text-3) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-empty-prompt {
+    transition: none;
+  }
+}

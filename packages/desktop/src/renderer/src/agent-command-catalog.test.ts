@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createRpcClient, RpcRequest, type RpcConnection } from '@antumi/protocol'
-import { loadAgentCommands } from './agent-command-catalog'
+import { cachedAgentCommands, loadAgentCommands } from './agent-command-catalog'
 
 function connection() {
   const sent: Array<ReturnType<typeof RpcRequest.parse>> = []
@@ -63,5 +63,25 @@ describe('commands before a conversation starts', () => {
     expect(first.sent).toHaveLength(2)
     first.reply(1, [])
     expect(await retry).toEqual([])
+  })
+
+  it('opens another chat on the same choices with the last list while its read runs', async () => {
+    const { rpc, sent, reply } = connection()
+    const environment = JSON.stringify(['claude', ['/work/repo'], '/work/repo', null, null, null])
+    const commands = [{ name: 'init', description: 'Initialize a CLAUDE.md', argumentHint: null }]
+    const first = loadAgentCommands(rpc, { id: '11111111-1111-4111-8111-111111111111' }, environment)
+    expect(cachedAgentCommands(rpc, { id: '22222222-2222-4222-8222-222222222222' }, environment)).toBeUndefined()
+    reply(0, commands)
+    expect(await first).toEqual(commands)
+    expect(cachedAgentCommands(rpc, { id: '22222222-2222-4222-8222-222222222222' }, environment)).toEqual(commands)
+
+    // Empty and failed reads leave the remembered list alone, and another core starts with none.
+    const empty = loadAgentCommands(rpc, { id: '33333333-3333-4333-8333-333333333333' }, environment)
+    reply(1, [])
+    expect(await empty).toEqual([])
+    expect(cachedAgentCommands(rpc, { id: '22222222-2222-4222-8222-222222222222' }, environment)).toEqual(commands)
+    expect(cachedAgentCommands(connection().rpc, { id: '22222222-2222-4222-8222-222222222222' }, environment)).toBeUndefined()
+    expect(cachedAgentCommands(rpc, { id: '22222222-2222-4222-8222-222222222222' }, JSON.stringify(['codex', [], null, null, null, null]))).toBeUndefined()
+    expect(sent).toHaveLength(2)
   })
 })

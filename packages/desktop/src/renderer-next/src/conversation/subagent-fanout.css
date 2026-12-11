@@ -1,0 +1,21 @@
+/* The caller/child geometry is the same as the existing delegation fan-out; this adds the status
+   glyph and a slightly taller child row so the task name stays readable. */
+.subagent-fanout { padding: 4px 0 2px; }
+.subagent-fanout .agent-card { min-height: 30px; }
+.subagent-fanout .agent-card .agent-name { flex: none; }
+
+.fanout-state {
+  width: 16px; height: 16px; flex: none; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700;
+  background: var(--fill); color: var(--text-3);
+}
+.fanout-state.done { background: var(--ok-bg); color: var(--ok); }
+.fanout-state.live { background: var(--accent-bg); }
+.fanout-state.failed { background: var(--danger-bg); color: var(--danger); }
+.fanout-state .live-dot { width: 6px; height: 6px; }
+
+.subagent-fanout .agent-card.failed { border-color: color-mix(in srgb, var(--danger) 40%, var(--border-2)); }
+.subagent-fanout .agent-card.failed .agent-task { color: var(--danger); }
+.fanout-state.interrupted { background: var(--warn-bg); color: var(--warn); }
+.subagent-fanout .agent-card.interrupted { border-color: color-mix(in srgb, var(--warn) 35%, var(--border-2)); }
+.subagent-fanout .agent-card.interrupted .agent-task { color: var(--text-2); }

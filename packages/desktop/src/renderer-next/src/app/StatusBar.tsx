@@ -80,13 +80,17 @@ export function StatusBar() {
   return (
     <footer className="status-bar" aria-label="状态栏">
       <div className="status-left">
-        <span className={`state-dot ${status === 'connected' ? 'ok' : status === 'error' ? 'bad' : ''}`} aria-hidden="true" />
-        <span className="status-item">
-          {status === 'connected' ? 'core 已连接' : status === 'connecting' ? '连接 core…' : status === 'error' ? 'core 连接失败' : '示例模式'}
-        </span>
+        {status !== 'connected' ? (
+          <>
+            <span className={`state-dot ${status === 'error' ? 'bad' : ''}`} aria-hidden="true" />
+            <span className="status-item">
+              {status === 'connecting' ? '正在连接…' : status === 'error' ? '连接失败' : '演示模式'}
+            </span>
+          </>
+        ) : null}
         {project ? (
           <>
-            <span className="status-sep">/</span>
+            {status !== 'connected' ? <span className="status-sep">/</span> : null}
             <span className="status-item">{project}</span>
           </>
         ) : null}
