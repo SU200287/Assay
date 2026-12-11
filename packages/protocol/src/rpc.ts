@@ -8,12 +8,15 @@ import { SourceCommentOptions, SourceCommentPage, SourceDeliveryInfo, SourceUpda
 import { MAX_SOURCE_REPORT, MAX_WRITEBACK_COMMENT, SOURCE_REPORT_LIMIT, SourceOutcome, SourceTaskDraft, SourceTaskProposal, SourceTransitions, SourceWrite, SourceWriteback, SourceWritePlan } from './source-writeback'
 import { SourceWritebackConfig, WritebackLane, WritebackOptions, WritebackPerson } from './source-writeback-rules'
 import { AppEnvironment } from './app-environment'
-import { BrowserDownload, BrowserDownloadAction, BrowserHandoff, BrowserHandoffReason, BrowserHandoffResume, BrowserUploadOptions } from './browser'
+import { BrowserDownload, BrowserDownloadAction, BrowserHandoff, BrowserHandoffReason, BrowserHandoffResume, BrowserMockRule, BrowserMockRuleInput, BrowserUploadOptions } from './browser'
+import { COMPUTER_AUDIT_MAX_ENTRIES, ComputerActionParams, ComputerActionResult, ComputerAuditResult, ComputerCapabilities, ComputerLaunchResult, ComputerListAppsResult, ComputerListWindowsResult, ComputerMonitorScope, ComputerPermissions, ComputerSnapshotParams, ComputerSnapshotResult } from './computer-use'
 import { ChatReference } from './chat-reference'
 import { AgentProfile, AgentProfileFields, AgentCall, AgentCallResumeCheck, AgentCallScope, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
 import { AgentMemory, ConversationMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
+import { AttributionLine, AttributionLines, AttributionRecord } from './attribution'
 import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, GitAction, GitResult, GitOutgoing } from './git'
-import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskCheck, TaskStatus } from './task'
+import { TfsAddIgnoreResult, TfsAddResult, TfsCheckinResult, TfsDetection, TfsIgnoreFile, TfsResolveMode, TfsStatus } from './tfs'
+import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskCheck, TaskStatus, TurnEvidence } from './task'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceIssuePreview, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInstallSource, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
@@ -23,20 +26,21 @@ import { AgentUsage, ResetCreditOutcome } from './usage'
 import { UsageFilter, UsageHistory, UsageScanStatus, UsageForecast, UsageAutomationPolicy, UsageAutomationState } from './usage-analytics'
 import { AgentStats, ConversationStats } from './agent-stats'
 import { DashboardParams, DashboardStats } from './dashboard'
-import { CommitPushResult, CommitResult, Conversation, ConversationConfiguration, ConversationMessage, ConversationSearchHit, ConversationStage, FileRewind, ProjectBranches, ProjectHead, PushResult } from './conversation'
-import { ChatCatalog, ChatCommand, ChatDecision, ChatImage, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, TaskLaunchOptions } from './chat'
+import { CommitPushResult, CommitResult, Conversation, ConversationConfiguration, ConversationMessage, ConversationMessageHit, ConversationSearchHit, ConversationStage, FileRewind, ProjectBranches, ProjectHead, PushResult } from './conversation'
+import { ChatCatalog, ChatCommand, ChatDecision, ChatImage, ChatItem, ChatItemList, ChatOption, ChatPermissionMode, ChatSearchHit, ChatSettings, TaskLaunchOptions } from './chat'
 import { TranslateLanguage, Translation } from './translation'
 import { FileDiff, FolderChanges, RepoChanges } from './changes'
 import { Terminal, TerminalCommand, TerminalCommandFields, TerminalOutput, TerminalRun } from './terminal'
 import { PortList, PortRef } from './ports'
 import { ProjectConfig, ProjectConfigInfo } from './project-config'
 import { ChatCommandFields, SavedChatCommand } from './chat-commands'
-import { ProjectFileMatch } from './project-files'
-import { DirectoryListing, FileRead, FileWrite, MAX_FILE_PREVIEW_BYTES, ResolvedFile } from './files'
+import { ProjectContentSearchResult, ProjectFileMatch } from './project-files'
+import { ProjectGroupInfo, ProjectGroupScanOptions } from './project-group'
+import { DirectoryListing, FilePreview, FileRead, FileStat, FileWrite, MAX_FILE_PREVIEW_BYTES, ResolvedFile } from './files'
 import { AgentPreviewRef, VisualizationFile } from './visualization'
 import { ManagedWorktree, WorktreeCleanResult } from './worktree'
 import { ProjectChoice } from './project-choice'
-import { browserActions, BrowserAction, BrowserCaptureOptions, BrowserConsole, BrowserPageContext, BrowserNavigateTo, BrowserNavigation, BrowserScreenshot, BrowserScreenshotOptions, BrowserSnapshot, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from './browser'
+import { AppCommand, AppSnapshot, browserActions, BrowserAction, BrowserCaptureOptions, BrowserConsole, BrowserPageContext, BrowserNavigateTo, BrowserNavigation, BrowserScreenshot, BrowserScreenshotOptions, BrowserSnapshot, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from './browser'
 import { ComputerAwakeMode, ComputerAwakeStatus } from './awake'
 import { AgentCliStatus, AgentCliUpgrade } from './agent-cli'
 import { Environment } from './environment'
@@ -55,12 +59,13 @@ import { ModelProvider, ModelProviderId, ModelProviderInput, ModelProviderModels
 import { AccountCredits, AccountKey, AgentAccount, AgentAccountId, AgentAccounts, BrowserSignInState } from './agent-account'
 import { ExternalSession, ExternalSessionRef } from './session-import'
 import { ProjectStarIdentity, ProjectStarResult, ProjectStarStatus } from './project-star'
-import { AgentPullRequestRun, PullRequestDraft, PullRequestEligibility, PullRequestHandoffKind, PullRequestLink, PullRequestMergeMethod } from './pull-request'
+import { AgentPullRequestRun, PullRequestDraft, PullRequestEligibility, PullRequestHandoffKind, PullRequestLink, PullRequestMergeMethod, PullRequestReviewCommentDraft, PullRequestReviewFiles, PullRequestReviewGuideResult, PullRequestReviewGuideStart, PullRequestReviewThreads, PullRequestReviewVerdict } from './pull-request'
 import { Bookmark, BookmarkFields, BookmarkImport, MAX_BOOKMARKS } from './bookmarks'
 import { BrowserHistoryEntry, BrowserHistorySearch } from './browser-history'
 import { BrowserSite } from './browser-sites'
 import { WorkFailureNotice } from './work-failure'
 import { Channel, ChannelInput, ChannelReadiness, ChannelRequest, ChannelTaskFeedback, ChannelTaskReport, ChannelToolCall, ChannelToolSpec } from './channel'
+import { Workflow, WorkflowFields, WorkflowRun } from './workflow'
 
 // Bump only for breaking changes; additive optional fields keep the version.
 export const PROTOCOL_VERSION = 20
@@ -88,6 +93,27 @@ const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
 const PullRequestTaskParams = z.object({ taskId: z.string().min(1) })
 const PullRequestRepoParams = PullRequestTaskParams.extend({ repoPath: z.string().min(1) })
 const PullRequestBase = z.string().trim().min(1).max(500)
+// What core did on its own for a pull request, kept so the user can see why it merged or handed
+// checks back. Off until the user enables it; a failed action stays as the last error shown.
+export const PullRequestAutomationEvent = z.object({
+  at: z.number(),
+  kind: z.enum(['merge', 'handoff']),
+  outcome: z.enum(['done', 'failed', 'skipped']),
+  message: z.string().max(2000),
+  headSha: z.string().nullable()
+})
+export type PullRequestAutomationEvent = z.infer<typeof PullRequestAutomationEvent>
+
+export const PullRequestAutomation = z.object({
+  taskId: z.string(),
+  repoPath: z.string(),
+  mergeEnabled: z.boolean(),
+  mergeMethod: PullRequestMergeMethod,
+  handoffChecks: z.boolean(),
+  updatedAt: z.number(),
+  activity: z.array(PullRequestAutomationEvent)
+})
+export type PullRequestAutomation = z.infer<typeof PullRequestAutomation>
 const ConversationRef = z.object({ id: z.string().uuid() })
 const InterruptTarget = z.object({ sessionId: z.string().min(1), interruptTurnKey: z.string().min(1) })
 // A plugin of WorkBuddy's marketplaces: <name>@<marketplace>, what it says it does, who made it, and whether it is installed.
@@ -100,6 +126,17 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // What core can do beyond this protocol version's baseline; an older core sends none.
 // chat-options: a chat stage's permission mode, model and effort can be changed (conversations.setOption).
 // chat-images: conversations.send takes images; an older core would drop them unnoticed.
+// chat-item-cursor: conversations.chatItems pages by an opaque item cursor, so a tail page inside one
+// long stage has an exact place to continue from without cutting messages. A client without it uses
+// the older stage cursor and whole-stage pages.
+// chat-user-outline: conversations.userChatItems returns the conversation's prompts without the
+// tool output between them, for the message rail.
+// chat-search: conversations.searchChatItems finds text across every loaded stage, and
+// conversations.chatItemsAround returns the items ending at a match for a single jump.
+// history-search: conversations.searchHistory pages through matching conversation_messages with a
+// scan budget, returning several hits per conversation and the turn to reveal.
+// chat-resume: ChatPage.sequence and conversations.chatItems carry a per-conversation item batch
+// watermark; watchChat afterSequence replays the batches still buffered after a disconnect.
 // source-investigate-images: sources.investigate attaches uploaded images to the first instruction.
 // source-issue-preview: reads an issue and its comments without importing or investigating it.
 // source-auto-investigation: durable discovery, bounded automatic investigations in a picked permission mode, and history.
@@ -108,6 +145,8 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // conversation-projects: a conversation's additional projects can change (conversations.setAdditionalProjects).
 // conversation-add-project: a projectless conversation can continue in a project (conversations.addProject).
 // browser: core hosts a browser for chat agents (the browser.* methods).
+// computer-use: core reaches the desktop app's OS-level sidecar for other applications (computer.*),
+//   only while the user has turned 桌面控制 on.
 // usage-limit: core continues a chat whose turn hit a usage limit once it lifts (usageLimit items).
 // agent-stats: core keeps each task run and reports how each agent's went (agents.stats).
 // conversation-stats: core keeps each chat turn and reports what each agent's cost (agents.conversationStats).
@@ -121,6 +160,8 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // archived-worktrees: worktrees.clean takes an archived conversation's worktree, which core lays out again
 //   from its branch when the conversation is taken out; core cleans idle ones that hold nothing (worktreeCleanDays).
 // file-editor: core lists project folders and saves edited project files (files.list, files.write).
+// file-content-search: the explorer searches project file contents beside names
+//   (conversations.searchContent).
 // dashboard: core adds up runs and turns by day for the dashboard (dashboard.stats).
 // git-commit-branches: core lists the branches holding a commit (git.containing).
 // task-handoff: a task's chat can go to another agent (tasks.handoff), and one going on with another agent is handed the chat.
@@ -145,7 +186,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // project-files: the files.* methods take project folders (roots) in place of a conversation, for the files panel
 //   browsing a project no conversation is on.
 // project-config: core copies files and runs setup in new worktrees and check before review, from a
-// project's .antumi/project.json, once the user trusts its commands (projects.config, projects.trustConfig).
+// project's .workbench/project.json, once the user trusts its commands (projects.config, projects.trustConfig).
 // project-config-edit: core writes that file as the user filled it in (projects.writeConfig), and
 // suggests what to fill it with (projects.suggestConfig).
 // conversation-references: history_read resolves explicit antumi://conversation/<id> references.
@@ -153,15 +194,29 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // pasted-text: a long paste is uploaded as an attachment and kept as a text file the conversation's
 //   agent reads without asking (attachments.commitText).
 // pull-request-base-branches: lists the remote branches a task's PR can target.
+// pull-request-check-rerun: restarts a pull request's failed checks on the host (pullRequests.rerunChecks).
+// pull-request-review-guide: core generates an ordered reading guide from the PR's current head and
+//   actual diff, and keeps it as state (pullRequests.reviewGuide, pullRequests.generateReviewGuide).
+// pull-request-review-actions: the review view reads threads and changed files, replies to and
+//   resolves threads, and submits a review with inline comments on hosts that support each part
+//   (pullRequests.reviewThreads, reviewFiles, replyToThread, resolveThread, submitReview).
 // pull-requests-gitlab: opens and follows merge requests on GitLab too (PullRequestRepo.host
 //   'gitlab'), sent only to a client that reads them (system.hello `reads`).
+// task-check-run: runs a task's project checks on their own (tasks.runCheck, tasks.checkRunning,
+//   tasks.handoffChecks), recording evidence without submitting the task for review.
 // plugin-update-check: inspect installed plugin releases without installing them (plugins.checkUpdates).
 // deferred-workspace: open before model and workspace preparation; continue may skip worktree setup.
 // chat-queue-order: queued messages may move up or down (conversations.moveQueued).
+// chat-queue-pause: the queue can be paused, resumed and cleared (conversations.pauseQueue,
+//   conversations.resumeQueue, conversations.clearQueue), and ChatState.queuePaused says so.
+// chat-queue-options: a queued message keeps the model, effort and permission mode it was written
+//   under (ChatQueued.options), which core applies for that send alone.
 // plugin-pages: a plugin may ship pages the desktop frames (PluginInfo.pages, plugins.pageFiles, plugins.pageCall; docs/PLUGINS.md).
 // agent-process-check: Antumi's MCP server acts for its conversation only from under that conversation's
 //   running agent process (conversations.ownsProcess).
-export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'delegation-scope', 'agent-memory', 'agent-memory-review', 'chat-interrupt-settle', 'conversation-rewind', 'quota-alerts', 'new-api-quota', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode'] as const
+// tfs: TFVC on Windows: a project's pending changes, auto-added new files, ignore rules and one
+//   check-in (tfs.*); tasks in one project are serialized, different projects may run at once.
+export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'computer-use', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'task-check-run', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'conversation-lifecycle', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'file-content-search', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'attachment-files', 'file-stat', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-request-check-rerun', 'pull-request-review-guide', 'pull-request-review-actions', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'delegation-scope', 'agent-memory', 'agent-memory-review', 'chat-interrupt-settle', 'conversation-rewind', 'quota-alerts', 'new-api-quota', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-queue-pause', 'chat-queue-options', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'workflows', 'workflow-stage-controls', 'project-groups', 'task-turn-evidence', 'tfs', 'chat-item-cursor', 'chat-user-outline', 'chat-search', 'history-search', 'chat-resume'] as const
 // model-provider-gemini: core supports Gemini API endpoints on model providers (for Antigravity via local agy).
 // session-import: core lists the sessions agents ran outside Antumi and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
@@ -181,6 +236,8 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // discussion-model-providers: each discussion member may run on one of the user's model providers.
 // translate: conversations.translate; commit-message: git.commitMessage.
 // conversation-archive: conversations.setArchived, Conversation.archivedAt; discussion-archive: discussions.setArchived, Discussion.archivedAt.
+// conversation-lifecycle: conversations.settle / unsettle / snooze / wake / setAutoSettle, and
+//   Conversation.settledAt / snoozedUntil / autoSettleDisabled, for the sidebar's thread triage.
 // task-cancel: tasks.cancel and tasks.reopen; task-redo-in-place: tasks.redo keeps the task, its earlier goes in Task.attempts.
 // deferred-conversation-start: create can return before launching; send takes a ref for safe retries.
 // routines: core runs routines, rules that open a conversation on a schedule, and keeps their runs (routines.*). A
@@ -234,9 +291,18 @@ const HandoffOptions = TaskLaunchOptions.pick({ permissionMode: true, model: tru
   // on its own account. Needs handoff-provider.
   modelProvider: ModelProviderId.nullable().optional()
 })
-// One page of a conversation's chat history; `before` fetches the page older than it, null when none is left.
-// truncated: a limit cut the oldest stage of the page short, and paging back goes on before it.
-const ChatPage = z.object({ items: ChatItemList, before: z.string().nullable(), truncated: z.boolean().optional() })
+// One page of a conversation's chat history. `before` is the legacy stage cursor; `cursor` is the
+// item cursor new clients use (chat-item-cursor), which keeps the exact cut position inside a long
+// stage so no message is lost between pages. null means no older page is left.
+// truncated: an older core cut the oldest stage of the page short; new cores page by item instead.
+const ChatPage = z.object({
+  items: ChatItemList,
+  before: z.string().nullable(),
+  truncated: z.boolean().optional(),
+  cursor: z.string().max(4096).nullable().optional(),
+  // 本页对应的 item 批次水位；重连时作为 afterSequence 发回，能补上断开期间的新条目。
+  sequence: z.number().int().nonnegative().optional()
+})
 const ChatPageLimit = z.number().int().min(1).max(1000)
 // Browser calls from an agent name the conversation they act for, and a tab of that conversation.
 const BrowserConversationRef = z.object({ conversationId: z.string().uuid() })
@@ -352,6 +418,85 @@ export const rpcMethods = {
   // the project's commit rules and its last commits, as a quick request on the model picked (else
   // its cheapest). Needs commit-message.
   'git.commitMessage': { params: gitParams({ model: z.string().trim().min(1).max(200).optional() }), result: z.object({ message: z.string(), model: z.string().nullable() }) },
+  // TFVC, on Windows only. detect reads tf's workspace mapping for a folder; status lists the
+  // project's pending changes; add promotes new files; checkin puts the picked files in one
+  // changeset; setIgnore stores the project's own ignore lines. Needs tfs.
+  'tfs.detect': { params: z.object({ path: z.string().trim().min(1).max(32_768) }), result: TfsDetection },
+  'tfs.status': { params: z.object({ project: z.string().trim().min(1).max(32_768) }), result: TfsStatus },
+  'tfs.setIgnore': {
+    params: z.object({ project: z.string().trim().min(1).max(32_768), rules: z.array(z.string().max(500)).max(500) }),
+    result: TfsStatus
+  },
+  'tfs.add': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      files: z.array(z.string().trim().min(1).max(32_768)).max(500)
+    }),
+    result: TfsAddResult
+  },
+  // files are the project-relative paths from tfs.status; one check-in one changeset.
+  'tfs.checkin': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      files: z.array(z.string().trim().min(1).max(32_768)).min(1).max(500),
+      message: z.string().max(10_000)
+    }),
+    result: TfsCheckinResult
+  },
+  // Starts the file watcher that promotes newly created files. Idempotent; it lives until core exits.
+  'tfs.watch': { params: z.object({ project: z.string().trim().min(1).max(32_768) }), result: Ok },
+  // Pulls the server's latest without resolving conflicts; the returned status lists them.
+  'tfs.get': { params: z.object({ project: z.string().trim().min(1).max(32_768) }), result: TfsStatus },
+  // Settles the picked conflicts; one call may resolve several files.
+  'tfs.resolve': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      files: z.array(z.string().trim().min(1).max(32_768)).min(1).max(500),
+      mode: TfsResolveMode
+    }),
+    result: TfsStatus
+  },
+  // The working copy's unified diff against the server for one pending file or, recursively, a folder.
+  'tfs.diff': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      file: z.string().trim().min(1).max(32_768),
+      directory: z.boolean().default(false)
+    }),
+    result: FileDiff
+  },
+  // Undoes the local pending changes of one file or, recursively, a folder. The client removes
+  // them optimistically; tfs.changed brings the authoritative status afterwards.
+  'tfs.undo': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      path: z.string().trim().min(1).max(32_768),
+      directory: z.boolean()
+    }),
+    result: Ok
+  },
+  // The project's .tfignore, shared with the repository; saving creates it at the project root.
+  'tfs.ignoreFile': {
+    params: z.object({ project: z.string().trim().min(1).max(32_768) }),
+    result: TfsIgnoreFile
+  },
+  'tfs.writeIgnoreFile': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      text: z.string().max(65_536)
+    }),
+    result: TfsIgnoreFile
+  },
+  // Right-click a file or folder in the pending list: append its exact path (a folder with a
+  // trailing slash) to the project .tfignore, unless the same rule is already there.
+  'tfs.addIgnore': {
+    params: z.object({
+      project: z.string().trim().min(1).max(32_768),
+      path: z.string().trim().min(1).max(32_768),
+      directory: z.boolean()
+    }),
+    result: TfsAddIgnoreResult
+  },
   'system.hello': {
     params: z.object({
       protocolVersion: z.number().int(),
@@ -368,6 +513,9 @@ export const rpcMethods = {
       protocolVersion: z.number().int(),
       serverVersion: z.string(),
       features: z.array(z.string()).optional(),
+      // The core process this connection talks to. A restarted core has a new id, so a client
+      // knows its chat item sequences no longer refer to the same stream (chat-resume).
+      instance: z.string().optional(),
       // The home folder of the user core runs as, which project paths are under: core may run on
       // another machine than the app. Older cores leave it out.
       home: z.object({ path: z.string(), windows: z.boolean() }).optional(),
@@ -382,6 +530,14 @@ export const rpcMethods = {
   // (feature project-files); one of the two.
   'files.resolve': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: ResolvedFile.nullable() },
   'files.read': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: FileRead },
+  // A cheap mtime/size check for open editor tabs, so an external write is noticed without
+  // re-reading the file's contents.
+  'files.stat': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: FileStat },
+  // An image or PDF as base64 for the panel to show; other binaries stay unavailable to it.
+  'files.preview': { params: FileScopeParams.extend({ path: z.string().min(1).max(32_768) }), result: FilePreview },
+  // Copies a file the user attached into the conversation's project and returns the path the
+  // agent should read; the original is left where it is.
+  'files.attach': { params: z.object({ conversationId: z.string().uuid(), path: z.string().min(1).max(32_768) }), result: z.object({ path: z.string(), relative: z.string() }) },
   'visualizations.read': { params: z.object({ conversationId: z.string().uuid(), stageId: z.string().uuid(), path: z.string().min(1).max(32_768) }), result: VisualizationFile.nullable() },
   'previews.directory': { params: AgentPreviewRef.pick({ conversationId: true }), result: z.object({ path: z.string() }) },
   'previews.check': { params: AgentPreviewRef, result: z.object({ external: z.boolean() }) },
@@ -558,6 +714,22 @@ export const rpcMethods = {
   'tasks.changes': { params: TaskRef, result: z.array(RepoChanges) },
   // Check runs recorded before the task was handed in, newest first, with stale results marked.
   'tasks.checks': { params: TaskRef, result: z.array(TaskCheck) },
+  // The evidence of each settled turn of the task's chat, newest first. The workspace is read when
+  // this is called: a turn whose HEAD or working-tree diff has moved since is marked stale and its
+  // passed checks no longer stand. A turn without files, screenshots or checks still has a record
+  // when the workspace was read. Needs task-turn-evidence.
+  'tasks.turnEvidence': { params: TaskRef, result: z.array(TurnEvidence) },
+  // Runs the task's configured project checks now, without handing it in for review. Each run keeps
+  // the HEAD and working-tree diff it belongs to; a pass whose workspace moved during the run is
+  // recorded stale. Refused while another check (standalone or a submit's) runs for the task.
+  // Needs task-check-run.
+  'tasks.runCheck': { params: TaskRef, result: z.array(TaskCheck) },
+  // Whether a check is running for the task now, so a client keeps its button disabled across
+  // clients and reloads. Needs task-check-run.
+  'tasks.checkRunning': { params: TaskRef, result: z.object({ running: z.boolean() }) },
+  // Sends the named recorded failed checks to the task's chat for its agent to fix. Each set of
+  // checks is sent at most once; repeating the call is a no-op. Needs task-check-run.
+  'tasks.handoffChecks': { params: TaskRef.extend({ checkIds: z.array(z.string().min(1).max(200)).min(1).max(50) }), result: Task },
   // One file of those changes; `repo` is the path the user picked, `file` a path from the change list.
   'tasks.diff': { params: TaskRef.extend({ repo: z.string().min(1), file: z.string().min(1) }), result: FileDiff },
   'conversations.list': { params: z.object({ includeTasks: z.boolean().optional(), includeSquads: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(Conversation) },
@@ -610,6 +782,10 @@ export const rpcMethods = {
   // The files and folders of a conversation's own projects (its working folder when it has none)
   // that match query, as projects.searchFiles finds them: what an @ in its input may name.
   'conversations.searchFiles': { params: ConversationRef.extend({ query: z.string().max(200) }), result: z.array(ProjectFileMatch) },
+  // Lines in a conversation's own project files whose text contains query, matched literally and
+  // ignoring case. Tracked and untracked-but-not-ignored files only, best first and capped; binary,
+  // oversized and build-output files are skipped. Needs file-content-search.
+  'conversations.searchContent': { params: ConversationRef.extend({ query: z.string().trim().min(1).max(200) }), result: ProjectContentSearchResult },
   // The same delegation choices before a conversation exists. Needs draft-mention-targets.
   'conversations.mentionTargets': {
     params: z.object({ profileId: z.string().uuid().optional(), permissionMode: ChatPermissionMode.optional(), allowBypass: z.boolean().optional() }),
@@ -665,6 +841,18 @@ export const rpcMethods = {
   // Puts a free conversation away, read-only, or takes it out again. Its agent must be idle, and is
   // let go. Needs conversation-archive.
   'conversations.setArchived': { params: ConversationRef.extend({ archived: z.boolean() }), result: Conversation },
+  // Thread lifecycle (feature conversation-lifecycle). Settling takes a conversation out of the
+  // working list without archiving it: it clears the pin and any snooze, and a usage-limit resume
+  // waiting for it is cancelled. Refused while its agent runs or waits on the user, or holds a
+  // queued message or background work. unsettle takes it back.
+  'conversations.settle': { params: ConversationRef, result: Conversation },
+  'conversations.unsettle': { params: ConversationRef, result: Conversation },
+  // Hides it from the working list until `until` (epoch ms, ahead of now); the idle sweep skips it
+  // meanwhile. wake brings it back at once.
+  'conversations.snooze': { params: ConversationRef.extend({ until: z.number().int().positive() }), result: Conversation },
+  'conversations.wake': { params: ConversationRef, result: Conversation },
+  // Whether the idle sweep may put it away; off keeps it out of auto-archive however long it sits.
+  'conversations.setAutoSettle': { params: ConversationRef.extend({ disabled: z.boolean() }), result: Conversation },
   'conversations.continue': { params: ConversationRef.extend({ allowBypass: AllowBypass, skipProjectSetup: z.boolean().optional() }), result: Conversation },
   'conversations.handoff': {
     params: ConversationRef.extend({ agent: AgentKind, note: z.string().max(10000), stopRunning: z.boolean(), allowBypass: AllowBypass }).extend(HandoffOptions.shape),
@@ -719,6 +907,13 @@ export const rpcMethods = {
   'conversations.moveQueued': { params: ConversationRef.extend({ ref: z.string().min(1), direction: z.enum(['up', 'down']) }), result: Ok },
   // Drops a waiting message (the ref from state.queue), or every one without a ref.
   'conversations.cancelQueued': { params: ConversationRef.extend({ ref: z.string().optional(), requireQueued: z.boolean().optional() }), result: Ok },
+  // Stops the queue's automatic draining: messages already waiting, and those queued meanwhile,
+  // stay queued (ChatState.queuePaused). reason, where core paused it, shows alongside.
+  'conversations.pauseQueue': { params: ConversationRef.extend({ reason: z.string().trim().max(500).optional() }), result: Ok },
+  // Lets a paused queue drain again, in order, once the agent can take the next message.
+  'conversations.resumeQueue': { params: ConversationRef, result: Ok },
+  // Drops every waiting message at once, except one whose delivery is still uncertain, which stays.
+  'conversations.clearQueue': { params: ConversationRef, result: Ok },
   // Releases a message a failed turn held (the first without a ref) to go out when the agent is
   // idle; with now, takes it out of the queue and sends it at once, into the running turn if need be.
   'conversations.sendQueued': { params: ConversationRef.extend({ ref: z.string().optional(), now: z.boolean().optional() }), result: Ok },
@@ -777,13 +972,47 @@ export const rpcMethods = {
   // The latest page of chat items; this connection then receives conversations.chatItems and
   // conversations.chatDelta for the conversation until it unwatches.
   // limit: the latest that many items of the stage rather than all of it, before then naming the
-  // rest.
+  // rest. cursorMode: page by item cursor (chat-item-cursor), so a tail page inside one long stage
+  // has an exact place to continue from. afterSequence: a reconnecting client's last item batch;
+  // core replays what is still buffered and falls back to a tail snapshot otherwise (chat-resume).
   'conversations.watchChat': {
-    params: ConversationRef.extend({ limit: ChatPageLimit.optional(), delivery: z.object({ ref: z.string().uuid(), attempt: z.string().uuid() }).optional() }),
+    params: ConversationRef.extend({ limit: ChatPageLimit.optional(), cursorMode: z.boolean().optional(), afterSequence: z.number().int().nonnegative().optional(), delivery: z.object({ ref: z.string().uuid(), attempt: z.string().uuid() }).optional() }),
     result: ChatPage.extend({ deliveryStatus: z.enum(['submitted', 'undelivered', 'queued', 'uncertain']).optional() })
   },
   'conversations.unwatchChat': { params: ConversationRef, result: Ok },
-  'conversations.chatItems': { params: ConversationRef.extend({ before: z.string().uuid(), limit: ChatPageLimit.optional() }), result: ChatPage },
+  // `cursor` pages by item (chat-item-cursor); `before` is the older stage cursor. Exactly one of
+  // them names where the page ends.
+  'conversations.chatItems': { params: ConversationRef.extend({ before: z.string().uuid().optional(), cursor: z.string().max(4096).optional(), limit: ChatPageLimit.optional() }), result: ChatPage },
+  // Every prompt the conversation keeps, newest bounded so a long history cannot be unbounded.
+  // The message rail reads this instead of paging through every chat item (chat-user-outline).
+  'conversations.userChatItems': {
+    params: ConversationRef,
+    result: z.object({ items: z.array(ChatItem), truncated: z.boolean() })
+  },
+  // Full-history find inside one conversation (chat-search). Hits are oldest first; truncated says
+  // a scan budget stopped the search.
+  'conversations.searchChatItems': {
+    params: ConversationRef.extend({ query: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(500).optional() }),
+    result: z.object({ hits: z.array(ChatSearchHit), truncated: z.boolean() })
+  },
+  // The chat items ending at one item, for jumping to a match without paging back one block at a
+  // time. cursor continues older from the page's oldest item.
+  'conversations.chatItemsAround': {
+    params: ConversationRef.extend({ itemId: z.string().min(1).max(1000), limit: ChatPageLimit.optional() }),
+    result: ChatPage
+  },
+  // Newest conversation_messages matching a query, bounded by a scan budget rather than a full
+  // table scan (history-search). nextCursor continues older; itemId is the turn's user message.
+  'conversations.searchHistory': {
+    params: z.object({
+      query: z.string().trim().min(1).max(200),
+      includeTasks: z.boolean().optional(),
+      includeDelegates: z.boolean().optional(),
+      before: z.number().int().positive().optional(),
+      limit: z.number().int().min(1).max(50).optional()
+    }),
+    result: z.object({ hits: z.array(ConversationMessageHit), nextCursor: z.number().int().positive().nullable(), truncated: z.boolean() })
+  },
   'conversations.stop': { params: ConversationRef, result: Conversation },
   // Lets every chat agent with nothing to do go now rather than after its idle wait, as before an
   // app update; the next message starts each again on the same session.
@@ -841,6 +1070,8 @@ export const rpcMethods = {
   'browser.scroll': { params: BrowserTabRef.extend(browserActions.scroll.shape), result: BrowserAction },
   'browser.select': { params: BrowserTabRef.extend(browserActions.select.shape), result: BrowserAction },
   'browser.wait': { params: BrowserTabRef.extend(browserActions.wait.shape), result: BrowserAction },
+  'browser.drag': { params: BrowserTabRef.extend(browserActions.drag.shape), result: BrowserAction },
+  'browser.evaluate': { params: BrowserTabRef.extend(browserActions.evaluate.shape), result: BrowserAction.extend({ value: z.unknown() }) },
   // The page's console, errors and failed requests, since the tab opened or its last navigation.
   'browser.console': { params: BrowserTabRef.extend({ sinceNavigation: z.boolean().optional(), requestId: z.string().max(80).optional() }), result: BrowserConsole },
   'browser.upload': { params: BrowserTabRef.extend(BrowserUploadOptions.shape), result: BrowserAction },
@@ -885,6 +1116,39 @@ export const rpcMethods = {
   'browser.cancelCapture': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   'browser.devtools': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   'browser.userConsole': { params: z.object({ tabId: BrowserTabId, requestId: z.string().max(80).optional() }), result: BrowserConsole },
+  // 面板的调试用网络 mock：规则只对指定标签页生效，由宿主执行；界面只提交和读取规则。
+  'browser.mockRules': { params: z.object({ tabId: BrowserTabId }), result: z.array(BrowserMockRule) },
+  'browser.mockRule.add': { params: z.object({ tabId: BrowserTabId }).extend(BrowserMockRuleInput.shape), result: BrowserMockRule },
+  'browser.mockRule.set': { params: z.object({ tabId: BrowserTabId, ruleId: z.string().uuid(), enabled: z.boolean() }), result: BrowserMockRule },
+  'browser.mockRule.clear': { params: z.object({ tabId: BrowserTabId, ruleId: z.string().uuid().optional() }), result: z.array(BrowserMockRule) },
+  // The app's own window, for an agent driving its UI. These are app-scoped, not conversation-scoped:
+  // they act on whatever window the desktop is showing, through the same host link as browser.*.
+  'desktop.snapshot': { params: z.object({}), result: AppSnapshot },
+  // A JPEG of the window, base64; the agent's MCP tool passes it on as an image block.
+  'desktop.screenshot': { params: z.object({}), result: z.object({ jpeg: z.string() }) },
+  'desktop.click': { params: z.object({ x: z.number(), y: z.number(), button: z.enum(['left', 'right', 'middle']).optional() }), result: Ok },
+  'desktop.drag': { params: z.object({ fromX: z.number(), fromY: z.number(), toX: z.number(), toY: z.number() }), result: Ok },
+  'desktop.type': { params: z.object({ text: z.string().min(1).max(10_000) }), result: Ok },
+  'desktop.key': { params: z.object({ key: z.string().min(1).max(100) }), result: Ok },
+  // Semantic actions: settings, a new chat, a conversation, a dock tab, the dock's width.
+  'desktop.command': { params: AppCommand, result: Ok },
+  // OS-level computer use (feature `computer-use`): other applications on this machine, through the
+  // desktop app's Windows UI Automation sidecar. App-scoped like desktop.*; a conversation's agent
+  // reaches them only while the user has turned 桌面控制 on. `capabilities` stays readable so the
+  // settings page can say why the sidecar is unavailable.
+  'computer.capabilities': { params: z.object({}), result: ComputerCapabilities },
+  'computer.permissions': { params: z.object({ open: z.boolean().optional() }), result: ComputerPermissions },
+  'computer.apps': { params: z.object({ allowedMonitors: z.array(z.string().trim().min(1).max(200)).max(16).optional() }), result: ComputerListAppsResult },
+  'computer.windows': { params: z.object({ app: z.string().trim().min(1).max(500), allowedMonitors: z.array(z.string().trim().min(1).max(200)).max(16).optional() }), result: ComputerListWindowsResult },
+  'computer.launch': { params: z.object({ app: z.string().trim().min(1).max(500), activate: z.boolean().optional() }), result: ComputerLaunchResult },
+  'computer.snapshot': { params: ComputerSnapshotParams, result: ComputerSnapshotResult },
+  'computer.action': { params: ComputerActionParams, result: ComputerActionResult },
+  // 用户设置的显示器范围：空列表表示所有显示器。只有设置页写入，Agent 没有对应工具。
+  'computer.monitorScope': { params: z.object({}), result: ComputerMonitorScope },
+  'computer.setMonitorScope': { params: ComputerMonitorScope, result: ComputerMonitorScope },
+  // 操作审计：最近的动作与拒绝/失败，最新的在前；只读，不含输入内容。
+  'computer.audit': { params: z.object({ limit: z.number().int().min(1).max(COMPUTER_AUDIT_MAX_ENTRIES).optional() }), result: ComputerAuditResult },
+  'computer.clearAudit': { params: z.object({}), result: Ok },
   // An upload in chunks; core checks and stores the image on commit.
   'attachments.begin': {
     params: z.object({ size: z.number().int().nonnegative().max(MAX_ATTACHMENT_BYTES) }),
@@ -895,6 +1159,17 @@ export const rpcMethods = {
     result: Ok
   },
   'attachments.commit': { params: z.object({ uploadId: z.string().min(1).max(64) }), result: AttachmentInfo },
+  // The upload copied under the conversation's project attachments folder, as a path its agent can
+  // read. Unlike commitText this accepts any bytes, so a browser or a remote core can take a file
+  // without a path on core's machine.
+  'attachments.commitFile': {
+    params: z.object({
+      uploadId: z.string().min(1).max(64),
+      conversationId: z.string().uuid(),
+      name: z.string().trim().min(1).max(255)
+    }),
+    result: z.object({ path: z.string(), relative: z.string() })
+  },
   // The upload as a text file for the conversation's agent to read, by its path on core's machine.
   'attachments.commitText': {
     params: z.object({ uploadId: z.string().min(1).max(64), conversationId: z.string().uuid() }),
@@ -930,6 +1205,7 @@ export const rpcMethods = {
   // command: run it as the tab's process instead of the user's shell (an agent's own TUI).
   'terminals.open': { params: z.object({ cwd: z.string().optional(), colorPrompt: z.boolean().optional(), command: z.string().trim().min(1).max(4000).optional(), title: z.string().trim().min(1).max(200).optional() }), result: Terminal },
   'terminals.close': { params: z.object({ id: z.string().uuid() }), result: Ok },
+  'terminals.rename': { params: z.object({ id: z.string().uuid(), title: z.string().trim().min(1).max(200) }), result: Terminal },
   // An agent's own terminals, called by Antumi's MCP server for the conversation it serves: run a
   // command in a new tab the user sees, read the end of what it printed, stop it. A conversation
   // reaches only the terminals it opened.
@@ -1010,6 +1286,26 @@ export const rpcMethods = {
     }),
     result: Ok
   },
+  // The repositories inside a project folder, with each one's branch and uncommitted count. A
+  // folder with two or more is a group: a chat or task opened from it uses every repository.
+  // A folder that is itself a repository answers rootIsRepo and lists nothing below it.
+  'projectGroups.describe': {
+    params: z.object({
+      path: z.string().trim().min(1).max(4096),
+      options: ProjectGroupScanOptions.optional(),
+      // Rescans now instead of answering from core's short cache.
+      refresh: z.boolean().optional()
+    }),
+    result: ProjectGroupInfo
+  },
+  // The same for several projects at once, so the sidebar draws member rows without one call each.
+  'projectGroups.list': {
+    params: z.object({
+      paths: z.array(z.string().trim().min(1).max(4096)).min(1).max(100),
+      refresh: z.boolean().optional()
+    }),
+    result: z.array(ProjectGroupInfo)
+  },
   // Project paths any task or conversation has used, most recent first; kept after they are gone.
   'projects.recent': { params: z.object({}), result: z.array(z.string()) },
   // Cached checkout identities for immediate display, plus paths to refresh in the background.
@@ -1022,11 +1318,11 @@ export const rpcMethods = {
   // Removes each worktree checkCleanWorktree allows, as it stands now; branches stay.
   'worktrees.clean': { params: z.object({ paths: z.array(z.string().min(1)).min(1).max(500) }), result: z.array(WorktreeCleanResult) },
   'projects.forget': { params: z.object({ path: z.string().min(1) }), result: Ok },
-  // The project's .antumi/project.json as its checkout has it, or null when it has none.
+  // The project's .workbench/project.json as its checkout has it, or null when it has none.
   'projects.config': { params: z.object({ path: z.string().min(1) }), result: ProjectConfigInfo.nullable() },
   // Trusts the commands the user was shown, by their hash; ones changed since are refused again.
   'projects.trustConfig': { params: z.object({ path: z.string().min(1), hash: z.string().min(1).max(200) }), result: Ok },
-  // Writes the project's .antumi/project.json as the user filled it in, its commands allowed as
+  // Writes the project's .workbench/project.json as the user filled it in, its commands allowed as
   // written; with nothing in it, the file goes. Answers with what it now holds. Needs project-config-edit.
   'projects.writeConfig': { params: z.object({ path: z.string().min(1), config: ProjectConfig }), result: ProjectConfigInfo.nullable() },
   // A config to start the form from, read off the project's files (its lockfiles, a setup written
@@ -1098,6 +1394,52 @@ export const rpcMethods = {
   // The user looked at a run's result (its conversation), or at all of a routine's.
   'routines.markSeen': { params: z.object({ runId: z.string().uuid() }), result: Ok },
   'routines.markAllSeen': { params: z.object({ routineId: z.string().uuid() }), result: Ok },
+  // 多阶段工作流：保存的定义、它们在某条父会话里的运行。阶段本身通过 agentCalls 执行，
+  // 所以原有权限、只读和并发队列规则不变。start 只创建运行并异步推进，立即返回当前状态；
+  // approve 处理 before/after 审批暂停；retry/resume 从失败或取消中恢复；cancelStage 停止
+  // 单个在跑的阶段；cancel 取消整次运行并取消仍在执行的阶段委派。
+  'workflows.list': { params: z.object({}), result: z.array(Workflow) },
+  'workflows.save': { params: WorkflowFields.extend({ id: z.string().uuid().optional() }), result: Workflow },
+  'workflows.remove': { params: z.object({ id: z.string().uuid() }), result: Ok },
+  'workflows.runs': {
+    params: z.object({
+      workflowId: z.string().uuid().optional(),
+      conversationId: z.string().uuid().optional(),
+      limit: z.number().int().min(1).max(200).default(50)
+    }),
+    result: z.array(WorkflowRun)
+  },
+  'workflows.start': {
+    params: z.object({
+      workflowId: z.string().uuid(),
+      conversationId: z.string().uuid(),
+      inputs: z.record(z.string().max(100), z.string().max(20000)).default({})
+    }),
+    result: WorkflowRun
+  },
+  // decision: approve 继续暂停的阶段，reject 结束整次运行并记为已取消。
+  'workflows.approve': {
+    params: z.object({
+      runId: z.string().uuid(),
+      stageId: z.string().trim().min(1).max(100),
+      decision: z.enum(['approve', 'reject']),
+      note: z.string().trim().max(2000).optional()
+    }),
+    result: WorkflowRun
+  },
+  // 重试一个失败/被取消/后置审批中的阶段；因并行失败被取消的兄弟阶段一并回到待执行。
+  'workflows.retry': {
+    params: z.object({ runId: z.string().uuid(), stageId: z.string().trim().min(1).max(100) }),
+    result: WorkflowRun
+  },
+  // 恢复一次已失败或被取消的运行：保留已完成阶段，其余回到待执行并重新走审批。
+  'workflows.resume': { params: z.object({ runId: z.string().uuid() }), result: WorkflowRun },
+  // 取消单个正在执行的阶段；同一次运行的其它未结束阶段也停止，运行标记为已取消，可再恢复。
+  'workflows.cancelStage': {
+    params: z.object({ runId: z.string().uuid(), stageId: z.string().trim().min(1).max(100) }),
+    result: WorkflowRun
+  },
+  'workflows.cancel': { params: z.object({ runId: z.string().uuid() }), result: WorkflowRun },
   // Group chats, newest activity first. A member's conversation is a conversation of its own, with
   // the group chat's id on it; the chat behind each member's posts is read there.
   'discussions.list': { params: z.object({}), result: DiscussionList },
@@ -1274,6 +1616,51 @@ export const rpcMethods = {
   // Merges on the host, only while its head is still the commit the client saw; the remote branch
   // stays, as the worktree holds it.
   'pullRequests.merge': { params: PullRequestRepoParams.extend({ method: PullRequestMergeMethod, expectedHeadSha: z.string().regex(/^[0-9a-f]{40}$/) }), result: PullRequestLink },
+  // Asks the host to restart the failed checks named, then returns the link as the next fetch sees
+  // it. Refused when none of them can be restarted in place (an external status, a non-Actions
+  // provider). Needs pull-request-check-rerun.
+  'pullRequests.rerunChecks': { params: PullRequestRepoParams.extend({ ids: z.array(z.string().min(1).max(200)).min(1).max(50) }), result: PullRequestLink },
+  // The generated review guide for one PR, its in-flight or failed run, and the PR's head commit
+  // now. Reading never calls a model; a guide for an earlier head stays readable and is shown as
+  // such, never rewritten in place.
+  'pullRequests.reviewGuide': { params: PullRequestRepoParams, result: PullRequestReviewGuideResult },
+  // Starts generation from the PR's current head. force rewrites a guide for the same head; without
+  // it a guide already written from that head is returned without another model call.
+  'pullRequests.generateReviewGuide': { params: PullRequestRepoParams.extend({ force: z.boolean().optional() }), result: PullRequestReviewGuideStart },
+  // The review view's read: threads with the host's own ids, and what this account may do to them.
+  // A host that cannot resolve threads says so in capabilities instead of drawing a dead button.
+  'pullRequests.reviewThreads': { params: PullRequestRepoParams, result: PullRequestReviewThreads },
+  // Changed files with their hunks, so a draft comment can be anchored on a real diff line.
+  'pullRequests.reviewFiles': { params: PullRequestRepoParams, result: PullRequestReviewFiles },
+  // Replies in an existing thread, on the host. `threadId` is the host's thread id from reviewThreads.
+  'pullRequests.replyToThread': {
+    params: PullRequestRepoParams.extend({ threadId: z.string().min(1).max(500), body: z.string().trim().min(1).max(65_536) }),
+    result: Ok
+  },
+  // Resolves or unresolves a thread where the host supports it. Refused (pull-request-review-unsupported)
+  // rather than accepted locally when it does not.
+  'pullRequests.resolveThread': {
+    params: PullRequestRepoParams.extend({ threadId: z.string().min(1).max(500), resolved: z.boolean() }),
+    result: Ok
+  },
+  // Submits one review: the verdict, an optional summary, and every inline draft. expectedHeadSha is
+  // the head the drafts were written against; a moved head is refused (pull-request-head-moved) and
+  // nothing is posted. One submission per PR at a time (pull-request-review-busy).
+  'pullRequests.submitReview': {
+    params: PullRequestRepoParams.extend({
+      expectedHeadSha: z.string().regex(/^[0-9a-f]{40}$/),
+      verdict: PullRequestReviewVerdict,
+      body: z.string().max(65_536),
+      comments: z.array(PullRequestReviewCommentDraft).max(50)
+    }),
+    result: PullRequestLink
+  },
+  // What core does on its own for each of the task's pull requests: merge once every check passed,
+  // or hand failed checks back to the task's agent. Both stay off until the user enables them here.
+  'pullRequests.automation': { params: PullRequestTaskParams, result: z.array(PullRequestAutomation) },
+  // Turns either on or off, and picks the merge method. A switch the user changes lets core try the
+  // current head once more; nothing is ever merged without auto-merge having been turned on.
+  'pullRequests.setAutomation': { params: PullRequestRepoParams.extend({ mergeEnabled: z.boolean().optional(), mergeMethod: PullRequestMergeMethod.optional(), handoffChecks: z.boolean().optional() }), result: PullRequestAutomation },
   // An agent opening a pull request for its task, called by Antumi's MCP server for the
   // conversation it serves; the user confirms in the chat where the agent asks nothing itself.
   'pullRequests.agentCreate': {
@@ -1287,14 +1674,33 @@ export const rpcMethods = {
   'danmaku.status': { params: DanmakuStatusParams, result: DanmakuStatus },
   // The lines kept. Needs danmaku.
   'danmaku.corpus': { params: DanmakuCorpusParams, result: DanmakuCorpusInfo },
-  'danmaku.clearCorpus': { params: z.object({ tone: DanmakuTone.optional() }), result: DanmakuCorpusInfo }
+  'danmaku.clearCorpus': { params: z.object({ tone: DanmakuTone.optional() }), result: DanmakuCorpusInfo },
+  // 会话内一个文件的持久行级归属：按行内容哈希读取；保存的是工具输入里 Agent 写下的行。
+  // 人工改过内容后哈希对不上，客户端自然读不到归属。旧客户端不调用即可，不影响协议版本。
+  'attribution.read': {
+    params: z.object({ conversationId: z.string().uuid(), path: z.string().min(1).max(32_768) }),
+    result: z.object({ lines: z.array(AttributionLine) })
+  },
+  'attribution.record': {
+    params: z.object({
+      conversationId: z.string().uuid(),
+      path: z.string().min(1).max(32_768),
+      stageId: z.string().min(1).max(200),
+      lines: AttributionLines
+    }),
+    result: AttributionRecord
+  }
 } as const
 
 export const rpcNotifications = {
   'usage.analyticsChanged': z.object({}),
   // Every pull request of the task (pullRequests.list) after one is opened, refreshed or forgotten.
   'pullRequests.changed': z.object({ taskId: z.string(), links: z.array(PullRequestLink) }),
+  // A task's automation settings or the result of one automatic action changed.
+  'pullRequests.automationChanged': z.object({ taskId: z.string(), states: z.array(PullRequestAutomation) }),
   'git.changed': z.object({}),
+  // A TFVC project's pending changes or ignore rules changed; project is the folder tfs.status takes.
+  'tfs.changed': z.object({ project: z.string() }),
   'system.awakeChanged': z.object({ status: ComputerAwakeStatus }),
   'system.chatSettingsChanged': z.object({ settings: ChatSettings }),
   // Every installed skills repository (skills.list) after one is installed, updated, rolled back or removed.
@@ -1317,6 +1723,8 @@ export const rpcNotifications = {
   'schedules.changed': z.object({ runs: ScheduledRunList }),
   // Every routine (routines.list) whenever one, or one of its runs, changes.
   'routines.changed': z.object({ routines: RoutineList }),
+  // 一次工作流运行的状态变化（派发、审批暂停、完成、失败、取消）；客户端据此更新对应运行。
+  'workflows.changed': z.object({ run: WorkflowRun }),
   // A group chat changed: its state, its members' status, or a post was added or settled.
   'agentProfiles.changed': z.object({ profile: AgentProfile }),
   // Only that it changed: a client showing that agent's memory lists it again.
@@ -1336,7 +1744,7 @@ export const rpcNotifications = {
   // A conversation's to-dos as they now stand; to every connection, as they are few and short.
   'todos.changed': z.object({ conversationId: z.string(), groups: TodoList }),
   // Items added or changed, newest revision each; only to connections watching the conversation.
-  'conversations.chatItems': z.object({ conversationId: z.string(), items: ChatItemList, replaceStage: z.string().optional() }),
+  'conversations.chatItems': z.object({ conversationId: z.string(), items: ChatItemList, replaceStage: z.string().optional(), sequence: z.number().int().nonnegative().optional() }),
   // Text streamed onto an assistant or reasoning item the client already holds. Item ids are
   // unique within a stage only; an older core leaves the stage out.
   'conversations.chatDelta': z.object({ conversationId: z.string(), stageId: z.string().optional(), itemId: z.string(), append: z.string() }),

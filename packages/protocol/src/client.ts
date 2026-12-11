@@ -99,6 +99,8 @@ export type RpcConnection = RpcClient & {
   closed: Promise<void>
   // What the core said it supports beyond the protocol version (see CORE_FEATURES).
   features: readonly string[]
+  // The core process this connection talks to; a different id means its sequences restarted.
+  instance?: string
   // Core's home folder, where core said (see system.hello).
   home?: { path: string; windows: boolean }
   // Where worktrees go unless the user picked a folder (see system.hello).
@@ -136,7 +138,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.instance ? { instance: hello.instance } : {}), ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
       } catch (error) {
         socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

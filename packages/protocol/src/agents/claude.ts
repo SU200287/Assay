@@ -1,5 +1,14 @@
 import type { AgentDescriptor } from './agent-descriptor'
+import type { ChatCommand } from '../chat'
 import { CLAUDE_PRICES } from './model-prices'
+
+// The CLI's own stable commands, shown at once while a read of the agent's full list (including
+// the user's skills) starts it: a fresh chat's `/` menu has something useful before the CLI answers.
+const CLAUDE_CHAT_COMMANDS = {
+  clear: { name: 'clear', description: '清空当前对话', argumentHint: null, argumentMode: 'none' },
+  compact: { name: 'compact', description: '总结目前的对话，腾出上下文', argumentHint: null, argumentMode: 'none' },
+  init: { name: 'init', description: '为项目创建 CLAUDE.md', argumentHint: null, argumentMode: 'none' }
+} as const satisfies Record<string, ChatCommand>
 
 export const claude: AgentDescriptor = {
   quotaAutomation: { model: 'haiku', resetCredits: false },
@@ -15,6 +24,7 @@ export const claude: AgentDescriptor = {
     usageWhere: 'Use at claude.ai or in Claude Desktop Settings → Usage'
   } },
   label: 'Claude Code',
+  builtInChatCommands: Object.values(CLAUDE_CHAT_COMMANDS),
   cli: 'claude',
   setup: 'account',
   modes: {

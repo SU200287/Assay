@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
 import { TaskImage } from './attachments'
-import { TaskLaunchOptions, type ChatTurnActivity } from './chat'
+import { ChatImage, ChatTurnState, TaskLaunchOptions, type ChatTurnActivity } from './chat'
 import { SourceSnapshot, TaskSource } from './source'
 import { TaskChannelSource } from './channel'
 
@@ -374,4 +374,62 @@ export const TaskCheck = z.object({
   createdAt: z.number()
 })
 export type TaskCheck = z.infer<typeof TaskCheck>
+
+// 一轮聊天的证据：开始时的仓库版本、结束时的仓库版本，以及这一轮真实产生的文件改动、
+// 浏览器截图和检查。只有 core 实际观察到的数据才会写进来，不根据文案推断“复现/修复”。
+export const TurnEvidenceRepo = z.object({
+  // 用户选择的仓库路径。
+  path: z.string(),
+  // 实际读取版本的工作区；任务会话里是 worktree，没有 worktree 时为空。
+  worktreePath: z.string().nullable(),
+  beforeHead: z.string().nullable(),
+  beforeDiffHash: z.string().nullable(),
+  afterHead: z.string().nullable(),
+  afterDiffHash: z.string().nullable()
+})
+export type TurnEvidenceRepo = z.infer<typeof TurnEvidenceRepo>
+
+// 这一轮工具实际写入的文件，按路径合并；project 为 null 表示没有匹配到任务仓库。
+export const TurnEvidenceFile = z.object({
+  path: z.string(),
+  project: z.string().nullable(),
+  change: z.enum(['add', 'update', 'delete']).catch('update'),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative()
+})
+export type TurnEvidenceFile = z.infer<typeof TurnEvidenceFile>
+
+// 这一轮结束前运行过的检查，状态在读取时按当前工作区重新判定是否过期。
+export const TurnEvidenceCheck = z.object({
+  id: z.string(),
+  command: z.string(),
+  cwd: z.string(),
+  exitCode: z.number().int().nullable(),
+  durationMs: z.number().int().nonnegative(),
+  head: z.string().nullable(),
+  diffHash: z.string().nullable(),
+  status: TaskCheckStatus
+})
+export type TurnEvidenceCheck = z.infer<typeof TurnEvidenceCheck>
+
+export const TurnEvidence = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  conversationId: z.string(),
+  stageId: z.string(),
+  // 与聊天里的 turn 项同一个 id，客户端据此把证据挂到对应回合。
+  turnId: z.string(),
+  state: ChatTurnState,
+  // 这一轮被观察到的开始时间；没有用户消息的后台回合可能没有精确时间，为 null。
+  startedAt: z.number().nullable(),
+  settledAt: z.number(),
+  repos: z.array(TurnEvidenceRepo),
+  files: z.array(TurnEvidenceFile),
+  checks: z.array(TurnEvidenceCheck),
+  // 浏览器工具真实返回的截图附件，按出现顺序去重。
+  screenshots: z.array(ChatImage),
+  // 读取时发现 HEAD 或工作区 diff 已经变化，说明证据不再对应当前工作区；null 表示仍然有效。
+  staleReason: z.string().nullable()
+})
+export type TurnEvidence = z.infer<typeof TurnEvidence>
 

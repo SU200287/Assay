@@ -15,6 +15,8 @@ export const AppEnvironment = z.object({
   port: z.number().int().positive().nullable(),
   url: z.string().nullable(),
   terminalId: z.string().uuid().nullable(),
+  // 页面由外部服务提供（如 IIS），core 只探测地址、不持有进程；停止只关闭这条记录。
+  external: z.boolean().optional(),
   startedAt: z.number().nullable(),
   lastError: z.string().nullable()
 })

@@ -66,6 +66,9 @@ export const GitAction = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('push'), remote: z.string().optional(), name: Ref.optional(), from: Ref.optional(), force: z.boolean().optional() }),
   // A local branch set to track a remote one (refs/remotes/…), or to track none; needs git-push-target.
   z.object({ kind: z.literal('track'), ref: Ref, upstream: Ref.nullable() }),
+  // Stages or unstages these paths, relative to the checkout root.
+  z.object({ kind: z.literal('stage'), files: z.array(Ref).min(1).max(500) }),
+  z.object({ kind: z.literal('unstage'), files: z.array(Ref).min(1).max(500) }),
   // amend: folds the changes into the commit checked out, its message replaced; needs git-amend.
   z.object({ kind: z.literal('commit'), message: z.string().trim().min(1).max(10000), push: z.boolean(), amend: z.boolean().optional() }),
   z.object({ kind: z.literal('merge'), ref: Ref }),
@@ -108,7 +111,9 @@ export function checkGitOperation(kind: GitTarget['kind'], action: GitAction, bu
   const mergeAction = ['resolve', 'continue', 'abort'].includes(action.kind)
   if (status.operation && !mergeAction) return 'git-in-progress'
   if (mergeAction && status.operation !== 'merge' && !status.rebase && !status.picking) return 'git-in-progress'
-  if (['switch', 'detach', 'pull', 'merge', 'rebase', 'cherryPick', 'revert'].includes(action.kind) && status.changes > 0) return 'uncommitted-changes'
+  // A pull is git's to judge: it succeeds over local work the incoming commits do not touch, and
+  // refuses by itself where they would overwrite it. Switching and merging start from a clean tree.
+  if (['switch', 'detach', 'merge', 'rebase', 'cherryPick', 'revert'].includes(action.kind) && status.changes > 0) return 'uncommitted-changes'
   if (['commit', 'push', 'pull', 'merge', 'rebase', 'cherryPick', 'revert'].includes(action.kind) && !status.branch) return 'git-no-branch'
   if (action.kind === 'switch') {
     const branch = status.branches.find((branch) => branch.ref === action.ref)

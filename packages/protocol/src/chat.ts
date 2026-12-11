@@ -88,7 +88,11 @@ export const ChatSettings = z.object({
   disabledAgents: z.array(AgentKind).optional(),
   // Whether core accepts a task on the user's behalf once every pull request of its branches is
   // merged (checkAcceptOnMerge). Off by default. Older cores omit it.
-  pullRequestAutoAccept: z.boolean().optional()
+  pullRequestAutoAccept: z.boolean().optional(),
+  // Whether agents may read and drive other applications on this machine (OS-level computer use).
+  // Off by default: it reaches beyond Antumi's own windows. Read at each agent start. Older cores
+  // omit it.
+  computerUse: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -226,13 +230,27 @@ export type ChatQuestion = z.infer<typeof ChatQuestion>
 export const ChatImage = z.object({ id: AttachmentId, width: z.number().int().positive(), height: z.number().int().positive(), name: z.string().optional() })
 export type ChatImage = z.infer<typeof ChatImage>
 
+// The options a message was queued under: the model, effort and permission mode the stage showed
+// at that moment. Core applies them for that send alone, then puts the conversation's own choices
+// back. Older cores leave it out.
+export const ChatQueuedOptions = z.object({
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.string().trim().min(1).max(200).optional(),
+  permissionMode: z.string().trim().min(1).max(200).optional()
+})
+export type ChatQueuedOptions = z.infer<typeof ChatQueuedOptions>
+
 // A message waiting for the turn to end, in the order the user wrote them; held after an
 // interrupted or failed turn until the user sends or drops it. ref names the user item it becomes.
 export const ChatQueued = z.object({
   ref: z.string(), text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]),
+  // When the message was queued, for the queue card; older cores leave it out.
+  at: z.number().optional(),
   references: z.array(ChatReference).optional(), deliveryAttempt: z.string().uuid().optional(),
   // A core-added note may hide the user-supplied reference or quote that made this a literal prompt.
-  literalSlashPrompt: z.boolean().optional()
+  literalSlashPrompt: z.boolean().optional(),
+  // The options in force when it was queued, applied when it goes out. Older cores leave it out.
+  options: ChatQueuedOptions.optional()
 })
 export type ChatQueued = z.infer<typeof ChatQueued>
 
@@ -273,7 +291,10 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // set that limit itself (Claude's Bash timeout). Older cores leave it out.
     backgroundLimitMs: z.number().int().positive().optional().catch(undefined),
     // While it runs in the background, Antumi can stop it on its own, apart from the turn
-    // (conversations.stopBackground). Older cores leave it out.
+    // (conversations.stopBackground). Claude sets it for a background Task/Agent (stop_task with
+    // the task_started id); Codex never does for spawnAgent, whose app-server protocol has no
+    // client close-agent request, so a subagent can be stopped only with its parent turn.
+    // Older cores leave it out.
     stoppable: z.boolean().optional(),
     // Why a call stopped short, where the agent says: a background command that ran out its time
     // limit, or background work the user stopped. Older cores leave it out.
@@ -281,6 +302,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
     diffs: z.array(ChatDiff).default([]),
     // What a subagent did, once it reports back: its calls, tokens and time. Older cores leave it out.
     metrics: z.object({ tools: z.number(), tokens: z.number(), durationMs: z.number() }).nullable().optional(),
+    // How long this call itself ran, as its driver saw it start and finish. Older cores leave it out.
+    durationMs: z.number().int().nonnegative().optional(),
     // Images the call returned (a browser screenshot), from core's attachment store. Older cores leave it out.
     images: z.array(ChatImage).optional(),
     // How the agent names an MCP tool for people, and the service it comes from (Claude Code's
@@ -384,7 +407,13 @@ export const ChatItem = z.discriminatedUnion('kind', [
     autoContinueStopped: z.boolean().optional()
   }),
   // A turn's checklist as it last stood, where the turn first touched it.
-  Base.extend({ kind: z.literal('todos'), todos: z.array(ChatTodo) }),
+  Base.extend({
+    kind: z.literal('todos'),
+    todos: z.array(ChatTodo),
+    // Every change during the turn, oldest first, so a client can put each command, thought and
+    // file change under the step that was running when it happened. Older cores leave it out.
+    history: z.array(z.object({ at: z.number(), todos: z.array(ChatTodo) })).max(500).optional()
+  }),
   // The stage as it stands now, one per stage and not part of the conversation's flow: the
   // composer reads it for the options it offers and the progress it shows.
   Base.extend({
@@ -406,6 +435,10 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // The first message waiting for the turn to end, for older clients; queue has them all.
     queued: z.object({ text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]), references: z.array(ChatReference).optional() }).nullable(),
     queue: z.array(ChatQueued).default([]),
+    // The user paused the queue: its messages wait, and none starts the next turn until resumed.
+    // reason says why core paused it, where it did. Older cores leave both out.
+    queuePaused: z.boolean().optional(),
+    queuePauseReason: z.string().nullable().optional(),
     // Whether the agent takes a message into a running turn (Claude Code does, Codex does not).
     steerable: z.boolean().default(false),
     // The slash commands the agent offers; older cores leave it out.
@@ -413,6 +446,16 @@ export const ChatItem = z.discriminatedUnion('kind', [
   })
 ])
 export type ChatItem = z.infer<typeof ChatItem>
+
+// 一条聊天条目里的命中：core 全量查找返回它，客户端用 itemId + occurrence 跳转和高亮。
+export const ChatSearchHit = z.object({
+  itemId: z.string(),
+  stageId: z.string(),
+  at: z.number(),
+  occurrence: z.number().int().nonnegative(),
+  snippet: z.string().max(500)
+})
+export type ChatSearchHit = z.infer<typeof ChatSearchHit>
 
 // Antumi's own tools, as each agent names an MCP tool: Claude Code mcp__<server>__<tool>, Codex
 // <server>.<tool>. The server is `antumi` in every launch config.
@@ -507,7 +550,7 @@ export function isPreviewTool(name: string): boolean {
 }
 
 // The browser tools, named browser_<kind>.
-export const BROWSER_TOOL_KINDS = ['navigate', 'snapshot', 'screenshot', 'click', 'type', 'press', 'hover', 'scroll', 'select', 'wait', 'tabs', 'console', 'upload', 'downloads'] as const
+export const BROWSER_TOOL_KINDS = ['navigate', 'snapshot', 'screenshot', 'click', 'type', 'press', 'hover', 'scroll', 'select', 'drag', 'wait', 'evaluate', 'tabs', 'console', 'upload', 'downloads'] as const
 export type BrowserToolKind = (typeof BROWSER_TOOL_KINDS)[number]
 export function browserToolName(kind: BrowserToolKind): string {
   return `browser_${kind}`

@@ -102,6 +102,15 @@ export const Conversation = z.object({
   // When the user put it away: out of the list and read-only until taken out again. Older cores
   // leave it out.
   archivedAt: z.number().nullable().optional(),
+  // When the user settled it: out of the working list without being archived. Settling clears
+  // pinnedAt and snoozedUntil and cancels a usage-limit resume waiting for it. Older cores leave
+  // it out.
+  settledAt: z.number().nullable().optional(),
+  // When a snooze ends (epoch ms): hidden from the working list until then, and the idle sweep
+  // leaves it alone meanwhile. Older cores leave it out.
+  snoozedUntil: z.number().nullable().optional(),
+  // Whether the idle sweep may put it away at all. Older cores leave it out.
+  autoSettleDisabled: z.boolean().optional(),
   // The routine whose run opened it, which keeps it out of the list: it is reached from the
   // routine's history. Older cores leave it out.
   routineId: z.string().uuid().nullable().optional(),
@@ -209,6 +218,20 @@ export type ConversationSearchMessage = z.infer<typeof ConversationSearchMessage
 export const ConversationSearchHit = z.object({ conversationId: z.string().uuid(), snippet: z.string(), message: ConversationSearchMessage.optional() })
 export type ConversationSearchHit = z.infer<typeof ConversationSearchHit>
 
+// One message matching a history search. itemId is the chat item to reveal: the user message
+// (`u:<ref>`) opening the hit's turn, so an assistant hit lands on that turn. null when the
+// message predates the turn's user message or its ref is unreadable.
+export const ConversationMessageHit = z.object({
+  conversationId: z.string().uuid(),
+  stageId: z.string().uuid(),
+  messageId: z.string().max(200),
+  itemId: z.string().nullable(),
+  role: z.enum(['user', 'assistant']),
+  snippet: z.string().max(500),
+  at: z.number()
+})
+export type ConversationMessageHit = z.infer<typeof ConversationMessageHit>
+
 // What a project folder has checked out: a branch, or a short commit id when HEAD is detached.
 // branch is null when the folder is not in a git repo. Older cores send no status fields.
 export const ProjectHead = z.object({
@@ -293,6 +316,19 @@ export function checkEditAdditionalProjects(
 
 export function isHelper(conversation: Pick<Conversation, 'helperOf'>): boolean {
   return conversation.helperOf != null
+}
+
+// A snooze that has not ended yet; an older end time reads as awake again.
+export function isSnoozed(conversation: Pick<Conversation, 'snoozedUntil'>, now = Date.now()): boolean {
+  return conversation.snoozedUntil != null && conversation.snoozedUntil > now
+}
+
+// The conversations the working list shows: not archived, not settled and not snoozed right now.
+export function isWorkingConversation(
+  conversation: Pick<Conversation, 'archivedAt' | 'settledAt' | 'snoozedUntil'>,
+  now = Date.now()
+): boolean {
+  return conversation.archivedAt == null && conversation.settledAt == null && !isSnoozed(conversation, now)
 }
 
 // A helper does a small thing rather than plan one: any mode but planning.

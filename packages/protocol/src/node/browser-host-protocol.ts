@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { browserActions, BrowserCaptureOptions, BrowserConsole, BrowserHandoffResume, BrowserNavigateTo, BrowserNavigationOutcome, BrowserPageContext, BrowserScreenshotOptions, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from '../browser'
+import { AppCommand, AppSnapshot, browserActions, BrowserCaptureOptions, BrowserConsole, BrowserHandoffResume, BrowserMockRule, BrowserMockRuleInput, BrowserNavigateTo, BrowserNavigationOutcome, BrowserPageContext, BrowserScreenshotOptions, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from '../browser'
 import { BrowserDownload, BrowserDownloadAction, MAX_BROWSER_UPLOAD_BYTES, SnapshotRef } from '../browser'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from '../plugin-browser'
+import { ComputerActionParams, ComputerActionResult, ComputerCapabilities, ComputerLaunchResult, ComputerListAppsResult, ComputerListWindowsResult, ComputerPermissions, ComputerSnapshotParams, ComputerSnapshotResult } from '../computer-use'
 
 // JSON-RPC-shaped lines over a loopback WebSocket between core and the browser host, which the
 // desktop app runs in its main process. The app writes where to connect to the host file
@@ -58,10 +59,36 @@ export const browserHostMethods = {
   scroll: { params: TabRef.extend(browserActions.scroll.shape), result: ActionResult },
   select: { params: TabRef.extend(browserActions.select.shape), result: ActionResult },
   wait: { params: TabRef.extend(browserActions.wait.shape), result: ActionResult },
+  drag: { params: TabRef.extend(browserActions.drag.shape), result: ActionResult },
+  evaluate: { params: TabRef.extend(browserActions.evaluate.shape), result: ActionResult.extend({ value: z.unknown() }) },
   console: { params: TabRef.extend({ sinceNavigation: z.boolean().optional(), requestId: z.string().max(80).optional() }), result: BrowserConsole },
+  // 调试用网络 mock：规则由宿主保存并在 Playwright 层执行，core 与界面只读写规则。
+  'mock.rules': { params: TabRef, result: z.object({ rules: z.array(BrowserMockRule) }) },
+  'mock.add': { params: TabRef.extend(BrowserMockRuleInput.shape), result: z.object({ rule: BrowserMockRule }) },
+  'mock.set': { params: TabRef.extend({ ruleId: z.string().uuid(), enabled: z.boolean() }), result: z.object({ rule: BrowserMockRule }) },
+  'mock.clear': { params: TabRef.extend({ ruleId: z.string().uuid().optional() }), result: z.object({ rules: z.array(BrowserMockRule) }) },
   upload: { params: TabRef.extend({ ref: SnapshotRef, files: z.array(z.object({ name: z.string().min(1).max(255).regex(/^[^/\\\x00]+$/), mimeType: z.string().min(1).max(200), data: z.string().max(Math.ceil(MAX_BROWSER_UPLOAD_BYTES / 3) * 4) })).min(1).max(10) }), result: ActionResult },
   'downloads.list': { params: z.object({}), result: z.array(BrowserDownload) },
   'downloads.action': { params: z.object({ id: z.string().uuid(), action: BrowserDownloadAction }), result: Ok },
+  // The app's own window, driven by an agent: the semantic commands it can take, and the window
+  // itself for what only a pointer or a key can reach. Coordinates are the page's CSS pixels.
+  'app.snapshot': { params: z.object({}), result: AppSnapshot },
+  'app.screenshot': { params: z.object({}), result: z.object({ jpeg: z.string() }) },
+  'app.click': { params: z.object({ x: z.number(), y: z.number(), button: z.enum(['left', 'right', 'middle']).optional() }), result: Ok },
+  'app.drag': { params: z.object({ fromX: z.number(), fromY: z.number(), toX: z.number(), toY: z.number() }), result: Ok },
+  'app.type': { params: z.object({ text: z.string() }), result: Ok },
+  'app.key': { params: z.object({ key: z.string().min(1).max(100) }), result: Ok },
+  'app.command': { params: AppCommand, result: Ok },
+  // OS-level computer use, run by the desktop app's Windows UI Automation sidecar. Core reaches it
+  // over this same socket, so a headless core never imports Electron; without the app there is none.
+  'computer.capabilities': { params: z.object({}), result: ComputerCapabilities },
+  'computer.permissions': { params: z.object({ open: z.boolean().optional() }), result: ComputerPermissions },
+  // allowedMonitors 由 core 按用户设置注入；桌面端只负责拒绝范围外的窗口。
+  'computer.apps': { params: z.object({ allowedMonitors: z.array(z.string().trim().min(1).max(200)).max(16).optional() }), result: ComputerListAppsResult },
+  'computer.windows': { params: z.object({ app: z.string().trim().min(1).max(500), allowedMonitors: z.array(z.string().trim().min(1).max(200)).max(16).optional() }), result: ComputerListWindowsResult },
+  'computer.launch': { params: z.object({ app: z.string().trim().min(1).max(500), activate: z.boolean().optional() }), result: ComputerLaunchResult },
+  'computer.snapshot': { params: ComputerSnapshotParams, result: ComputerSnapshotResult },
+  'computer.action': { params: ComputerActionParams, result: ComputerActionResult },
   // Core's answer to a hostCheck event.
   'host.resolve': { params: z.object({ checkId: z.string(), allow: z.boolean() }), result: Ok },
   shutdown: { params: z.object({}), result: Ok }

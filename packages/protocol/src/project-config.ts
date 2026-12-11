@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
-// A project's own `.antumi/project.json`, read from the project's checkout rather than a worktree,
-// so an agent editing its copy changes nothing that runs.
+// A project's own `.workbench/project.json` (older checkouts kept `.antumi/project.json`), read
+// from the project root rather than a worktree, so an agent editing its copy changes nothing that
+// runs. The root is the git top level when there is one, else the project folder itself.
 // copy: files the user names, from the project into each new worktree; nothing is copied by
 // default, since what git ignores also holds caches, builds and local credentials.
 // setup: runs once in a worktree just made; check: runs before a task goes for review.
@@ -19,7 +20,8 @@ export const ProjectConfig = z.object({
   setup: ProjectCommand.optional(),
   check: ProjectCommand.optional(),
   // How the app runs for the agent and the user: the command, the page it serves, how to know it
-  // is ready, and extra environment. Optional so older project files keep working.
+  // is ready, and extra environment. Optional so older project files keep working. Without `dev`,
+  // `url` names an already running page (IIS, a deployed site) that core only probes and opens.
   dev: ProjectCommand.optional(),
   url: z.string().trim().min(1).max(2000).optional(),
   ready: z.string().trim().min(1).max(500).optional(),
@@ -30,7 +32,8 @@ export type ProjectConfig = z.infer<typeof ProjectConfig>
 
 export const PROJECT_CONFIG_FILE = 'project.json'
 
-// path: the repo's top level. hash: what trusting it trusts, so a change asks again.
+// path: the project root the config was read from (git top level, or the folder itself).
+// hash: what trusting it trusts, so a change asks again.
 export const ProjectConfigInfo = z.object({
   path: z.string(),
   config: ProjectConfig,

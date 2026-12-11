@@ -126,7 +126,11 @@ export const browserActions = {
   scroll: z.object({ ref: SnapshotRef.optional(), direction: z.enum(['up', 'down', 'left', 'right']), amount: z.number().int().min(1).max(20).optional() }),
   select: z.object({ ref: SnapshotRef, values: z.array(z.string().max(500)).min(1).max(50) }),
   // Waits for text to appear, for text to go, or for a number of seconds.
-  wait: z.object({ text: z.string().max(500).optional(), textGone: z.string().max(500).optional(), seconds: z.number().min(0).max(30).optional() })
+  wait: z.object({ text: z.string().max(500).optional(), textGone: z.string().max(500).optional(), seconds: z.number().min(0).max(30).optional() }),
+  // Drags one snapshot element onto another (sorting, sliders, canvas handles).
+  drag: z.object({ fromRef: SnapshotRef, toRef: SnapshotRef }),
+  // Runs a script in the page and returns its JSON value; for SPA state the tree does not expose.
+  evaluate: z.object({ script: z.string().min(1).max(20_000) })
 } as const
 export type BrowserActionName = keyof typeof browserActions
 
@@ -147,6 +151,39 @@ export const BrowserSnapshot = z.object({ tab: BrowserTab, snapshot: z.string() 
 export const BrowserScreenshot = z.object({ tab: BrowserTab, image: ChatImage })
 export type BrowserScreenshot = z.infer<typeof BrowserScreenshot>
 
+// The app's own window, for an agent that drives its UI. An element is where a click lands, in
+// the CSS pixels of the window's page, and its index is the one the snapshot's text names.
+export const AppElement = z.object({
+  index: z.number().int().nonnegative(),
+  role: z.string().max(100),
+  name: z.string().max(500),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number()
+})
+export type AppElement = z.infer<typeof AppElement>
+
+export const AppSnapshot = z.object({ text: z.string(), elements: z.array(AppElement) })
+export type AppSnapshot = z.infer<typeof AppSnapshot>
+
+// The right panel's tabs, and the semantic actions an agent may ask the app to take.
+export const APP_DOCK_TABS = ['turn', 'trace', 'explorer', 'files', 'git', 'check', 'terminal', 'browser', 'agents', 'accept'] as const
+export const AppDockTab = z.enum(APP_DOCK_TABS)
+export type AppDockTab = z.infer<typeof AppDockTab>
+
+export const APP_COMMANDS = ['setDockWidth', 'openSettings', 'newChat', 'selectConversation', 'openDockTab'] as const
+export const AppCommandName = z.enum(APP_COMMANDS)
+export type AppCommandName = z.infer<typeof AppCommandName>
+
+export const AppCommand = z.object({
+  command: AppCommandName,
+  width: z.number().finite().optional(),
+  conversationId: z.string().uuid().optional(),
+  tab: AppDockTab.optional()
+})
+export type AppCommand = z.infer<typeof AppCommand>
+
 export const BrowserConsole = z.object({
   messages: z.array(z.object({ level: z.string().max(20), text: z.string().max(4000), at: z.number() })),
   errors: z.array(z.string().max(4000)),
@@ -164,12 +201,58 @@ export type BrowserConsole = z.infer<typeof BrowserConsole>
 export type BrowserNetworkRequest = NonNullable<BrowserConsole['network']>[number]
 export type BrowserNetworkDetail = NonNullable<BrowserConsole['request']>
 
+// 网络 mock：用户在浏览器面板为某个标签页添加的规则，命中后由宿主的 Playwright 直接返回
+// 指定响应。规则只保存在宿主内存、只对所属标签页生效，关闭标签页即释放，不写入站点或磁盘。
+export const MAX_BROWSER_MOCK_BODY_CHARS = 200_000
+export const BrowserMockRuleInput = z.object({
+  // URL 子串；含 * 或 ? 时按整段通配符匹配（见 browserMockMatches）。
+  pattern: z.string().trim().min(1).max(2000),
+  // 返回的 HTTP 状态码与 Content-Type。
+  status: z.number().int().min(100).max(599),
+  contentType: z.string().trim().min(1).max(200),
+  // 返回的响应体，按 UTF-8 文本处理。
+  body: z.string().max(MAX_BROWSER_MOCK_BODY_CHARS)
+})
+export type BrowserMockRuleInput = z.infer<typeof BrowserMockRuleInput>
+
+export const BrowserMockRule = BrowserMockRuleInput.extend({
+  id: z.string().uuid(),
+  tabId: BrowserTabId,
+  // 关闭的规则保留在列表里但不参与匹配。
+  enabled: z.boolean(),
+  // 命中次数，方便在面板里确认规则确实生效。
+  hits: z.number().int().nonnegative(),
+  createdAt: z.number()
+})
+export type BrowserMockRule = z.infer<typeof BrowserMockRule>
+
+// 规则匹配：不含通配符时按子串，含 * 或 ? 时按整段 glob。宿主执行与界面标记共用同一判断，
+// 避免两边对「命中」的理解不一致。
+export function browserMockMatches(pattern: string, url: string): boolean {
+  const text = pattern.trim()
+  if (!text) return false
+  if (!/[*?]/.test(text)) return url.includes(text)
+  let source = ''
+  for (const char of text) {
+    if (char === '*') source += '.*'
+    else if (char === '?') source += '.'
+    else source += char.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  try {
+    return new RegExp(`^${source}$`).test(url)
+  } catch {
+    return false
+  }
+}
+
 export const BrowserCaptureMode = z.enum(['page', 'selection', 'element', 'region'])
 export type BrowserCaptureMode = z.infer<typeof BrowserCaptureMode>
 export const BrowserCaptureOptions = z.object({ mode: BrowserCaptureMode, accent: z.string().max(100).optional() })
 export const BrowserPageContext = z.object({
   url: z.string().max(4096), title: z.string().max(500), text: z.string().max(16000),
   selector: z.string().max(2000).nullable(), html: z.string().max(16000), styles: z.record(z.string(), z.string()),
+  // 页面标注里用户写的备注；普通的取元素/选区/取页面没有该字段。
+  note: z.string().max(4000).optional(),
   image: ChatImage.optional()
 })
 export type BrowserPageContext = z.infer<typeof BrowserPageContext>

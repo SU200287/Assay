@@ -14,6 +14,8 @@ describe('Git operation policy', () => {
     const status = GitStatus.parse({ git: true, directory: '/repo', branch: 'main', head: 'abc', upstream: null, ahead: 0, behind: 0, changes: 1, branches: [], remotes: [], blocker: null, operation: null, conflicts: [] })
     expect(checkGitOperation('conversation', { kind: 'merge', ref: 'refs/heads/feature' }, false, status)).toBe('uncommitted-changes')
     expect(checkGitOperation('conversation', { kind: 'detach', ref: 'abc' }, false, status)).toBe('uncommitted-changes')
+    // Pull leaves the dirty check to git: local work is fine unless the incoming commits overwrite it.
+    expect(checkGitOperation('conversation', { kind: 'pull' }, false, status)).toBeNull()
     expect(checkGitOperation('conversation', { kind: 'tag', name: 'v1', ref: 'abc' }, false, status)).toBeNull()
     status.operation = 'merge'
     expect(checkGitOperation('conversation', { kind: 'commit', message: 'commit', push: false }, false, status)).toBe('git-in-progress')
