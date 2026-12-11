@@ -220,7 +220,7 @@ export class TaskService {
   ) {
     const chats = this.requireChats()
     const target = { id: task.id, title: task.title, agent }
-    if (!initial) return { conversation: await chats.startForTask(target, launch), handoff: undefined }
+    if (!initial) return { conversation: await chats.startForTask(target, { ...launch, sandbox: unattended }), handoff: undefined }
     if (!chats.prepareInvestigationHandoff) throw new Rejection('chat-unavailable')
     this.checkSourceInitial(this.get(task.id), initial, unattended)
     const handoff = await chats.prepareInvestigationHandoff(initial.id, agent, () => {
@@ -237,7 +237,7 @@ export class TaskService {
     if (beforeLaunch) this.checkSourceInitial(this.get(task.id), initial, unattended)
     const { modelProvider, ...options } = launch
     const conversation = await chats.startForTask(target, {
-      ...options, opening: undefined, session: 'new', handoffProvider: modelProvider ?? null,
+      ...options, opening: undefined, session: 'new', handoffProvider: modelProvider ?? null, sandbox: unattended,
       readable: [...(launch.readable ?? []), handoff.path]
     })
     return { conversation, handoff: { note: handoff.note, ref: initial.ref } }

@@ -114,6 +114,8 @@ export type TaskChatLaunch = TaskLaunchOptions & {
   images?: readonly string[]
   // The user readies the chat themselves, to write to it (see ConversationService.setSquadGuard).
   byUser?: boolean
+  // A run nobody watches: the daemon keeps the machine's credentials out of its reach.
+  sandbox?: boolean
   // The stage's first message. An agent going on from a handoff reads it there, in the turn the
   // handoff opens; otherwise it is sent once the agent is up.
   opening?: { text: string; imageIds: readonly string[] }
@@ -123,7 +125,7 @@ export type TaskChatLaunch = TaskLaunchOptions & {
 // What a stage's start takes beyond the agent: see TaskChatLaunch; moved says the agent works
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
-type StageLaunch = { byUser?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
+type StageLaunch = { byUser?: boolean; sandbox?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
 type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, options: { requireIdle: boolean; exceptConversationId?: string; switchTo?: string }) => Promise<T>
 // The provider session another conversation's stage ran, taken over through the turn `at` names;
 // neither null means a session the agent can fork, else the fork starts afresh.
@@ -1017,6 +1019,7 @@ export class ConversationService {
       rerouted,
       planOnly: launch.planOnly,
       byUser: launch.byUser,
+      sandbox: launch.sandbox,
       readable: launch.readable,
       opening: launch.opening,
       deferOpening: launch.deferOpening,
@@ -1883,7 +1886,7 @@ export class ConversationService {
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
     const transfer = handoffPath === null ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening }
-    const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart)
+    const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart, undefined, launch.sandbox)
     if (transfer?.deferred && launch.opening) {
       this.deferredOpenings.set(id, { text: handoffMessage(transfer.path, note), imageIds: [...launch.opening.imageIds], handoffPath: transfer.path })
     }
@@ -1935,7 +1938,8 @@ export class ConversationService {
     // The agent account it runs on otherwise; the stage's account says which.
     account?: AccountLaunch | null,
     beforeStart?: () => void,
-    recoveryFailure?: Rejection
+    recoveryFailure?: Rejection,
+    sandbox = false
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
@@ -2025,7 +2029,7 @@ export class ConversationService {
       // The daemon can have been started with a narrower PATH than core. Agent CLIs are discovered
       // with core's PATH, so launch them with the same one: an npm shim such as codex.cmd may sit
       // only on a path the app, not the daemon, inherited.
-      let env = { ...(command.env ?? {}), ...(process.env.PATH ? { PATH: process.env.PATH } : {}) }
+      let env: Record<string, string> = { ...(command.env ?? {}), ...(process.env.PATH ? { PATH: process.env.PATH } : {}) }
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
         const prepared = recovery && recoveryFailure
@@ -2040,6 +2044,9 @@ export class ConversationService {
       const proxy = applyActiveAgentProxy(agent, env, unsetEnv, Boolean(locked))
       env = proxy.env
       unsetEnv = proxy.unsetEnv
+      // Unattended work runs with the machine's credentials out of reach. The user's own runs keep
+      // them, so the agent's sign-in and git push keep working. ANTUMI_SANDBOX=off opts out.
+      if (!locked && (sandbox || this.isUnattended(id)) && process.env.ANTUMI_SANDBOX !== 'off') env = { ...env, ANTUMI_SANDBOX: '1' }
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       if (unsetEnv.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) {
         ({ env, unsetEnv } = blankProxyUnset({ env, unsetEnv }))
@@ -2121,7 +2128,7 @@ export class ConversationService {
     }
     if (retry) {
       const replacement = this.store.startStage(id, agent, stage.providerSessionId, stage.receivedSequence, randomUUID(), stage.planOnly, stage.route, stage.account, stage.backend, stage.workspacePath)
-      return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry)
+      return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry, sandbox)
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
     const previous = this.store.stages(id).filter((candidate) => candidate.id !== stage.id).at(-1)
