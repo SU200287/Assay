@@ -30,6 +30,7 @@ import { Welcome } from './Welcome'
 import { OnboardingDialog } from './OnboardingChecklist'
 import { OPEN_ONBOARDING_EVENT } from './onboarding'
 import { StatusBar } from './StatusBar'
+import { ConnectionNotice } from './ConnectionNotice'
 import { AppSkeleton } from './AppSkeleton'
 import { RoutinesPanel } from './RoutinesPanel'
 import { WorkflowPanel } from './WorkflowPanel'
@@ -1291,12 +1292,20 @@ export function App() {
     void rpc.closed.then(() => {
       if (disposed) return
       useCore.setState({ rpc: null, error: null })
-      void useCore.getState().connect(15)
+      // core 更新或开发时重启通常几秒内回来；多等一会儿，连不上再交给连接提示重试。
+      void useCore.getState().connect(30)
     })
     return () => {
       disposed = true
     }
   }, [rpc])
+
+  // 已连接却没有连接对象：这是重连途中又被 core 重启打断后留下的死状态，
+  // 没有 closed 事件再触发，必须在这里补一次重连，否则界面会一直停在旧会话上。
+  useEffect(() => {
+    if (rpc || coreStatus !== 'connected') return
+    void useCore.getState().connect(30)
+  }, [rpc, coreStatus])
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 900px)')
@@ -1668,6 +1677,8 @@ export function App() {
         <div className="dock-resizer" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={startResize} />
       ) : null}
       <StatusBar />
+      {/* core 断开或暂时连不上时给出显式状态和重试入口，不能让旧会话看起来仍在执行。 */}
+      <ConnectionNotice />
       {narrowSidebar && (draft || empty) ? (
         <button
           ref={sidebarTrigger}

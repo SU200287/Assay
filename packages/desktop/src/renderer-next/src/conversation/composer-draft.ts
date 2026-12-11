@@ -385,6 +385,60 @@ export function clearDraft(conversationId: string | null): void {
   void clearStoredImages(conversationId)
 }
 
+function sameQuoteList(left: readonly ReplyQuote[], right: readonly ReplyQuote[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (quote, index) =>
+        quote.author === right[index]?.author && quote.text === right[index]?.text
+    )
+  )
+}
+
+/**
+ * core 已收下一条消息：只从草稿里移除这条消息自己的正文、引用和图片。
+ * 发送被接收后用户可能已经接着写了下一句或贴了新图片，那些内容必须留下；
+ * 返回移除后剩下的草稿，调用方据此同步输入框。
+ */
+export function settleAcceptedDraft(
+  conversationId: string | null,
+  accepted: { text: string; quotes: readonly ReplyQuote[]; images: number }
+): ComposerDraft {
+  if (!conversationId) return emptyDraft()
+  const draft = readDraft(conversationId)
+  const textWasSent = draft.text === accepted.text
+  const storedQuotes = draft.quotes ?? (draft.quote ? [draft.quote] : [])
+  const quotesWereSent = sameQuoteList(storedQuotes, accepted.quotes)
+  // 图片字节只在整份草稿都属于这条消息时删除；文字消息里新加的图片不能被一起清掉。
+  if (accepted.images > 0 || (textWasSent && quotesWereSent && draft.images.length === 0)) {
+    clearDraft(conversationId)
+    if (textWasSent && quotesWereSent) return emptyDraft()
+    // 带图片的消息发送期间用户仍可能补写文字，把这些内容放回草稿。
+    const rest = emptyDraft()
+    if (!textWasSent) {
+      rest.text = draft.text
+      rest.references = draft.references
+    }
+    if (!quotesWereSent) {
+      rest.quote = storedQuotes[0] ?? null
+      if (storedQuotes.length) rest.quotes = storedQuotes
+    }
+    writeStored(conversationId, rest)
+    return cloneDraft(rest)
+  }
+  const value: ComposerDraft = {
+    ...draft,
+    text: textWasSent ? '' : draft.text,
+    references: textWasSent ? [] : draft.references
+  }
+  if (quotesWereSent) {
+    value.quote = null
+    delete value.quotes
+  }
+  writeStored(conversationId, value)
+  return cloneDraft(value)
+}
+
 // ---- IndexedDB：只存图片字节，不参与文字草稿 ----
 
 type ImageRecord = {

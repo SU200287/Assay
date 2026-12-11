@@ -304,7 +304,9 @@ export const useCore = create<CoreState>((set, get) => ({
   handoff: null,
 
   connect: async (attempts?: number) => {
-    if (get().rpc || get().status === 'connecting') return
+    // 只按“是否已有连接”判断。断开后的重连不能被残留的 connecting 状态挡住，
+    // 否则 core 在打开会话途中再次重启时，界面会永远停在旧状态。
+    if (get().rpc) return
     set({ status: 'connecting', error: null })
 
     // Electron can open the window before core has written its endpoint. Retry while the bridge is
@@ -314,6 +316,12 @@ export const useCore = create<CoreState>((set, get) => ({
 
     const open = async (endpoint: CoreEndpoint) => {
       const rpc = await connectRpc(coreUrl(endpoint))
+      // 两次重连重叠时只留后建立的那条连接，避免旧连接把新连接的状态覆盖回去。
+      const current = get().rpc
+      if (current && current !== rpc) {
+        rpc.close()
+        return
+      }
       const previousInstance = coreInstance
       coreInstance = rpc.instance ?? null
       if (previousInstance !== null && rpc.instance !== undefined && previousInstance !== rpc.instance) {
@@ -389,13 +397,29 @@ export const useCore = create<CoreState>((set, get) => ({
       const unread = reconcileUnread(get().unread, conversations)
       if (unread !== get().unread) writeUnread(unread)
       // 先装好连接和列表，但保持 connecting：首个会话取到之前留在骨架屏，不闪欢迎页。
+      const wasActive = get().activeId
       set({ status: 'connecting', rpc, conversations, tasks, recentProjects, unread, activeId: null })
       const remembered = lastConversationId()
+      // 重连优先回到断开前正在看的会话：它的回合状态和最后一段输出都在这段时间里变过。
       // 上次打开的会话可能已经归档；它只能从“已归档”恢复，不能自动回到活动会话。
-      const first =
-        conversations.find((each) => each.id === remembered && each.archivedAt == null) ??
+      const wanted = [wasActive, remembered].find(
+        (id) => id !== null && conversations.some((each) => each.id === id && each.archivedAt == null)
+      )
+      const target =
+        conversations.find((each) => each.id === wanted && each.archivedAt == null) ??
         conversations.find((each) => each.archivedAt == null)
-      if (first) await get().select(first.id)
+      if (target) {
+        // core 更新或开发时重启会在 hello 之后又断开：打开会话失败时再试几次，
+        // 否则界面会停在旧列表和旧回合状态上，看起来像卡死。
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await get().select(target.id)
+          if (get().selectError === null) break
+          if (!get().rpc) break
+          await new Promise((resolve) => setTimeout(resolve, 1_000))
+        }
+      }
+      // 打开过程中连接被断开（core 又重启了一次）：不要把这个已死的连接标成已连接。
+      if (get().rpc !== rpc) return
       set({ status: 'connected' })
     }
 
@@ -411,6 +435,13 @@ export const useCore = create<CoreState>((set, get) => ({
       }
       try {
         await open(endpoint)
+        if (get().rpc) return
+        // 打开途中连接又断了：继续下一轮，别把 connecting 状态留在界面上。
+        if (attempt < tries - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          continue
+        }
+        set({ status: 'error', error: 'core 连接后立即断开，请重试' })
         return
       } catch (error) {
         if (attempt < tries - 1) {
@@ -719,7 +750,14 @@ export const useCore = create<CoreState>((set, get) => ({
       scheduleConversationCacheSave(id)
     } catch (error) {
       if (generation !== selectGeneration) return
-      set({ selectingId: null, selectError: error instanceof Error ? error.message : String(error) })
+      const message = error instanceof Error ? error.message : String(error)
+      set({ selectingId: null, selectError: message })
+      // 连接在取会话时已经断开：丢掉这条死连接并重连一次，
+      // 否则“重试”会一直撞在同一个断开的 socket 上，界面停在旧会话。
+      if (message === 'connection closed' && get().rpc) {
+        set({ rpc: null })
+        void get().connect(30)
+      }
     }
   },
 
@@ -838,7 +876,9 @@ export const useCore = create<CoreState>((set, get) => ({
 
   stop: async () => {
     const { rpc, activeId } = get()
-    if (!rpc || !activeId) return
+    if (!activeId) return
+    // 断开时不能静默返回：界面上还显示“执行中”，用户点了停止却没有任何反馈。
+    if (!rpc) throw new Error('core 未连接，请先重连再停止')
     await rpc.call('conversations.stop', { id: activeId })
   },
 

@@ -5,6 +5,7 @@ import {
   loadDraftImages,
   readDraft,
   saveDraftImages,
+  settleAcceptedDraft,
   writeDraftCaret,
   writeDraftContent,
   writeDraftImages,
@@ -150,6 +151,52 @@ describe('composer drafts', () => {
 
     expect(readDraft('chat-h')).toEqual({ text: '', quote: null, images: [], references: [] })
     expect(localStorage.getItem('assay.draft.chat-h')).toBeNull()
+  })
+
+  it('removes an accepted message but keeps the next draft typed while it was sending', () => {
+    writeDraftText('chat-accepted', 'hello')
+    writeDraftQuote('chat-accepted', { author: 'Claude', text: 'answer' })
+    // 发送被接收后用户又写了下一句并贴了一张图，这些内容不属于刚才那条消息。
+    writeDraftText('chat-accepted', 'next question')
+    writeDraftImages('chat-accepted', [{ key: 'img-next', file: imageFile() }])
+
+    const remaining = settleAcceptedDraft('chat-accepted', {
+      text: 'hello',
+      quotes: [{ author: 'Claude', text: 'answer' }],
+      images: 0
+    })
+
+    expect(remaining).toMatchObject({ text: 'next question', quote: null })
+    expect(remaining.images.map((image) => image.key)).toEqual(['img-next'])
+    expect(readDraft('chat-accepted').text).toBe('next question')
+  })
+
+  it('removes a text-only message together with its quote when nothing newer remains', () => {
+    writeDraftText('chat-plain', 'hello')
+    writeDraftQuote('chat-plain', { author: 'Claude', text: 'answer' })
+
+    settleAcceptedDraft('chat-plain', {
+      text: 'hello',
+      quotes: [{ author: 'Claude', text: 'answer' }],
+      images: 0
+    })
+
+    expect(readDraft('chat-plain')).toEqual({ text: '', quote: null, images: [], references: [] })
+    expect(localStorage.getItem('assay.draft.chat-plain')).toBeNull()
+  })
+
+  it('clears the images and text an accepted message carried', () => {
+    writeDraftText('chat-shot', 'look at this')
+    writeDraftImages('chat-shot', [{ key: 'img-sent', file: imageFile() }])
+
+    const remaining = settleAcceptedDraft('chat-shot', {
+      text: 'look at this',
+      quotes: [],
+      images: 1
+    })
+
+    expect(remaining).toMatchObject({ text: '', images: [] })
+    expect(readDraft('chat-shot').text).toBe('')
   })
 
   it('never throws when storage is blocked or full', () => {

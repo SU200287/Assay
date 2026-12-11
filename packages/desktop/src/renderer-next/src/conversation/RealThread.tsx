@@ -22,6 +22,7 @@ import {
   clearDraft,
   flushDraft,
   readDraft,
+  settleAcceptedDraft,
   subscribeDraft,
   writeDraftCaret,
   writeDraftContent,
@@ -2140,40 +2141,46 @@ export function RealThread() {
   const attachmentsUploading = imagesUploading || fileUploads.uploading
   const attachmentsFailed = imagesFailed || fileUploads.failed
 
-  // 发送成功后原子地清掉这条草稿；上传期间用户若又输入了新内容，只保留新内容，
+  // 发送成功后移除这条草稿；发送期间用户若又输入了新内容，只保留新内容，
   // 不把旧的引用或图片一起留在输入框里。
   const clearAcceptedDraft = useCallback(
     (conversationId: string, sent: SendAttempt) => {
-      const currentText = textRef.current
-      const currentQuotes = replyQuotesRef.current
-      const currentReferences = referencesRef.current
-      const sentQuotes = attemptQuotes(sent)
-      clearDraft(conversationId)
+      // 存储层只移除这条消息本身；用户等回执时写下的下一条（含新加的图片）原样保留。
+      const remaining = settleAcceptedDraft(conversationId, {
+        text: sent.text,
+        quotes: attemptQuotes(sent),
+        images: sent.images ?? 0
+      })
       if (draftId.current !== conversationId) return
-      if (currentText === sent.text) {
-        setTextState('')
-        setReferences([])
-        textRef.current = ''
-        referencesRef.current = []
-      }
-      if (sameQuotes(currentQuotes, sentQuotes)) {
-        setReplyQuotes([])
-        replyQuotesRef.current = []
-      }
-      // 只清这条消息自己带的图片：文字发送被乐观接收后，用户为下一条消息新加的图片不能一起清掉。
+      const quotes = remaining.quotes ?? (remaining.quote ? [remaining.quote] : [])
+      setTextState(remaining.text)
+      setReferences(remaining.references)
+      textRef.current = remaining.text
+      referencesRef.current = remaining.references
+      setReplyQuotes(quotes)
+      replyQuotesRef.current = quotes
+      // 这条消息带的图片已经发出；用户后来新加的图片由上面的剩余草稿保留。
       if (sent.images) clearImages()
-      if (currentText !== sent.text) {
-        const nextReferences = shiftMentions(currentReferences, sent.text, currentText, null)
-        writeDraftContent(conversationId, { text: currentText, references: nextReferences })
-        setReferences(nextReferences)
-        referencesRef.current = nextReferences
-      }
-      if (currentQuotes.length && !sameQuotes(currentQuotes, sentQuotes)) {
-        writeDraftQuotes(conversationId, currentQuotes)
-      }
     },
     [clearImages]
   )
+
+  // 乐观接收在发送那一刻就清空了草稿；结果未确认或没送达时把它放回空输入框，
+  // 用户才能检查后重试。用户已经写了新内容时不覆盖——那条消息仍留在发送记录里。
+  const restoreAttemptText = useCallback((conversationId: string, attempt: SendAttempt) => {
+    const stored = readDraft(conversationId)
+    if (stored.text.trim()) return
+    const quotes = attemptQuotes(attempt)
+    writeDraftContent(conversationId, { text: attempt.text, references: stored.references })
+    if (quotes.length) writeDraftQuotes(conversationId, quotes)
+    if (draftId.current !== conversationId) return
+    setTextState(attempt.text)
+    setReferences(stored.references)
+    textRef.current = attempt.text
+    referencesRef.current = stored.references
+    setReplyQuotes(quotes)
+    replyQuotesRef.current = quotes
+  }, [])
 
   // 重开聊天或重新连上 core 时，用同一条 ref/attempt 查回执：已送达的只清草稿，
   // 不再发送一次；未送达的留给用户重试；结果未知的显示明确提示。
@@ -2182,64 +2189,52 @@ export function RealThread() {
     async (conversationId: string) => {
       if (!rpc || sendsInFlight.current.has(conversationId)) return
       let delivered = false
+      let unresolved: { attempt: SendAttempt; undelivered: boolean } | null = null
       for (const saved of readSendAttempts(conversationId)) {
         const status = await querySendDelivery(rpc, conversationId, saved)
         if (status === 'submitted' || status === 'queued') {
           forgetSendAttempt(conversationId, saved.ref)
-          const restored = readDraft(conversationId)
-          clearDraft(conversationId)
+          // 只移除这条消息自己的内容；关闭前写下的下一条（含图片）保留在草稿里。
+          const remaining = settleAcceptedDraft(conversationId, {
+            text: saved.text,
+            quotes: attemptQuotes(saved),
+            images: saved.images ?? 0
+          })
           if (draftId.current === conversationId) {
-            if (restored.text === saved.text) {
-              setTextState('')
-              setReferences([])
-              textRef.current = ''
-              referencesRef.current = []
-            }
-            if (
-              sameQuotes(
-                restored.quotes ?? (restored.quote ? [restored.quote] : []),
-                attemptQuotes(saved)
-              )
-            ) {
-              setReplyQuotes([])
-              replyQuotesRef.current = []
-            }
+            const quotes = remaining.quotes ?? (remaining.quote ? [remaining.quote] : [])
+            setTextState(remaining.text)
+            setReferences(remaining.references)
+            textRef.current = remaining.text
+            referencesRef.current = remaining.references
+            setReplyQuotes(quotes)
+            replyQuotesRef.current = quotes
             // 这条旧尝试带了图片才清；恢复草稿时新贴的图片属于下一条消息。
             if (saved.images) clearImages()
             setSendUncertain(null)
             setSendError(null)
             delivered = true
           }
-          // 用户在关闭前改过草稿时，把改过的内容写回去，只丢掉已确认送达的那部分。
-          if (restored.text !== saved.text) {
-            writeDraftContent(conversationId, { text: restored.text, references: restored.references })
-            if (draftId.current === conversationId) {
-              setTextState(restored.text)
-              setReferences(restored.references)
-              textRef.current = restored.text
-              referencesRef.current = restored.references
-            }
-          }
-          const restoredQuotes = restored.quotes ?? (restored.quote ? [restored.quote] : [])
-          if (!sameQuotes(restoredQuotes, attemptQuotes(saved))) {
-            writeDraftQuotes(conversationId, restoredQuotes)
-          }
           continue
         }
-        if (draftId.current !== conversationId) continue
-        if (status === 'undelivered') {
-          setSendUncertain(null)
-          setSendError('上一条消息没有送达，可以重试。')
-        } else {
-          setSendUncertain(saved)
-          setSendError('上一条消息的发送结果未确认，可能已经送达。')
+        // 继续核对更早的尝试；最后按最新一条未确认的尝试提示。
+        unresolved = { attempt: saved, undelivered: status === 'undelivered' }
+      }
+      if (unresolved) {
+        // 乐观发送已经清空草稿；把没确认的正文放回空输入框，用户才能检查或重试。
+        restoreAttemptText(conversationId, unresolved.attempt)
+        if (draftId.current === conversationId) {
+          if (unresolved.undelivered) {
+            setSendUncertain(null)
+            setSendError('上一条消息没有送达，可以重试。')
+          } else {
+            setSendUncertain(unresolved.attempt)
+            setSendError('上一条消息的发送结果未确认，可能已经送达。')
+          }
         }
-        // 只提示最近一条未确认的尝试；更早的仍留在记录里等下次核对。
-        break
       }
       if (delivered && draftId.current === conversationId) notify('上一条消息已送达，没有重复发送。')
     },
-    [rpc, notify, clearImages]
+    [rpc, notify, clearImages, restoreAttemptText]
   )
   const scroll = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
@@ -3032,6 +3027,8 @@ export function RealThread() {
   // 附件只在“这条发送还没被接收、输入框内容仍属于它”时冻结：带图片的消息要等上传完；
   // 文字已被乐观接收后，用户可以为下一条消息继续加附件（同 Orca，发送不再锁住输入框）。
   const attachmentsLocked = sending && hasOutgoing
+  // 只有带图片的发送还需要在按钮上显示进度；文字发送发出即被接收，按钮马上回到可用态。
+  const sendInProgress = sending && images.length > 0
   // 等待中的问题只能在上方卡片里回答；审批则允许用一条消息“拒绝并改变方向”。
   const pendingQuestion = pendingRequests.find((item) => item.kind === 'question') ?? null
   const pendingApprovals = pendingRequests.filter((item) => item.kind === 'approval')
@@ -4286,6 +4283,8 @@ export function RealThread() {
             restorePlanNow()
           } else {
             restoreCommandText()
+            // 乐观接收已清空草稿；结果未确认时把正文放回空输入框，用户可检查后再决定。
+            restoreAttemptText(conversationId, attempt)
             if (planApplied && planPrevious) {
               planApplied = false
               void restorePlanAfterTurn(conversationId, planPrevious, lastTurnBefore)
@@ -4321,10 +4320,13 @@ export function RealThread() {
       setSendError(null)
       notify('消息已送达')
     } else if (status === 'undelivered') {
+      restoreAttemptText(activeId, sendUncertain)
       setSendUncertain(null)
       setSendError('消息没有送达，可以重试。')
       notify('消息没有送达，可以重试。')
     } else {
+      // 仍无法确认：正文先回到空输入框，用户可检查后再决定是否作为新消息发送。
+      restoreAttemptText(activeId, sendUncertain)
       notify(
         status === 'uncertain'
           ? '仍无法确认发送结果；可以先检查本轮输出。'
@@ -4583,6 +4585,13 @@ export function RealThread() {
     if (escapingStop.current) return
     escapingStop.current = true
     try {
+      // 断开时先重连：否则“执行中”和停止按钮都只会在没有连接的会话上失败。
+      const current = useCore.getState()
+      if (!current.rpc) {
+        notify('正在重新连接 core…')
+        await current.connect(5)
+        if (!useCore.getState().rpc) throw new Error('core 仍未连接')
+      }
       await stop()
     } catch (error) {
       notify(`停止失败：${error instanceof Error ? error.message : String(error)}`)
@@ -4898,7 +4907,15 @@ export function RealThread() {
           {selectError ? (
             <div className="chat-open-error" role="alert">
               <span>打开会话失败：{selectError}</span>
-              <button type="button" className="link-button" onClick={() => void select(activeId ?? '')}>
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  // 连接已经断开时 select 会直接返回；先重连，否则“重试”看起来没反应。
+                  if (rpc) void select(activeId ?? '')
+                  else void useCore.getState().connect()
+                }}
+              >
                 重试
               </button>
             </div>
@@ -4967,7 +4984,7 @@ export function RealThread() {
               onReply={addQuote}
               onOpenRequest={openRequest}
               turnEvidence={turnEvidence}
-              onStopTurn={stop}
+              onStopTurn={stopOnEscape}
               onStopSubagent={stopSubagent}
             />
           ))}
@@ -5913,7 +5930,7 @@ export function RealThread() {
                   </div>
                 ) : null}
                 {turnRunning && !hasOutgoing ? (
-                  <button type="button" className="send stop" aria-label="停止" title="停止这一轮" onClick={() => void stop()}>
+                  <button type="button" className="send stop" aria-label="停止" title="停止这一轮" onClick={() => void stopOnEscape()}>
                     <Icon name="stop" size={12} />
                   </button>
                 ) : (
@@ -5921,9 +5938,9 @@ export function RealThread() {
                     type="button"
                     // Orca: while working, a draft turns Stop into Send; Enter queues it after the turn.
                     // 文字发送被乐观接收后，按钮立刻回到可用状态，不再被“发送中”锁住。
-                    className={`send ${sending && hasOutgoing ? 'is-sending' : hasOutgoing ? 'is-ready' : 'is-empty'}`}
+                    className={`send ${sendInProgress ? 'is-sending' : hasOutgoing ? 'is-ready' : 'is-empty'}`}
                     aria-label={
-                      sending && hasOutgoing
+                      sendInProgress
                         ? '正在发送'
                         : attachmentsFailed
                           ? '有附件上传失败'
@@ -5961,7 +5978,7 @@ export function RealThread() {
                     onClick={() => take()}
                     disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
                   >
-                    {sending && hasOutgoing ? (
+                    {sendInProgress ? (
                       <span className="step-spinner send-spinner" aria-hidden="true" />
                     ) : (
                       <Icon name="send" size={14} />
