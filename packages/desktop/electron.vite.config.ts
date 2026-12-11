@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
+import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
-import { communityThemePackages } from './community-theme-packages.vite'
 import { AGENT_PREVIEW_SCHEME } from './src/shared/agent-preview'
 import { WALLPAPER_SCHEME } from './src/shared/wallpaper'
 
@@ -44,7 +44,9 @@ export function productionCsp(): Plugin {
 export default defineConfig({
   main: { build: { rollupOptions: { external: ['playwright-core', 'bufferutil', 'utf-8-validate'] } } },
   preload: {},
-  renderer: {
-    plugins: [react(), productionCsp(), communityThemePackages()]
-  }
+  // Dev serves the new shell from electron-vite. A production build omits the renderer here and
+  // builds `renderer-next.vite.config.ts` next, so electron-vite cannot fall back to src/renderer.
+  ...(process.env.NODE_ENV_ELECTRON_VITE === 'production'
+    ? {}
+    : { renderer: { root: fileURLToPath(new URL('./src/renderer-next', import.meta.url)), plugins: [react(), productionCsp()] } })
 })

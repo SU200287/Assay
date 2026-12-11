@@ -341,21 +341,12 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
     }
     return { action: 'deny' }
   })
-  // The new shell is the app now. --legacy-shell (or WORKBENCH_SHELL=legacy) opens the old
-  // renderer while it is still in the tree; without a built shell the old one loads as well. In
-  // dev the shell can be served by its own Vite entry through WORKBENCH_NEXT_URL.
-  const legacyShell = process.env.WORKBENCH_SHELL === 'legacy' || process.argv.includes('--legacy-shell')
-  const nextEntry = join(__dirname, '../renderer-next/index.html')
-  const nextUrl = process.env.WORKBENCH_NEXT_URL
-  const nextShell = !legacyShell && (Boolean(nextUrl) || existsSync(nextEntry))
-  if (nextShell) {
-    if (nextUrl) void win.loadURL(hash ? `${nextUrl}#${hash}` : nextUrl)
-    else void win.loadFile(nextEntry, hash ? { hash } : {})
-  } else if (process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(hash ? `${process.env.ELECTRON_RENDERER_URL}#${hash}` : process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
-  }
+  // The new shell is the app. The old renderer stays in the tree for one release cycle but is not
+  // built, and there is no legacy switch: a window either gets the dev server or the built shell.
+  const entry = join(__dirname, '../renderer-next/index.html')
+  const devUrl = process.env.WORKBENCH_NEXT_URL ?? process.env.ELECTRON_RENDERER_URL
+  if (devUrl) void win.loadURL(hash ? `${devUrl}#${hash}` : devUrl)
+  else void win.loadFile(entry, hash ? { hash } : {})
 }
 
 // Brings the main window up, on a page the renderer is told of when there is one.
