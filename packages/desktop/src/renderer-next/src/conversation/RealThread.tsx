@@ -71,6 +71,7 @@ import {
   readSavedTranscriptScroll,
   sameChunkItems,
   transcriptTailStart,
+  transcriptWindowRange,
   writeSavedTranscriptScroll,
   type SavedTranscriptScroll,
   type TranscriptChunk
@@ -2275,6 +2276,7 @@ export function RealThread() {
   const tailStartRef = useRef(0)
   const chunkCountRef = useRef(0)
   const effectiveStartRef = useRef(0)
+  const effectiveEndRef = useRef(0)
   const visibleFirstKeyRef = useRef<string | undefined>(undefined)
   const firstItemSeen = useRef<{ conversationId: string | null; id: string | null }>({
     conversationId: null,
@@ -2388,10 +2390,14 @@ export function RealThread() {
   tailStartRef.current = tailStart
   // 跟随最新时窗口起点随新轮次前移；用户向上读或查找跳转后固定在这个下标。
   const windowStart = windowState.conversationId === activeId ? windowState.start : null
-  const effectiveStart = windowStart === null ? tailStart : clampTranscriptStart(windowStart, chunks.length)
+  const windowRange = transcriptWindowRange(chunks.length, windowStart)
+  const effectiveStart = windowRange.start
+  const effectiveEnd = windowRange.end
   effectiveStartRef.current = effectiveStart
+  effectiveEndRef.current = effectiveEnd
   visibleFirstKeyRef.current = chunks[effectiveStart]?.key
-  const mountedChunks = useMemo(() => chunks.slice(effectiveStart), [chunks, effectiveStart])
+  // 窗口上方保留 overscan，下方也设上限：向上读时卸掉最新一侧，DOM 不随历史无限增长。
+  const mountedChunks = useMemo(() => chunks.slice(windowRange.start, windowRange.end), [chunks, windowRange.start, windowRange.end])
   const setWindowStart = useCallback(
     (next: number | null) => setWindowState({ conversationId: activeId, start: next }),
     [activeId]
@@ -2454,8 +2460,8 @@ export function RealThread() {
       for (let attempt = 0; attempt < 40; attempt++) {
         if (useCore.getState().activeId !== activeId) return false
         const index = chunksRef.current.findIndex((chunk) => chunk.itemIds.includes(id))
-        if (index >= 0 && index < effectiveStartRef.current) {
-          setWindowStart(index)
+        if (index >= 0 && (index < effectiveStartRef.current || index >= effectiveEndRef.current)) {
+          setWindowStart(Math.min(index, tailStartRef.current))
         }
         const target = find()
         if (target) {
@@ -4097,6 +4103,8 @@ export function RealThread() {
     const attempt = reuse ?? newSendAttempt({ text: draft, quotes, images: images.length })
     // 先落这次发送，再清草稿：即使启动期间应用退出，重开也能按同一 ref 核对并恢复。
     rememberSendAttempt(conversationId, attempt)
+    // 用户主动发送时回到最新一侧；窗口上限可能已经把最新块卸掉，否则消息发出去了却看不见。
+    setWindowStart(null)
     // 纯文本消息按 Orca 的 admission 处理：气泡立刻出现、输入框立刻空出，发送请求在后台完成。
     // 正在跑的一轮同样适用：用户边看 AI 思考边补一句，不该被一个发送锁挡住。
     // 带图片的消息仍等上传与 core 接受后再清；审批先拒绝卡片，也不乐观显示，避免重复。
@@ -4702,9 +4710,9 @@ export function RealThread() {
     if (key) {
       const index = chunks.findIndex((chunk) => chunk.key === key)
       if (index >= 0) {
-        // 记录指向的轮次还在窗口外：先让它挂载，下一次渲染再定位。
-        if (effectiveStart > index) {
-          setWindowStart(index)
+        // 记录指向的轮次在窗口外（更早或已被上限卸掉）：先让它挂载，下一次渲染再定位。
+        if (index < effectiveStart || index >= effectiveEnd) {
+          setWindowStart(Math.min(index, transcriptTailStart(chunks.length)))
           return
         }
         frame = requestAnimationFrame(() => {
@@ -4746,7 +4754,7 @@ export function RealThread() {
       settle()
     })
     return () => cancelAnimationFrame(frame)
-  }, [chunks.length, effectiveStart, items.length, activeId, hasEarlier, loadEarlier, selectError, restoreTick])
+  }, [chunks.length, effectiveStart, effectiveEnd, items.length, activeId, hasEarlier, loadEarlier, selectError, restoreTick])
 
   return (
     <>

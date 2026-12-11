@@ -3,6 +3,7 @@ import type { ChatItem } from '@antumi/protocol'
 import {
   DEFERRED_HEIGHT_CACHE_LIMIT,
   TRANSCRIPT_CHUNK_ITEMS,
+  TRANSCRIPT_WINDOW_LIMIT,
   buildTranscriptChunks,
   clampTranscriptStart,
   deferredHeightOf,
@@ -14,6 +15,7 @@ import {
   sameChunkItems,
   liveTurnStart,
   transcriptTailStart,
+  transcriptWindowRange,
   writeSavedTranscriptScroll
 } from './transcript-window'
 
@@ -83,6 +85,22 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 afterEach(() => resetDeferredHeights())
+
+describe('transcriptWindowRange', () => {
+  it('keeps a 10k-turn conversation bounded while following the tail and while reading history', () => {
+    const items = Array.from({ length: 10_000 }, (_, index) => user(`stage-${index}`))
+    const chunks = buildTranscriptChunks(items)
+    expect(chunks).toHaveLength(10_000)
+
+    const tail = transcriptWindowRange(chunks.length, null)
+    expect(tail.end - tail.start).toBeLessThanOrEqual(TRANSCRIPT_WINDOW_LIMIT)
+    expect(tail.end).toBe(10_000)
+
+    const older = transcriptWindowRange(chunks.length, 100)
+    expect(older).toEqual({ start: 100, end: 100 + TRANSCRIPT_WINDOW_LIMIT })
+    expect(older.end - older.start).toBe(TRANSCRIPT_WINDOW_LIMIT)
+  })
+})
 
 describe('buildTranscriptChunks', () => {
   it('keeps one turn in one chunk, including a run of tools and thoughts', () => {

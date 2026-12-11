@@ -9,6 +9,11 @@ import type { ChatItem } from '@antumi/protocol'
  */
 export const TRANSCRIPT_TAIL_CHUNKS = 6
 export const TRANSCRIPT_WINDOW_OVERSCAN = 6
+/**
+ * 最多同时挂载的块数。只向尾部保留而不设上限时，一路向上读会把整段历史重新挂进 DOM；
+ * 超过这个数就让窗口滑动，卸掉最新一侧的块，DOM 和内存因此有界。
+ */
+export const TRANSCRIPT_WINDOW_LIMIT = TRANSCRIPT_TAIL_CHUNKS + TRANSCRIPT_WINDOW_OVERSCAN
 /** 一个块最多挂多少条；超过后在用户/助手消息处另起一块。 */
 export const TRANSCRIPT_CHUNK_ITEMS = 160
 /** 距已挂载内容顶部还有 600px 时开始补齐更早的轮次。 */
@@ -110,6 +115,16 @@ export function clampTranscriptStart(start: number, chunkCount: number, tail = T
   const limit = transcriptTailStart(chunkCount, tail)
   if (!Number.isFinite(start)) return limit
   return Math.max(0, Math.min(Math.trunc(start), limit))
+}
+
+/** 当前窗口的 [start, end)；end 由上限截断，最新一侧的块在向上读时被卸掉。 */
+export function transcriptWindowRange(
+  chunkCount: number,
+  start: number | null,
+  limit = TRANSCRIPT_WINDOW_LIMIT
+): { start: number; end: number } {
+  const from = start === null ? transcriptTailStart(chunkCount) : clampTranscriptStart(start, chunkCount)
+  return { start: from, end: Math.min(chunkCount, from + Math.max(0, limit)) }
 }
 
 /** 再向上补一页更早的轮次（overscan）。 */
