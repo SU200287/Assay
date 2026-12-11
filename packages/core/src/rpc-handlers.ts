@@ -1060,8 +1060,16 @@ export function createRpcHandlers(
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
       if (service.isLaunching(id)) throw new Rejection('run-in-progress')
+      // Acceptance is the quality gate: a failed, stale or regressed check keeps the task open.
+      if (status === 'done') {
+        const blocker = await service.qualityBlocker(id)
+        if (blocker) throw new Rejection('check-regressed', blocker)
+      }
       if (service.get(id).squadId && status === 'done') await squads?.cancel(id)
-      return userTask(id, () => service.move(id, status))
+      const moved = userTask(id, () => service.move(id, status))
+      // The task is accepted; a baseline that cannot be written must not turn that into an error.
+      if (status === 'done') await service.recordAcceptedBaselines(id).catch(() => {})
+      return moved
     },
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
     'tasks.cancel': ({ id, reason }) => userTask(id, () => service.cancel(id, reason)),

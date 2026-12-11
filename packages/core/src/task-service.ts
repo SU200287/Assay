@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { ChatPermissionMode, TaskReviewNotice } from '@antumi/protocol'
 import type { TaskCreationLink, TaskWriteLink } from './task-store'
 import type { AgentProfile } from '@antumi/protocol'
+import { compareCheckSummary, parseCheckSummary } from './check-summary'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -648,7 +649,9 @@ export class TaskService {
     if (this.isLaunching(task.id)) throw new Rejection('run-in-progress')
     if (this.squads?.busy(task.id)) throw new Rejection('squad-busy')
     if (task.conversationId && this.delegationBusy?.(task.conversationId)) throw new Rejection('agent-call-writing', '请先等待委派工作结束')
-    return this.changed(this.save(task.id, { status: 'done', awaitingInput: false }, false))
+    const done = this.changed(this.save(task.id, { status: 'done', awaitingInput: false }, false))
+    void this.recordAcceptedBaselines(id).catch(() => {})
+    return done
   }
 
   // For "wrong approach, start over", in place: the agent stops, the work so far goes on a branch of
@@ -1053,6 +1056,7 @@ export class TaskService {
           head: revision?.head ?? null,
           diffHash: revision?.diffHash ?? null,
           status: resultStatus === 'passed' && changedDuringCheck ? 'stale' : resultStatus,
+          summary: parseCheckSummary(run.tail),
           createdAt: Date.now()
         })
       })
@@ -1064,10 +1068,54 @@ export class TaskService {
   async checks(id: string): Promise<TaskCheck[]> {
     const task = this.get(id)
     return Promise.all(this.store.checks(task.id).map(async (check) => {
-      if (check.status !== 'passed') return check
-      const revision = await workspaceRevision(check.cwd)
-      return check.head !== revision.head || check.diffHash !== revision.diffHash ? { ...check, status: 'stale' as const } : check
+      let current = check
+      if (check.status === 'passed') {
+        const revision = await workspaceRevision(check.cwd)
+        if (check.head !== revision.head || check.diffHash !== revision.diffHash) current = { ...check, status: 'stale' as const }
+      }
+      return this.withBaseline(task, current)
     }))
+  }
+
+  private repoOfCheck(task: Task, check: Pick<TaskCheck, 'cwd'>): TaskRepo | null {
+    return task.repos.find((repo) => repo.worktreePath === check.cwd) ?? task.repos.find((repo) => repo.path === check.cwd) ?? null
+  }
+
+  private withBaseline(task: Task, check: TaskCheck): TaskCheck {
+    if (!check.summary) return check
+    const repo = this.repoOfCheck(task, check)
+    if (!repo) return check
+    const baseline = this.store.baseline(repo.path, check.command)
+    if (!baseline) return check
+    return { ...check, baseline: { summary: baseline.summary, ...compareCheckSummary(check.summary, baseline.summary) } }
+  }
+
+  // A failed, stale or regressed check keeps a task from being accepted. Only the newest run of
+  // each command counts: an old failure followed by a pass is history, not a blocker.
+  async qualityBlocker(id: string): Promise<string | null> {
+    const latest = new Map<string, TaskCheck>()
+    for (const check of await this.checks(id)) if (!latest.has(check.command)) latest.set(check.command, check)
+    const blocking = [...latest.values()].filter((check) => check.status === 'failed' || check.status === 'stale')
+    const regressed = [...latest.values()].filter((check) => check.baseline?.verdict === 'regressed')
+    if (blocking.length === 0 && regressed.length === 0) return null
+    const parts: string[] = []
+    if (blocking.length) parts.push(`${blocking.length} 项检查失败或已过期`)
+    if (regressed.length) parts.push(`${regressed.length} 项检查比基线退步`)
+    return `${parts.join('，')}；请修复后重新运行检查。`
+  }
+
+  // Accepting a task makes its passing checks the baseline for the next task on the same repo and
+  // command. A task without checks leaves the previous baseline alone.
+  async recordAcceptedBaselines(id: string): Promise<void> {
+    const task = this.get(id)
+    const latest = new Map<string, TaskCheck>()
+    for (const check of await this.checks(id)) if (!latest.has(check.command)) latest.set(check.command, check)
+    for (const check of latest.values()) {
+      if (check.status !== 'passed' || !check.summary) continue
+      const repo = this.repoOfCheck(task, check)
+      if (!repo) continue
+      this.store.saveBaseline(repo.path, check.command, check.summary, task.id, check.head, Date.now())
+    }
   }
 
   private turnOf(task: Task) {

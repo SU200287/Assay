@@ -360,6 +360,39 @@ export const TASK_CHECK_STATUSES = ['passed', 'failed', 'stopped', 'stale'] as c
 export const TaskCheckStatus = z.enum(TASK_CHECK_STATUSES)
 export type TaskCheckStatus = z.infer<typeof TaskCheckStatus>
 
+// What a check command reported about its test run, type check and coverage. Null means the
+// output did not name it; a missing metric is never read as zero.
+export const CheckSummary = z.object({
+  tests: z.object({
+    total: z.number().int().nonnegative(),
+    passed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    skipped: z.number().int().nonnegative()
+  }).nullable(),
+  typeErrors: z.number().int().nonnegative().nullable(),
+  coverage: z.number().min(0).max(100).nullable()
+})
+export type CheckSummary = z.infer<typeof CheckSummary>
+
+export const CheckVerdict = z.enum(['improved', 'regressed', 'unchanged', 'unknown'])
+export type CheckVerdict = z.infer<typeof CheckVerdict>
+
+export const CheckDelta = z.object({
+  testsPassed: z.number().int().nullable(),
+  testsFailed: z.number().int().nullable(),
+  typeErrors: z.number().int().nullable(),
+  coverage: z.number().nullable()
+})
+export type CheckDelta = z.infer<typeof CheckDelta>
+
+// The last accepted check for the same repo and command, and how this run compares to it.
+export const TaskCheckBaseline = z.object({
+  summary: CheckSummary,
+  verdict: CheckVerdict,
+  delta: CheckDelta
+})
+export type TaskCheckBaseline = z.infer<typeof TaskCheckBaseline>
+
 export const TaskCheck = z.object({
   id: z.string(),
   taskId: z.string(),
@@ -371,6 +404,10 @@ export const TaskCheck = z.object({
   head: z.string().nullable(),
   diffHash: z.string().nullable(),
   status: TaskCheckStatus,
+  // Parsed from output, null when the command printed nothing recognizable.
+  summary: CheckSummary.nullable().default(null),
+  // Filled when reading checks, against the last accepted run of the same repo and command.
+  baseline: TaskCheckBaseline.nullable().default(null),
   createdAt: z.number()
 })
 export type TaskCheck = z.infer<typeof TaskCheck>

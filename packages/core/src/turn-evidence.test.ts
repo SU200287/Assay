@@ -88,6 +88,8 @@ function check(overrides: Partial<TaskCheck> = {}): TaskCheck {
     head: 'bbb',
     diffHash: 'd2',
     status: 'passed',
+    summary: null,
+    baseline: null,
     createdAt: 150,
     ...overrides
   }

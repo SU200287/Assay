@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { Rejection } from './rejection'
-import { SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
+import { CheckSummary, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
@@ -599,7 +599,18 @@ export const MIGRATIONS = [
      status TEXT NOT NULL,
      created_at INTEGER NOT NULL
    );
-   CREATE INDEX task_checks_task ON task_checks(task_id, created_at);`
+   CREATE INDEX task_checks_task ON task_checks(task_id, created_at);`,
+  // The metrics a check printed, and the last accepted run of each repo + command to compare to.
+  `ALTER TABLE task_checks ADD COLUMN summary TEXT;
+   CREATE TABLE check_baselines (
+     repo_path TEXT NOT NULL,
+     command TEXT NOT NULL,
+     summary TEXT NOT NULL,
+     task_id TEXT NOT NULL,
+     head TEXT,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (repo_path, command)
+   );`
 ]
 
 
@@ -842,20 +853,45 @@ export class TaskStore {
     return this.many(`${SELECT} WHERE id = ?`, id)[0] ?? null
   }
 
-  addCheck(check: Omit<TaskCheck, 'id'> & { id?: string }): TaskCheck {
+  addCheck(check: Omit<TaskCheck, 'id' | 'summary' | 'baseline'> & { id?: string; summary?: CheckSummary | null }): TaskCheck {
     const id = check.id ?? randomUUID()
+    const summary = check.summary ?? null
     this.db.prepare(`INSERT INTO task_checks
-      (id, task_id, command, cwd, exit_code, duration_ms, output, head, diff_hash, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, check.taskId, check.command, check.cwd, check.exitCode, check.durationMs, check.output, check.head, check.diffHash, check.status, check.createdAt)
-    return { ...check, id }
+      (id, task_id, command, cwd, exit_code, duration_ms, output, head, diff_hash, status, summary, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, check.taskId, check.command, check.cwd, check.exitCode, check.durationMs, check.output, check.head, check.diffHash, check.status,
+      summary ? JSON.stringify(summary) : null, check.createdAt)
+    return { ...check, id, summary, baseline: null }
   }
 
   checks(taskId: string): TaskCheck[] {
     return this.db.prepare(`SELECT id, task_id AS taskId, command, cwd, exit_code AS exitCode, duration_ms AS durationMs,
-      output, head, diff_hash AS diffHash, status, created_at AS createdAt
+      output, head, diff_hash AS diffHash, status, summary, created_at AS createdAt
       FROM task_checks WHERE task_id = ? ORDER BY created_at DESC, rowid DESC`).all(taskId)
-      .map((row) => TaskCheck.parse(row))
+      .map((row) => TaskCheck.parse({
+        ...row,
+        summary: row.summary == null ? null : JSON.parse(String(row.summary))
+      }))
+  }
+
+  // The last accepted check of the same repo and command, used to tell whether a run regressed.
+  baseline(repoPath: string, command: string): { summary: CheckSummary; taskId: string; head: string | null; updatedAt: number } | null {
+    const row = this.db.prepare(`SELECT summary, task_id AS taskId, head, updated_at AS updatedAt
+      FROM check_baselines WHERE repo_path = ? AND command = ?`).get(repoPath, command)
+    if (!row || typeof row.summary !== 'string') return null
+    return {
+      summary: CheckSummary.parse(JSON.parse(row.summary)),
+      taskId: String(row.taskId),
+      head: row.head == null ? null : String(row.head),
+      updatedAt: Number(row.updatedAt)
+    }
+  }
+
+  saveBaseline(repoPath: string, command: string, summary: CheckSummary, taskId: string, head: string | null, updatedAt: number): void {
+    this.db.prepare(`INSERT INTO check_baselines (repo_path, command, summary, task_id, head, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(repo_path, command) DO UPDATE SET summary = excluded.summary, task_id = excluded.task_id, head = excluded.head, updated_at = excluded.updated_at`)
+      .run(repoPath, command, JSON.stringify(summary), taskId, head, updatedAt)
   }
 
   // Returns at most two rows: enough to tell "unique" from "ambiguous".

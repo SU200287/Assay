@@ -534,7 +534,12 @@ const channelCards = new ChannelTaskCards(channelStore, {
     await service.start(task.id, mode === 'bypass', mode, service.get(task.id).launch)
   },
   cancel: async (taskId) => { await service.cancel(taskId, '在聊天平台的卡片上选择不做') },
-  accept: async (taskId) => { service.move(taskId, 'done') },
+  accept: async (taskId) => {
+    const blocker = await service.qualityBlocker(taskId)
+    if (blocker) throw new Rejection('check-regressed', blocker)
+    service.move(taskId, 'done')
+    await service.recordAcceptedBaselines(taskId).catch(() => {})
+  },
   rework: async (taskId, reason) => {
     await service.resumeChat(taskId)
     const { conversationId } = service.get(taskId)

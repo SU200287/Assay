@@ -57,6 +57,34 @@ describe('TaskStore migrations', () => {
     store.close()
   })
 
+  it('stores a check summary and the last accepted baseline by repo and command', () => {
+    const store = new TaskStore(file)
+    const task = store.create('Fix login')
+    const summary = { tests: { total: 812, passed: 809, failed: 3, skipped: 0 }, typeErrors: 2, coverage: 85.2 }
+    store.addCheck({
+      taskId: task.id,
+      command: 'pnpm test',
+      cwd: '/wt/app',
+      exitCode: 1,
+      durationMs: 100,
+      output: 'Tests  3 failed | 809 passed (812)',
+      head: 'a',
+      diffHash: 'b',
+      status: 'failed',
+      summary,
+      createdAt: 1
+    })
+    expect(store.checks(task.id)[0]).toMatchObject({ summary, baseline: null })
+    store.saveBaseline('/code/app', 'pnpm test', summary, task.id, 'a', 2)
+    expect(store.baseline('/code/app', 'pnpm test')).toMatchObject({ summary, taskId: task.id, head: 'a' })
+    store.close()
+
+    const reopened = new TaskStore(file)
+    expect(reopened.checks(task.id)[0]?.summary).toEqual(summary)
+    expect(reopened.baseline('/code/app', 'pnpm test')?.summary).toEqual(summary)
+    reopened.close()
+  })
+
   it('saves what another store writes with an update in the same transaction, or neither', () => {
     const store = new TaskStore(file)
     const task = store.create('Fix login')

@@ -13,6 +13,8 @@ import {
   RpcError,
   type ChangedFile,
   type ChatItem,
+  type CheckDelta,
+  type CheckSummary,
   type GitAction,
   type GitCommit,
   type GitComparison,
@@ -242,6 +244,23 @@ const checkLabel: Record<string, string> = {
   failed: '失败',
   stopped: '已停止',
   stale: '已过期'
+}
+
+function checkSummaryLabel(summary: CheckSummary): string {
+  const parts: string[] = []
+  if (summary.tests) parts.push(`测试 ${summary.tests.passed}/${summary.tests.total}`)
+  if (summary.typeErrors !== null) parts.push(`类型错误 ${summary.typeErrors}`)
+  if (summary.coverage !== null) parts.push(`覆盖率 ${summary.coverage.toFixed(1)}%`)
+  return parts.join(' · ') || '没有可比指标'
+}
+
+function checkDeltaLabel(delta: CheckDelta): string {
+  const parts: string[] = []
+  if (delta.testsPassed !== null && delta.testsPassed !== 0) parts.push(`通过 ${delta.testsPassed > 0 ? '+' : ''}${delta.testsPassed}`)
+  if (delta.testsFailed !== null && delta.testsFailed !== 0) parts.push(`失败 ${delta.testsFailed > 0 ? '+' : ''}${delta.testsFailed}`)
+  if (delta.typeErrors !== null && delta.typeErrors !== 0) parts.push(`类型错误 ${delta.typeErrors > 0 ? '+' : ''}${delta.typeErrors}`)
+  if (delta.coverage !== null && delta.coverage !== 0) parts.push(`覆盖率 ${delta.coverage > 0 ? '+' : ''}${delta.coverage.toFixed(1)}%`)
+  return parts.join(' · ') || '没有变化'
 }
 
 // core 的拒绝用稳定 reason 表达；能翻译就给出下一步，其余保留原始错误便于排查。
@@ -571,8 +590,14 @@ export function RealDock() {
   )
   // 单独运行检查与失败回传是同一组 core 能力；旧 core 不显示这两个入口。
   const checkRunSupported = rpc?.features.includes('task-check-run') === true
-  // 检查历史按时间倒序：最近一条失败的检查就是要回传给 Agent 的证据。
-  const latestFailedCheck = (checks ?? []).find((check) => check.status === 'failed') ?? null
+  // 检查历史按时间倒序；同一命令只取最新一条，旧的失败不会盖住后来的通过。
+  const latestChecks = (() => {
+    const latest = new Map<string, TaskCheck>()
+    for (const check of checks ?? []) if (!latest.has(check.command)) latest.set(check.command, check)
+    return [...latest.values()]
+  })()
+  // 最近一条失败的检查就是要回传给 Agent 的证据。
+  const latestFailedCheck = latestChecks.find((check) => check.status === 'failed') ?? null
   // 按钮不能运行时把原因直接写出来，不留下“点了没反应”的死路。
   const checkRunDisabledReason = !task
     ? '还没有读取到任务。'
@@ -968,6 +993,16 @@ export function RealDock() {
       blockingChecks.length
         ? `失败或过期的检查：\n${blockingChecks
             .map((check) => `- ${checkLabel[check.status] ?? check.status} · ${check.command}\n${check.output.slice(-1200)}`)
+            .join('\n')}`
+        : '',
+      regressedChecks.length
+        ? `比基线退步的检查：\n${regressedChecks
+            .map((check) => {
+              const before = check.baseline ? checkSummaryLabel(check.baseline.summary) : '未记录'
+              const after = check.summary ? checkSummaryLabel(check.summary) : '未记录'
+              const delta = check.baseline ? `（${checkDeltaLabel(check.baseline.delta)}）` : ''
+              return `- ${check.command}\n  上次接受：${before}\n  本次：${after}${delta}`
+            })
             .join('\n')}`
         : '',
       changedFiles.length ? `本轮改动：\n${changedFiles.map((file) => `- ${file.path}`).join('\n')}` : ''
@@ -1505,8 +1540,10 @@ export function RealDock() {
   const commits = commitRows
   const canAct = Boolean(task && (task.status === 'review' || (task.status === 'running' && task.awaitingInput)))
   // A failed or expired check is evidence the turn did not pass; accepting it would hide that.
-  const blockingChecks = (checks ?? []).filter((check) => check.status === 'failed' || check.status === 'stale')
-  const canAccept = task?.status === 'review' ? blockingChecks.length === 0 : canAct
+  const blockingChecks = latestChecks.filter((check) => check.status === 'failed' || check.status === 'stale')
+  // A check that fell below the last accepted run is a quality regression, even when it passes.
+  const regressedChecks = latestChecks.filter((check) => check.baseline?.verdict === 'regressed')
+  const canAccept = task?.status === 'review' ? blockingChecks.length === 0 && regressedChecks.length === 0 : canAct
   const running =
     conversation?.chat?.turn === 'running' ||
     currentItems.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
@@ -2251,6 +2288,12 @@ export function RealDock() {
                                 ? '检查被停止，结果不能作为通过证据。'
                                 : `这条检查运行后工作区又发生了变化（HEAD 或工作区 diff 与检查时不同），结果已过期，不能作为本轮证据。检查时 HEAD：${latest.head ?? '未记录'} · diff：${latest.diffHash ?? '未记录'}。`}
                         </div>
+                        {latest.baseline ? (
+                          <div className={`note${latest.baseline.verdict === 'regressed' ? ' real-error' : ''}`}>
+                            {latest.baseline.verdict === 'regressed' ? '比基线退步：' : latest.baseline.verdict === 'improved' ? '比基线改善：' : '与基线相比：'}
+                            上次接受 {checkSummaryLabel(latest.baseline.summary)}；本次 {checkSummaryLabel(latest.summary ?? latest.baseline.summary)}（{checkDeltaLabel(latest.baseline.delta)}）
+                          </div>
+                        ) : null}
                         {latest.output ? <pre className="real-output">{latest.output.slice(0, 3000)}</pre> : null}
                       </div>
                     )
@@ -2376,13 +2419,18 @@ export function RealDock() {
               </div>
               <div>
                 <span>检查</span>
-                <code>{(checks ?? []).filter((check) => check.status === 'passed').length} 通过 · {blockingChecks.length} 失败/过期</code>
+                <code>{latestChecks.filter((check) => check.status === 'passed').length} 通过 · {blockingChecks.length} 失败/过期 · {regressedChecks.length} 退步</code>
               </div>
             </div>
             <div className="note">验收是任务级的：Agent 停下后先提交验收，待验收时再接受完成；退回会让 Agent 按原因重做。</div>
             {task?.status === 'review' && blockingChecks.length ? (
               <div className="note real-error">
                 本轮还有 {blockingChecks.length} 项检查失败或已过期，不能直接接受；请让 Agent 修复后重新检查。
+              </div>
+            ) : null}
+            {task?.status === 'review' && regressedChecks.length ? (
+              <div className="note real-error">
+                本轮有 {regressedChecks.length} 项检查比基线退步，不能直接接受；请修复后重新检查。
               </div>
             ) : null}
             {actionError ? <DockState kind="error">{actionError}</DockState> : null}
