@@ -41,12 +41,14 @@ import {
   newSendAttempt,
   querySendDelivery,
   readSendAttempt,
+  readSendAttempts,
   rememberSendAttempt,
   attemptQuotes,
   sameQuote,
   sameQuotes,
   type SendAttempt
 } from './send-attempts'
+import { SEND_BUDGET_MS, withinSendBudget } from './send-budget'
 import { chatFindRanges, findChatHits, nextFindIndex, type ChatFindHit } from './chat-find'
 import { needsFreshSession } from './chat-recovery'
 import { readFollowUpBehavior, writeFollowUpBehavior, type FollowUpBehavior } from './follow-up-preference'
@@ -2094,10 +2096,23 @@ export function RealThread() {
     requestAnimationFrame(() => textareaRef.current?.focus())
   }, [composerSeed?.nonce])
   const [dragging, setDragging] = useState(false)
-  // 与 sending 同步的同步闸门：连按 Enter 时在 re-render 前也能挡住第二次发送。
-  const sendingRef = useRef(false)
-  // 正在发送的会话；核对其他会话的旧尝试时不能被这次发送挡住。
-  const sendingConversation = useRef<string | null>(null)
+  // 每个会话正在进行的发送请求数。发送被接收后输入框立刻空出，请求在后台继续；
+  // 因此不能再用一个全局 sending 锁住按钮：AI 思考时用户仍可继续写、继续发（与 Orca 一致）。
+  const sendsInFlight = useRef(new Map<string, number>())
+  const beginSendRequest = (conversationId: string) => {
+    const requests = sendsInFlight.current
+    requests.set(conversationId, (requests.get(conversationId) ?? 0) + 1)
+    setSending(true)
+  }
+  const endSendRequest = (conversationId: string) => {
+    const requests = sendsInFlight.current
+    const next = (requests.get(conversationId) ?? 1) - 1
+    if (next > 0) requests.set(conversationId, next)
+    else requests.delete(conversationId)
+    setSending(requests.size > 0)
+  }
+  // “发送到新会话 / 定时发送”互斥：它们不是消息发送，不占用上面的计数。
+  const alternateSendBusy = useRef(false)
   // 已被接受、但还没有进入 core 聊天记录的第一条消息。它先按用户消息显示在会话里，
   // 像 Orca 的 admission：发送不必等 Agent 启动完，输入框立刻空出来，启动状态在下方提示。
   const [pendingSend, setPendingSend] = useState<{ conversationId: string; text: string; ref: string } | null>(null)
@@ -2145,7 +2160,8 @@ export function RealThread() {
         setReplyQuotes([])
         replyQuotesRef.current = []
       }
-      clearImages()
+      // 只清这条消息自己带的图片：文字发送被乐观接收后，用户为下一条消息新加的图片不能一起清掉。
+      if (sent.images) clearImages()
       if (currentText !== sent.text) {
         const nextReferences = shiftMentions(currentReferences, sent.text, currentText, null)
         writeDraftContent(conversationId, { text: currentText, references: nextReferences })
@@ -2161,61 +2177,67 @@ export function RealThread() {
 
   // 重开聊天或重新连上 core 时，用同一条 ref/attempt 查回执：已送达的只清草稿，
   // 不再发送一次；未送达的留给用户重试；结果未知的显示明确提示。
+  // 连发多条时会积下多条尝试，逐条核对，避免旧记录在下次打开时被当成未送达。
   const reconcileSend = useCallback(
     async (conversationId: string) => {
-      if (!rpc || sendingConversation.current === conversationId) return
-      const saved = readSendAttempt(conversationId)
-      if (!saved) return
-      const status = await querySendDelivery(rpc, conversationId, saved)
-      if (status === 'submitted' || status === 'queued') {
-        forgetSendAttempt(conversationId, saved.ref)
-        const restored = readDraft(conversationId)
-        clearDraft(conversationId)
-        if (draftId.current === conversationId) {
-          if (restored.text === saved.text) {
-            setTextState('')
-            setReferences([])
-            textRef.current = ''
-            referencesRef.current = []
-          }
-          if (
-            sameQuotes(
-              restored.quotes ?? (restored.quote ? [restored.quote] : []),
-              attemptQuotes(saved)
-            )
-          ) {
-            setReplyQuotes([])
-            replyQuotesRef.current = []
-          }
-          clearImages()
-          setSendUncertain(null)
-          setSendError(null)
-          notify('上一条消息已送达，没有重复发送。')
-        }
-        // 用户在关闭前改过草稿时，把改过的内容写回去，只丢掉已确认送达的那部分。
-        if (restored.text !== saved.text) {
-          writeDraftContent(conversationId, { text: restored.text, references: restored.references })
+      if (!rpc || sendsInFlight.current.has(conversationId)) return
+      let delivered = false
+      for (const saved of readSendAttempts(conversationId)) {
+        const status = await querySendDelivery(rpc, conversationId, saved)
+        if (status === 'submitted' || status === 'queued') {
+          forgetSendAttempt(conversationId, saved.ref)
+          const restored = readDraft(conversationId)
+          clearDraft(conversationId)
           if (draftId.current === conversationId) {
-            setTextState(restored.text)
-            setReferences(restored.references)
-            textRef.current = restored.text
-            referencesRef.current = restored.references
+            if (restored.text === saved.text) {
+              setTextState('')
+              setReferences([])
+              textRef.current = ''
+              referencesRef.current = []
+            }
+            if (
+              sameQuotes(
+                restored.quotes ?? (restored.quote ? [restored.quote] : []),
+                attemptQuotes(saved)
+              )
+            ) {
+              setReplyQuotes([])
+              replyQuotesRef.current = []
+            }
+            // 这条旧尝试带了图片才清；恢复草稿时新贴的图片属于下一条消息。
+            if (saved.images) clearImages()
+            setSendUncertain(null)
+            setSendError(null)
+            delivered = true
           }
+          // 用户在关闭前改过草稿时，把改过的内容写回去，只丢掉已确认送达的那部分。
+          if (restored.text !== saved.text) {
+            writeDraftContent(conversationId, { text: restored.text, references: restored.references })
+            if (draftId.current === conversationId) {
+              setTextState(restored.text)
+              setReferences(restored.references)
+              textRef.current = restored.text
+              referencesRef.current = restored.references
+            }
+          }
+          const restoredQuotes = restored.quotes ?? (restored.quote ? [restored.quote] : [])
+          if (!sameQuotes(restoredQuotes, attemptQuotes(saved))) {
+            writeDraftQuotes(conversationId, restoredQuotes)
+          }
+          continue
         }
-        const restoredQuotes = restored.quotes ?? (restored.quote ? [restored.quote] : [])
-        if (!sameQuotes(restoredQuotes, attemptQuotes(saved))) {
-          writeDraftQuotes(conversationId, restoredQuotes)
+        if (draftId.current !== conversationId) continue
+        if (status === 'undelivered') {
+          setSendUncertain(null)
+          setSendError('上一条消息没有送达，可以重试。')
+        } else {
+          setSendUncertain(saved)
+          setSendError('上一条消息的发送结果未确认，可能已经送达。')
         }
-        return
+        // 只提示最近一条未确认的尝试；更早的仍留在记录里等下次核对。
+        break
       }
-      if (draftId.current !== conversationId) return
-      if (status === 'undelivered') {
-        setSendUncertain(null)
-        setSendError('上一条消息没有送达，可以重试。')
-      } else {
-        setSendUncertain(saved)
-        setSendError('上一条消息的发送结果未确认，可能已经送达。')
-      }
+      if (delivered && draftId.current === conversationId) notify('上一条消息已送达，没有重复发送。')
     },
     [rpc, notify, clearImages]
   )
@@ -2269,28 +2291,34 @@ export function RealThread() {
   // 正式的 user 条目到了才撤掉临时气泡；这条消息在启动期间一直看得见。
   useEffect(() => {
     if (!pendingSend) return
-    if (items.some((item) => item.kind === 'user' && (item.id === `u:${pendingSend.ref}` || item.text === pendingSend.text))) {
-      setPendingSend(null)
-    }
+    const recorded = items.some(
+      (item) => item.kind === 'user' && (item.id === `u:${pendingSend.ref}` || item.text === pendingSend.text)
+    )
+    // 进入等待队列时也撤掉临时气泡：队列卡片已经代表这条消息，否则会显示两遍。
+    const queued = items.some(
+      (item) => item.kind === 'state' && item.queue.some((entry) => entry.ref === pendingSend.ref)
+    )
+    if (recorded || queued) setPendingSend(null)
   }, [items, pendingSend])
   // core 的聊天记录是最快的确认：消息作为用户项出现，或进入等待队列，就说明发送已被收下。
   // 这样即使发送回复丢失，也不必等重新连接才清掉草稿。
   useEffect(() => {
     if (!activeId) return
-    const saved = readSendAttempt(activeId)
-    if (!saved) return
-    const acknowledged = items.some(
-      (item) =>
-        (item.kind === 'user' &&
-          item.id === `u:${saved.ref}` &&
-          item.delivery !== 'undelivered') ||
-        (item.kind === 'state' && item.queue.some((entry) => entry.ref === saved.ref))
-    )
-    if (!acknowledged) return
-    forgetSendAttempt(activeId, saved.ref)
-    clearAcceptedDraft(activeId, saved)
-    setSendUncertain(null)
-    setSendError(null)
+    // 连发时可能有多条尝试；逐条按 core 的记录确认，未确认的留着等下次核对。
+    for (const saved of readSendAttempts(activeId)) {
+      const acknowledged = items.some(
+        (item) =>
+          (item.kind === 'user' &&
+            item.id === `u:${saved.ref}` &&
+            item.delivery !== 'undelivered') ||
+          (item.kind === 'state' && item.queue.some((entry) => entry.ref === saved.ref))
+      )
+      if (!acknowledged) continue
+      forgetSendAttempt(activeId, saved.ref)
+      clearAcceptedDraft(activeId, saved)
+      setSendUncertain((current) => (current?.ref === saved.ref ? null : current))
+      setSendError(null)
+    }
   }, [items, activeId, clearAcceptedDraft])
   // 全量查找：新 core 在全部 stage 里找，返回 itemId + occurrence；尚未返回时先用已加载内容。
   const [remoteFind, setRemoteFind] = useState<{ query: string; hits: ChatFindHit[] } | null>(null)
@@ -3001,6 +3029,9 @@ export function RealThread() {
     workspaceErrorMessage && workspaceErrorMessage !== dismissedWorkspaceError ? workspaceErrorMessage : null
   // 引用也算可发送内容；只有图片或引用时同样允许发送。
   const hasOutgoing = Boolean(text.trim() || images.length || replyQuotes.length)
+  // 附件只在“这条发送还没被接收、输入框内容仍属于它”时冻结：带图片的消息要等上传完；
+  // 文字已被乐观接收后，用户可以为下一条消息继续加附件（同 Orca，发送不再锁住输入框）。
+  const attachmentsLocked = sending && hasOutgoing
   // 等待中的问题只能在上方卡片里回答；审批则允许用一条消息“拒绝并改变方向”。
   const pendingQuestion = pendingRequests.find((item) => item.kind === 'question') ?? null
   const pendingApprovals = pendingRequests.filter((item) => item.kind === 'approval')
@@ -3882,7 +3913,7 @@ export function RealThread() {
   // 把这条草稿发到一个沿用当前配置的新会话；当前会话继续运行，草稿在成功后清掉。
   const sendNew = async () => {
     if (!rpc || !activeId || !conversation || !reusable) return
-    if (sendingRef.current) return
+    if (alternateSendBusy.current) return
     if (pastingTextRef.current) {
       notify('正在保存粘贴的文本，请稍候')
       return
@@ -3904,17 +3935,17 @@ export function RealThread() {
     const conversationId = activeId
     const draft = text
     const quotes = replyQuotesRef.current
-    sendingRef.current = true
-    setSending(true)
+    const imageCount = images.length
+    alternateSendBusy.current = true
     try {
       const imageIds = images.length
         ? await waitForImages(images.map((image) => image.key))
         : []
-      const created = await sendToNewConversation(rpc, conversation, {
+      const created = await withinSendBudget(sendToNewConversation(rpc, conversation, {
         text: outgoing.sendText,
         references: outgoing.sendReferences,
         imageIds
-      })
+      }))
       const primary = created.projectPaths[0]
       useCore.setState((state) => ({
         conversations: [created, ...state.conversations.filter((each) => each.id !== created.id)],
@@ -3924,7 +3955,7 @@ export function RealThread() {
             : state.recentProjects
       }))
       // 先清掉原会话草稿，再切过去；打开失败时消息仍已发送，不会诱导用户重发。
-      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes }))
+      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes, images: imageCount }))
       notify('已在新会话发送')
       try {
         await useCore.getState().select(created.id)
@@ -3934,15 +3965,14 @@ export function RealThread() {
     } catch (error) {
       notify(`发送到新会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      alternateSendBusy.current = false
     }
   }
 
   // 定时发送不立刻启动 Agent：core 保存消息和附件，到期后按无人值守模式运行。
   const scheduleSend = async (notBefore: number | null): Promise<boolean> => {
     if (!rpc || !activeId) return false
-    if (sendingRef.current) return false
+    if (alternateSendBusy.current) return false
     if (pastingTextRef.current) {
       notify('正在保存粘贴的文本，请稍候')
       return false
@@ -3971,13 +4001,13 @@ export function RealThread() {
     const conversationId = activeId
     const draft = text
     const quotes = replyQuotesRef.current
-    sendingRef.current = true
-    setSending(true)
+    const imageCount = images.length
+    alternateSendBusy.current = true
     try {
       const imageIds = images.length
         ? await waitForImages(images.map((image) => image.key))
         : []
-      await rpc.call('schedules.create', {
+      await withinSendBudget(rpc.call('schedules.create', {
         target: {
           kind: 'conversation',
           conversationId,
@@ -3988,16 +4018,15 @@ export function RealThread() {
           ...(imageIds.length ? { images: imageIds } : {})
         },
         notBefore
-      })
-      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes }))
+      }))
+      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes, images: imageCount }))
       notify(`已安排${scheduleLabel(notBefore)}`)
       return true
     } catch (error) {
       notify(`定时发送失败：${error instanceof Error ? error.message : String(error)}`)
       return false
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      alternateSendBusy.current = false
     }
   }
 
@@ -4005,7 +4034,6 @@ export function RealThread() {
     mode?: FollowUpBehavior | 'interrupt',
     options?: { fresh?: boolean; text?: string; planPrevious?: string; references?: readonly ChatReference[] }
   ) => {
-    if (sendingRef.current) return
     if (pastingTextRef.current) {
       notify('正在保存粘贴的文本，请稍候')
       return
@@ -4069,16 +4097,13 @@ export function RealThread() {
     const saved = options?.fresh ? null : readSendAttempt(conversationId)
     const reuse = saved && saved.text === draft && sameQuotes(attemptQuotes(saved), quotes) ? saved : null
     if (options?.fresh && saved) forgetSendAttempt(conversationId, saved.ref)
-    const attempt = reuse ?? newSendAttempt({ text: draft, quotes })
+    const attempt = reuse ?? newSendAttempt({ text: draft, quotes, images: images.length })
     // 先落这次发送，再清草稿：即使启动期间应用退出，重开也能按同一 ref 核对并恢复。
     rememberSendAttempt(conversationId, attempt)
-    // 纯文本消息按 Orca 的 admission 处理：气泡立刻出现、输入框立刻空出，Agent 在后台启动。
-    // 带图片的消息仍等上传与 core 接受后再清；正在跑的一轮也不乐观显示，避免和队列卡片重复。
-    const optimistic = images.length === 0 && body.length > 0 &&
-      pendingRequests.length === 0 &&
-      conversation?.chat?.turn !== 'running' &&
-      !state?.queuePaused &&
-      (state?.queue.length ?? 0) === 0
+    // 纯文本消息按 Orca 的 admission 处理：气泡立刻出现、输入框立刻空出，发送请求在后台完成。
+    // 正在跑的一轮同样适用：用户边看 AI 思考边补一句，不该被一个发送锁挡住。
+    // 带图片的消息仍等上传与 core 接受后再清；审批先拒绝卡片，也不乐观显示，避免重复。
+    const optimistic = images.length === 0 && body.length > 0 && pendingRequests.length === 0
     if (optimistic) {
       setPendingSend({ conversationId, text: withQuotes(quotes, body), ref: attempt.ref })
       clearDraft(conversationId)
@@ -4091,9 +4116,7 @@ export function RealThread() {
         replyQuotesRef.current = []
       }
     }
-    sendingRef.current = true
-    sendingConversation.current = conversationId
-    setSending(true)
+    beginSendRequest(conversationId)
     setSendError(null)
     setSendUncertain(null)
     void (async () => {
@@ -4189,7 +4212,9 @@ export function RealThread() {
         // 同时带 steer 时 core 只在真的运行中插入，空闲则直接开会话，不会卡在队列里。
         // ref/deliveryAttempt 让同一次发送在回复丢失后仍可安全重试。
         dispatched = true
-        await rpc.call('conversations.send', {
+        // 发送预算与 Orca 一致：core 超过 30 秒没有回执就按“结果未知”查回执，
+        // 不再让输入框永远停在发送中。底层请求不会被取消，重试仍用同一 ref 去重。
+        await withinSendBudget(rpc.call('conversations.send', {
           id: conversationId,
           text: sendText,
           ...(sendReferences.length ? { references: sendReferences } : {}),
@@ -4197,7 +4222,7 @@ export function RealThread() {
           ...(steer ? { steer: true, queue: true } : { queue: true }),
           ref: attempt.ref,
           deliveryAttempt: attempt.attempt
-        })
+        }), SEND_BUDGET_MS)
         forgetSendAttempt(conversationId, attempt.ref)
         clearAcceptedDraft(conversationId, attempt)
         if (planApplied && planPrevious) {
@@ -4280,9 +4305,7 @@ export function RealThread() {
         }
       } finally {
         restorePlanNow()
-        sendingRef.current = false
-        sendingConversation.current = null
-        setSending(false)
+        endSendRequest(conversationId)
       }
     })()
   }
@@ -5325,7 +5348,7 @@ export function RealThread() {
             if (!event.dataTransfer.types.includes('Files')) return
             // 即使正在发送也要拦下默认行为，避免把文件拖进窗口后发生页面跳转。
             event.preventDefault()
-            if (sending) return
+            if (attachmentsLocked) return
             event.dataTransfer.dropEffect = 'copy'
             setDragging(true)
           }}
@@ -5339,7 +5362,7 @@ export function RealThread() {
             setDragging(false)
             if (!event.dataTransfer) return
             event.preventDefault()
-            if (sending) return
+            if (attachmentsLocked) return
             const items = [...event.dataTransfer.items] as Array<
               DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }
             >
@@ -5383,13 +5406,13 @@ export function RealThread() {
           ) : null}
           <ComposerFiles
             files={fileUploads.files}
-            disabled={sending}
+            disabled={attachmentsLocked}
             onRemove={fileUploads.remove}
             onRetry={fileUploads.retry}
           />
           <ComposerImages
             images={images}
-            disabled={sending}
+            disabled={attachmentsLocked}
             onRemove={removeImage}
             onRetry={retryImage}
           />
@@ -5480,7 +5503,7 @@ export function RealThread() {
                 }
               }}
               onPaste={(event) => {
-                if (sending) return
+                if (attachmentsLocked) return
                 if (pasteFiles(event.clipboardData)) {
                   event.preventDefault()
                   return
@@ -5511,7 +5534,6 @@ export function RealThread() {
                     <button
                       type="button"
                       className="composer-error-retry"
-                      disabled={sending}
                       onClick={() => void checkPendingSend()}
                     >
                       检查状态
@@ -5520,7 +5542,7 @@ export function RealThread() {
                       type="button"
                       className="composer-error-retry"
                       title="只在确认需要再次执行时使用；可能产生重复消息"
-                      disabled={sending || !hasOutgoing}
+                      disabled={!hasOutgoing}
                       onClick={() => take(undefined, { fresh: true })}
                     >
                       作为新消息
@@ -5530,10 +5552,10 @@ export function RealThread() {
                   <button
                     type="button"
                     className="composer-error-retry"
-                    disabled={sending || !hasOutgoing}
+                    disabled={!hasOutgoing}
                     onClick={() => take()}
                   >
-                    {sending ? '重试中…' : '重试'}
+                    重试
                   </button>
                 )}
                 <button
@@ -5671,7 +5693,7 @@ export function RealThread() {
               className="composer-plus"
               title="添加文件或图片"
               aria-label="添加文件或图片"
-              disabled={sending}
+              disabled={attachmentsLocked}
               onClick={() => plusInput.current?.click()}
             >
               <Icon name="plus" size={15} />
@@ -5681,7 +5703,7 @@ export function RealThread() {
               type="file"
               hidden
               multiple
-              disabled={sending}
+              disabled={attachmentsLocked}
               onChange={(event) => {
                 const files = [...(event.target.files ?? [])]
                 event.target.value = ''
@@ -5815,7 +5837,7 @@ export function RealThread() {
                           type="button"
                           title={pendingQuestion ? '先在上方回答问题' : undefined}
                           onClick={() => take('queue')}
-                          disabled={sending || !hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
+                          disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
                         >
                           <span>排队发送</span>
                           <kbd>{steerable && followUpBehavior === 'steer' ? alternateSendShortcut || '未绑定' : sendShortcut || '未绑定'}</kbd>
@@ -5825,7 +5847,7 @@ export function RealThread() {
                             type="button"
                             title={pendingQuestion ? '先在上方回答问题' : undefined}
                             onClick={() => take('steer')}
-                            disabled={sending || !hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
+                            disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
                           >
                             <span>插入当前轮</span>
                             <kbd>{followUpBehavior === 'steer' ? sendShortcut || '未绑定' : alternateSendShortcut || '未绑定'}</kbd>
@@ -5836,7 +5858,7 @@ export function RealThread() {
                             type="button"
                             title={pendingQuestion ? '先在上方回答问题' : '停止当前回合，再把这条消息作为下一轮发出'}
                             onClick={() => take('interrupt')}
-                            disabled={sending || !hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
+                            disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
                           >
                             <span>中断并发送</span>
                             <kbd>{alternateSendShortcut || '未绑定'}</kbd>
@@ -5857,7 +5879,7 @@ export function RealThread() {
                         ) : null}
                       </>
                     ) : (
-                      <button type="button" onClick={() => take()} disabled={sending || !hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}>
+                      <button type="button" onClick={() => take()} disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}>
                         <span>发送</span>
                         <kbd>{sendShortcut || '未绑定'}</kbd>
                       </button>
@@ -5898,9 +5920,10 @@ export function RealThread() {
                   <button
                     type="button"
                     // Orca: while working, a draft turns Stop into Send; Enter queues it after the turn.
-                    className={`send ${sending ? 'is-sending' : hasOutgoing ? 'is-ready' : 'is-empty'}`}
+                    // 文字发送被乐观接收后，按钮立刻回到可用状态，不再被“发送中”锁住。
+                    className={`send ${sending && hasOutgoing ? 'is-sending' : hasOutgoing ? 'is-ready' : 'is-empty'}`}
                     aria-label={
-                      sending
+                      sending && hasOutgoing
                         ? '正在发送'
                         : attachmentsFailed
                           ? '有附件上传失败'
@@ -5936,9 +5959,9 @@ export function RealThread() {
                                     : '发送'
                     }
                     onClick={() => take()}
-                    disabled={sending || !hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
+                    disabled={!hasOutgoing || Boolean(pendingQuestion) || attachmentsFailed || attachmentsUploading}
                   >
-                    {sending ? (
+                    {sending && hasOutgoing ? (
                       <span className="step-spinner send-spinner" aria-hidden="true" />
                     ) : (
                       <Icon name="send" size={14} />

@@ -3,6 +3,7 @@
 // 已送达的消息不会被当成新消息再发一遍。
 import { RPC_ERROR, RpcError, type RpcConnection } from '@antumi/protocol'
 import type { ReplyQuote } from './message-quote'
+import { SEND_STATUS_BUDGET_MS, withinSendBudget } from './send-budget'
 
 export type SendAttempt = {
   /** conversations.send 的 ref；core 在同一 stage 内按它去重。 */
@@ -17,6 +18,8 @@ export type SendAttempt = {
   quote: ReplyQuote | null
   /** 发送时的全部引用；与 text 一起判断恢复的草稿是否仍是这条消息。 */
   quotes?: ReplyQuote[]
+  /** 这条消息带了几张图片；回执到达时只清它自己的图片，用户随后新加的不受影响。 */
+  images?: number
 }
 
 const PREFIX = 'assay.sendAttempts.'
@@ -70,13 +73,18 @@ function normalizeAttempt(value: unknown): SendAttempt | null {
         .slice(0, 20)
     : []
   const fallback = normalizeQuote(candidate.quote)
+  const images =
+    typeof candidate.images === 'number' && Number.isInteger(candidate.images) && candidate.images > 0
+      ? candidate.images
+      : undefined
   return {
     ref: candidate.ref,
     attempt: candidate.attempt,
     at: candidate.at,
     text: candidate.text,
     quote: quotes[0] ?? fallback ?? null,
-    ...(quotes.length || fallback ? { quotes: quotes.length ? quotes : [fallback!] } : {})
+    ...(quotes.length || fallback ? { quotes: quotes.length ? quotes : [fallback!] } : {}),
+    ...(images !== undefined ? { images } : {})
   }
 }
 
@@ -85,6 +93,8 @@ export function newSendAttempt(input: {
   text: string
   quote?: ReplyQuote | null
   quotes?: readonly ReplyQuote[]
+  /** 随这条消息发送的图片数；没有图片时不写入记录。 */
+  images?: number
 }): SendAttempt {
   const quotes = (input.quotes ?? (input.quote ? [input.quote] : []))
     .slice(0, 20)
@@ -95,7 +105,8 @@ export function newSendAttempt(input: {
     at: Date.now(),
     text: input.text,
     quote: quotes[0] ?? null,
-    ...(quotes.length ? { quotes } : {})
+    ...(quotes.length ? { quotes } : {}),
+    ...(input.images && input.images > 0 ? { images: input.images } : {})
   }
 }
 
@@ -180,13 +191,17 @@ export async function querySendDelivery(
   attempt: Pick<SendAttempt, 'ref' | 'attempt'>
 ): Promise<'submitted' | 'undelivered' | 'queued' | 'uncertain' | null> {
   try {
-    const page = await rpc.call('conversations.watchChat', {
-      id: conversationId,
-      limit: 1,
-      delivery: { ref: attempt.ref, attempt: attempt.attempt }
-    })
+    const page = await withinSendBudget(
+      rpc.call('conversations.watchChat', {
+        id: conversationId,
+        limit: 1,
+        delivery: { ref: attempt.ref, attempt: attempt.attempt }
+      }),
+      SEND_STATUS_BUDGET_MS
+    )
     return page.deliveryStatus ?? 'uncertain'
   } catch {
+    // 连接已断或回执查询超时：结果未知，不能当作没送达直接重发。
     return null
   }
 }
