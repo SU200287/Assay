@@ -15,6 +15,7 @@ import { ProjectGroupService, expandProjectGroup } from './project-group'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { TfsService } from './tfs-service'
+import type { DiagnosticsService } from './diagnostics-service'
 import type { GitFavoriteStore } from './git-favorite-store'
 import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatItem, type ChatPermissionMode, type PullRequestAutomation, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import { antumiPaths } from '@antumi/protocol/node'
@@ -177,7 +178,8 @@ export function createRpcHandlers(
   workflows?: WorkflowService,
   computerAudit?: ComputerUseAudit,
   computerUseSettings?: ComputerUseSettings,
-  tfs?: TfsService
+  tfs?: TfsService,
+  diagnostics?: DiagnosticsService
 ): RpcHandlers {
   const envService = (): AppEnvironmentService => {
     if (!appEnvironments) throw new Rejection('environment-unavailable')
@@ -192,7 +194,7 @@ export function createRpcHandlers(
     return wechat
   }
   const instanceId = randomUUID()
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs)) && (feature !== 'diagnostics' || Boolean(diagnostics))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -1037,6 +1039,10 @@ export function createRpcHandlers(
     'system.cancelAgentCliUpgrade': ({ agent }) => maintenance().cancel(agent),
     'system.environment': ({ refresh }) => environment.check(refresh ?? false),
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
+    'diagnostics.export': () => {
+      if (!diagnostics) throw new Rejection('diagnostics-unavailable')
+      return diagnostics.export()
+    },
     'tasks.list': ({ status }) => service.list(status),
     'tasks.get': ({ id }) => service.get(id),
     // A task opened from a multi-repo folder runs in every repository inside it. The nested

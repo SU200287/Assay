@@ -61,10 +61,17 @@ export type RpcHandlers = {
   ) => RpcResult<M> | Promise<RpcResult<M>>
 }
 
+export type RpcStats = {
+  calls: number
+  failures: number
+  byMethod: Array<{ method: string; calls: number; failures: number }>
+}
+
 export type RpcServer = {
   port: number
   connections: ReadonlySet<Connection>
   broadcast<N extends RpcNotificationName>(name: N, params: RpcNotificationParams<N>): void
+  stats(): RpcStats
   close(): Promise<void>
 }
 
@@ -92,6 +99,9 @@ export function startRpcServer(options: {
 }): Promise<RpcServer> {
   const { handlers, token } = options
   const connections = new Set<Connection>()
+  let calls = 0
+  let failures = 0
+  const byMethod = new Map<string, { calls: number; failures: number }>()
 
   function dispatch<M extends RpcMethod>(method: M, raw: unknown, connection: Connection) {
     return handlers[method](rpcSchemas[method].params.parse(raw ?? {}), connection)
@@ -116,10 +126,16 @@ export function startRpcServer(options: {
     if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
+    const counter = byMethod.get(method) ?? { calls: 0, failures: 0 }
+    counter.calls += 1
+    byMethod.set(method, counter)
+    calls += 1
     try {
       const result = await dispatch(method, params, connection)
       return JSON.stringify({ jsonrpc: '2.0', id, result })
     } catch (error) {
+      failures += 1
+      counter.failures += 1
       if (error instanceof ZodError) {
         return errorFrame(id, RPC_ERROR.invalidParams, error.message, 'invalid-params')
       }
@@ -181,6 +197,14 @@ export function startRpcServer(options: {
         port: address !== null && typeof address === 'object' ? address.port : options.port,
         connections,
         broadcast: (name, params) => connections.forEach((c) => c.notify(name, params)),
+        stats: () => ({
+          calls,
+          failures,
+          byMethod: [...byMethod.entries()]
+            .map(([method, count]) => ({ method, ...count }))
+            .sort((a, b) => (b.failures - a.failures) || (b.calls - a.calls) || a.method.localeCompare(b.method))
+            .slice(0, 20)
+        }),
         close: () =>
           new Promise((done) => {
             wss.clients.forEach((client) => client.terminate())

@@ -3504,6 +3504,7 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
   const error = useCore((state) => state.error)
   const [statuses, setStatuses] = useState<AgentCliStatus[]>([])
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
 
   const loadStatuses = useCallback(async () => {
@@ -3547,6 +3548,26 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
       .catch(() => notify('复制诊断信息失败'))
   }
 
+  // The report is written by core beside the data directory; reveal it so the user can attach it
+  // to a bug report without hunting through the home folder.
+  const exportDiagnostics = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      const result = await rpc.call('diagnostics.export', {})
+      notify(`诊断包已导出：${result.path}`)
+      try {
+        await window.antumi?.revealFile?.([result.path])
+      } catch {
+        // The report is written; failing to open the file manager does not undo that.
+      }
+    } catch (reason) {
+      notify(`导出诊断包失败：${errorText(reason)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const openDataDirectory = () => {
     const reveal = window.antumi?.revealFile
     if (!reveal) {
@@ -3578,6 +3599,18 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
       id: CARD_DIAGNOSTICS.id,
       content: (
         <>
+          {rpc.features.includes('diagnostics') ? (
+            <SettingRow
+              id="diagnostics-export"
+              label="导出诊断包"
+              description="包含版本、Agent CLI 版本、数据库版本、最近错误和 RPC 统计；不含密钥。"
+              control={
+                <button type="button" className="btn small" onClick={() => void exportDiagnostics()} disabled={exporting}>
+                  {exporting ? '导出中…' : '导出'}
+                </button>
+              }
+            />
+          ) : null}
           <SettingRow
             id="diagnostics-copy"
             label="复制诊断信息"

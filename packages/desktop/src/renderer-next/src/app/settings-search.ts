@@ -343,6 +343,14 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     keywords: ['permission', 'default', 'mode', '权限', '默认', '新会话', '规划', '只读', '自动']
   },
   {
+    id: 'diagnostics-export',
+    sectionId: 'diagnostics',
+    cardId: CARD_DIAGNOSTICS.id,
+    title: '导出诊断包',
+    description: '导出不含密钥的诊断 JSON，包含版本、Agent、数据库版本、最近错误和 RPC 统计。',
+    keywords: ['export', 'diagnostics', 'package', '导出', '诊断包', '日志', '排查']
+  },
+  {
     id: 'diagnostics-copy',
     sectionId: 'diagnostics',
     cardId: CARD_DIAGNOSTICS.id,

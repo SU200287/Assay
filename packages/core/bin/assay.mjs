@@ -60,6 +60,7 @@ function usage() {
 
   assay export [--out <目录>] [--full]
   assay import <目录> --yes [--force]
+  assay diagnostics
   assay status
   assay chats [--all]
   assay chats new --agent <kind> --project <path> [--title <title>] [--text <text>]
@@ -485,7 +486,10 @@ try {
   const endpoint = await readEndpoint()
   const client = await connect(endpoint)
   try {
-    if (command === 'status') {
+    if (command === 'diagnostics') {
+      const result = await client.call('diagnostics.export', {})
+      console.log(result.path)
+    } else if (command === 'status') {
       console.log(
         JSON.stringify(
           {

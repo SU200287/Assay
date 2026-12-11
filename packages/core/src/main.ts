@@ -127,6 +127,8 @@ import { ChannelService } from './channel-service'
 import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 import { backupDatabase } from './database-backup'
+import { DiagnosticLog } from './diagnostics-log'
+import { DiagnosticsService } from './diagnostics-service'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
@@ -135,6 +137,8 @@ process.on('exit', (code) => console.log(`[antumi-core] exiting with code ${code
 await useSystemProxy()
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
+const diagnosticsLog = new DiagnosticLog(path.join(paths.home, 'diagnostics.log'), paths.home)
+diagnosticsLog.install()
 await mkdir(paths.worktrees, { recursive: true })
 // Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
 const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, file: paths.worktreeRoots, home: paths.home })
@@ -817,6 +821,21 @@ const cliMaintenance = new AgentCliMaintenance(paths.database, {
 
 terminals.onBeforeCloseUpgrade(() => cliMaintenance.reconcile())
 
+const diagnostics = new DiagnosticsService({
+  home: paths.home,
+  version: packageJson.version,
+  protocolVersion: PROTOCOL_VERSION,
+  database: paths.database,
+  log: diagnosticsLog,
+  stats: () => server?.stats() ?? { calls: 0, failures: 0, byMethod: [] },
+  agents: async () => (await cliMaintenance.list(undefined, false)).map((status) => ({
+    agent: status.agent,
+    availability: status.availability,
+    version: status.currentVersion,
+    channel: status.channel
+  }))
+})
+
 const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHomes, {
   signIn: (argv, env, title, agent, cwd, unsetEnv) => terminals.signIn(argv, env, title, agent, cwd, unsetEnv),
   waitForExit: (id) => terminals.waitForExit(id),
@@ -1384,7 +1403,7 @@ server = await startRpcServer({
         if (visible.length > 0) connection.notify('pullRequests.automationChanged', { taskId, states: visible })
       }),
       ready: (service) => { pullRequests.current = service }
-    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs)
+    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs, diagnostics)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 channels.start()

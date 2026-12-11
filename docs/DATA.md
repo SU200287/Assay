@@ -79,6 +79,7 @@ assay import <目录> --yes [--force]
 
 ## 不属于数据的数据
 
+- `diagnostics.log`、`diagnostics/`：诊断日志和导出包，不含业务数据；见 [DIAGNOSTICS.md](DIAGNOSTICS.md)。
 - `core.json`：core 的端口和 token，启动时重新生成；不要提交或分享。
 - `browser/`：浏览器 host 文件和缓存；浏览器历史在 `antumi.db` 中。
 - `jira.json`：旧版 Jira 配置，迁移成功后由迁移逻辑移除；迁移失败时留在原处。
