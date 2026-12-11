@@ -282,7 +282,7 @@ export function PullRequestsPanel({
     if (!link.status?.headSha || busy) return
     const confirmed = await confirmAction({
       title: `合并 #${link.number}（${MERGE_METHOD_LABEL[method]}）？`,
-      description: '合并会立即更新远端分支，无法在 Workbench 中撤销。',
+      description: '合并会立即更新远端分支，无法在 Assay 中撤销。',
       confirmLabel: '合并 PR',
       danger: true
     })
@@ -614,7 +614,7 @@ export function PullRequestsPanel({
                         ) : null}
                       </div>
                     ))}
-                    <div className="note">暂不支持在 Workbench 内回复评审；请到 GitHub / GitLab 的 PR 页面回复。</div>
+                    <div className="note">暂不支持在 Assay 内回复评审；请到 GitHub / GitLab 的 PR 页面回复。</div>
                   </div>
                 ) : null}
                 {auto ? (

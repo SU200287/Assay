@@ -77,7 +77,7 @@ export function Welcome() {
             <span className="welcome-mark">
               <Icon name="layout" size={14} />
             </span>
-            Assay Workbench
+            Assay
           </div>
           <h1>
             从一次能被验收的

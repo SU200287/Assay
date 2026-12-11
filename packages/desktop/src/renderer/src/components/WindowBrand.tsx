@@ -17,7 +17,7 @@ export function WindowBrand() {
   const label = hidden ? t('WindowBrand.expandSidebar') : t('WindowBrand.collapseSidebar')
   return (
     <div className="window-brand">
-      <span className="window-brand-name">Workbench</span>
+      <span className="window-brand-name">Assay</span>
       <button
         type="button"
         className="icon-button window-brand-toggle"

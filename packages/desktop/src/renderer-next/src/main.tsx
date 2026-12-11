@@ -20,7 +20,7 @@ import './ui/shell-chrome.css'
 // Loaded after the component styles so its keyboard and contrast rules win.
 import './ui/accessibility.css'
 
-function WorkbenchRoot() {
+function AssayRoot() {
   useEffect(() => {
     // 跳过链接需要一个可聚焦的主区域；App 已经渲染 <main>，这里只补 id 和程序化焦点，
     // 不改动 App 的组件逻辑。
@@ -112,5 +112,5 @@ function WorkbenchRoot() {
 
 const root = document.getElementById('root')
 if (root) {
-  createRoot(root).render(<WorkbenchRoot />)
+  createRoot(root).render(<AssayRoot />)
 }

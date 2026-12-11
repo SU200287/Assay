@@ -21,7 +21,7 @@ export type ReleaseAsset = z.infer<typeof Asset>
 
 // The repository publishing this app's releases. Its assets must be named <PRODUCT_NAME>-...;
 // a release built under another name is never offered for installation.
-export const RELEASES_REPO = 'flyhero/antumi'
+export const RELEASES_REPO = 'SU200287/Assay'
 const NOTES_LIMIT = 20_000
 const CHECK_EVERY = 6 * 60 * 60 * 1000
 const FIRST_CHECK = 10_000

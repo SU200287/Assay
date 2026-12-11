@@ -52,7 +52,7 @@ export class MacComputerProvider implements ComputerProvider {
       platform: 'darwin',
       accessibility: permissions.accessibility,
       screenRecording: permissions.screenRecording ?? null,
-      note: '请在“系统设置 → 隐私与安全性”中允许 Workbench 使用辅助功能和屏幕录制；本版本尚未内置控制辅助程序。'
+      note: '请在“系统设置 → 隐私与安全性”中允许 Assay 使用辅助功能和屏幕录制；本版本尚未内置控制辅助程序。'
     }
   }
 

@@ -104,7 +104,7 @@ const closeController = new WindowCloseController({
   fallbackNativeConfirm: async () => {
     const options = {
       type: 'question' as const,
-      title: 'Workbench',
+      title: 'Assay',
       message: uiText('What should happen when you close the window?', '关闭窗口时要执行什么操作？'),
       buttons: [uiText('Minimize to tray', '最小化到系统托盘'), uiText('Quit', '退出'), uiText('Cancel', '取消')],
       checkboxLabel: uiText('Remember my choice', '记住我的选择'),
@@ -138,7 +138,7 @@ function createSystemTray(): void {
       icon.addRepresentation({ scaleFactor: size / 16, buffer: image.resize({ width: size, height: size, quality: 'best' }).toPNG() })
     }
     tray = new Tray(icon)
-    tray.setToolTip('Workbench')
+    tray.setToolTip('Assay')
     refreshTrayMenu()
     tray.on('click', () => revealMainWindow())
     tray.on('double-click', () => revealMainWindow())
@@ -262,7 +262,7 @@ function createWindow(): void {
     // unreachable in the main window.
     minWidth: 820,
     minHeight: 600,
-    title: 'Workbench',
+    title: 'Assay',
     titleBarStyle: insetTitleBar ? 'hidden' : 'default',
     trafficLightPosition: insetTitleBar ? TRAFFIC_LIGHTS : undefined,
     // Elsewhere the frame stays the system's, without Electron's stock menu bar: Antumi has no menu
@@ -961,8 +961,8 @@ ipcMain.handle('antumi:desktop-pet-action', (event, action: unknown) => {
   else deliver()
 })
 
-// Workbench has no release repository of its own yet, so a packaged app does not check GitHub:
-// an explicit ANTUMI_UPDATE_API (a stand-in for trying an update) is the only way to turn it on.
+// Releases live in SU200287/Assay, but none have been published yet, so a packaged app does not
+// check GitHub: an explicit ANTUMI_UPDATE_API (a stand-in for trying an update) turns it on.
 const updateApi = process.env.ANTUMI_UPDATE_API
 const updater = updateApi ? new AppUpdater({
   current: app.getVersion(),
@@ -978,7 +978,7 @@ const updater = updateApi ? new AppUpdater({
     if (!app.isPackaged) return 'not-packaged'
     if (process.platform === 'darwin') return swapBlocked(bundleOf(app.getPath('exe')))
     // Only an app the NSIS installer put there can be updated by running the next one.
-    if (process.platform === 'win32') return (await exists(join(dirname(app.getPath('exe')), 'Uninstall Workbench.exe'))) ? null : 'not-installed'
+    if (process.platform === 'win32') return (await exists(join(dirname(app.getPath('exe')), 'Uninstall Assay.exe'))) ? null : 'not-installed'
     if (process.platform === 'linux') return appImageBlocked(process.env.APPIMAGE)
     return 'unsupported'
   },

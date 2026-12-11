@@ -94,7 +94,7 @@ export const projects: Project[] = [
   },
   {
     id: 'workbench',
-    name: 'Workbench',
+    name: 'Assay',
     color: 'var(--project-blue, #2878d4)',
     chats: [
       {

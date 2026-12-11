@@ -1218,7 +1218,7 @@ export const MESSAGES = {
   "InstalledAgentsSettings.verifyNativeModels": {"zh": "验证本机模型", "en": "Check local models"},
   "InstalledAgentsSettings.verifyNativeModelsAgain": {"zh": "重新验证", "en": "Check again"},
   "InstalledAgentsSettings.nativeModelsHint": {"zh": "只读取模型列表，不发送消息。首次验证可能需要准备运行时。", "en": "Only lists models, without sending a message. The first check may prepare the runtime."},
-  "InstalledAgentsSettings.nativeModelsHelp": {"zh": "新建聊天时，可以沿用 {agent} 在本机配置的模型，也可以选择在 Workbench 里添加的服务商。", "en": "Start a chat with the models configured locally in {agent}, or choose a provider added in Workbench."},
+  "InstalledAgentsSettings.nativeModelsHelp": {"zh": "新建聊天时，可以沿用 {agent} 在本机配置的模型，也可以选择在 Assay 里添加的服务商。", "en": "Start a chat with the models configured locally in {agent}, or choose a provider added in Assay."},
   "Readiness.accountReady": {"zh": "环境已就绪", "en": "Environment ready"},
   "Readiness.providerReady": {"zh": "服务商已配置", "en": "Provider configured"},
   "ModelsUnavailable.text": {"zh": "选不了模型：{reason}", "en": "No models to pick: {reason}"},
@@ -8683,8 +8683,8 @@ export const MESSAGES = {
     "en": "Checking…"
   },
   "SettingsPage.notConnectedTheBrowserRunsInTheAntumi": {
-    "zh": "浏览器尚未连接，请在 Workbench 桌面端打开它。",
-    "en": "The browser is disconnected. Open it in the Workbench desktop app."
+    "zh": "浏览器尚未连接，请在 Assay 桌面端打开它。",
+    "en": "The browser is disconnected. Open it in the Assay desktop app."
   },
   "SettingsPage.starting": {
     "zh": "正在启动",

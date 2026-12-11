@@ -1,5 +1,5 @@
-appId: dev.workbench.desktop
-productName: Workbench
+appId: dev.assay.desktop
+productName: Assay
 # Electron ships 50+ locale packs by default; this product is Chinese-first with an English UI.
 electronLanguages:
   - zh-CN
@@ -69,7 +69,7 @@ nsis:
 # AppImage runs without installing; the deb sets up chrome-sandbox, which Electron needs where
 # unprivileged user namespaces are off (Ubuntu 23.10 and later). Built on Linux: see bundle-backend.
 linux:
-  executableName: antumi
+  executableName: assay
   icon: build/icon-win.png
   category: Development
   maintainer: flyhero

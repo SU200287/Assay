@@ -161,7 +161,7 @@ function Draft() {
     ? recentProjects.map((path) => ({ id: path, name: shortProjectName(path), sub: path }))
     : [
         { id: '报表服务', name: '报表服务', sub: '横店东磁' },
-        { id: 'Workbench', name: 'Workbench', sub: '本机' },
+        { id: 'Assay', name: 'Assay', sub: '本机' },
         { id: '无项目', name: '无项目', sub: '草稿' }
       ]
   const project = useShell((state) => state.draftProject)

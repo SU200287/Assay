@@ -12,14 +12,14 @@ import { PRODUCT_NAME } from './app-identity'
 const release = (tag: string, change: Partial<Release> = {}): Release => ({
   tag_name: tag,
   body: `notes for ${tag}`,
-  html_url: `https://github.com/flyhero/antumi/releases/tag/${tag}`,
+  html_url: `https://github.com/SU200287/Assay/releases/tag/${tag}`,
   draft: false,
   prerelease: tag.includes('-'),
   assets: [
-    { name: `Workbench-${tag.slice(1)}-macos-arm64.dmg`, browser_download_url: `https://example.com/${tag}.dmg`, size: 4, digest: null },
-    { name: `Workbench-${tag.slice(1)}-windows-x64.exe`, browser_download_url: `https://example.com/${tag}.exe`, size: 4, digest: null },
-    { name: `Workbench-${tag.slice(1)}-linux-x86_64.AppImage`, browser_download_url: `https://example.com/${tag}.AppImage`, size: 4, digest: null },
-    { name: `Workbench-${tag.slice(1)}-linux-amd64.deb`, browser_download_url: `https://example.com/${tag}.deb`, size: 4, digest: null }
+    { name: `Assay-${tag.slice(1)}-macos-arm64.dmg`, browser_download_url: `https://example.com/${tag}.dmg`, size: 4, digest: null },
+    { name: `Assay-${tag.slice(1)}-windows-x64.exe`, browser_download_url: `https://example.com/${tag}.exe`, size: 4, digest: null },
+    { name: `Assay-${tag.slice(1)}-linux-x86_64.AppImage`, browser_download_url: `https://example.com/${tag}.AppImage`, size: 4, digest: null },
+    { name: `Assay-${tag.slice(1)}-linux-amd64.deb`, browser_download_url: `https://example.com/${tag}.deb`, size: 4, digest: null }
   ],
   ...change
 })
@@ -47,23 +47,23 @@ describe('newestRelease', () => {
 
 describe('installerFor', () => {
   it('finds the installers of releases named before the system was in the name', () => {
-    const old = release('v0.21.2', { assets: ['Workbench-0.21.2-arm64.dmg', 'Workbench-Setup-0.21.2-x64.exe', 'Workbench-0.21.2-x86_64.AppImage', 'Workbench-0.21.2-amd64.deb']
+    const old = release('v0.21.2', { assets: ['Assay-0.21.2-arm64.dmg', 'Assay-Setup-0.21.2-x64.exe', 'Assay-0.21.2-x86_64.AppImage', 'Assay-0.21.2-amd64.deb']
       .map((name) => ({ name, browser_download_url: `https://example.com/${name}`, size: 4, digest: null })) })
-    expect(installerFor(old, 'darwin', 'arm64')?.name).toBe('Workbench-0.21.2-arm64.dmg')
-    expect(installerFor(old, 'win32', 'x64')?.name).toBe('Workbench-Setup-0.21.2-x64.exe')
-    expect(installerFor(old, 'linux', 'x64')?.name).toBe('Workbench-0.21.2-x86_64.AppImage')
-    expect(installerFor(old, 'linux', 'x64', 'deb')?.name).toBe('Workbench-0.21.2-amd64.deb')
+    expect(installerFor(old, 'darwin', 'arm64')?.name).toBe('Assay-0.21.2-arm64.dmg')
+    expect(installerFor(old, 'win32', 'x64')?.name).toBe('Assay-Setup-0.21.2-x64.exe')
+    expect(installerFor(old, 'linux', 'x64')?.name).toBe('Assay-0.21.2-x86_64.AppImage')
+    expect(installerFor(old, 'linux', 'x64', 'deb')?.name).toBe('Assay-0.21.2-amd64.deb')
   })
 
   it('picks the dmg for this Mac, the setup for Windows and the package Linux runs from', () => {
-    expect(installerFor(release('v1.0.0'), 'darwin', 'arm64')?.name).toBe('Workbench-1.0.0-macos-arm64.dmg')
+    expect(installerFor(release('v1.0.0'), 'darwin', 'arm64')?.name).toBe('Assay-1.0.0-macos-arm64.dmg')
     expect(installerFor(release('v1.0.0'), 'darwin', 'x64')).toBeNull()
-    const both = release('v1.0.0', { assets: [...release('v1.0.0').assets, { name: 'Workbench-1.0.0-macos-x64.dmg', browser_download_url: 'https://example.com/x64.dmg', size: 4, digest: null }] })
-    expect(installerFor(both, 'darwin', 'x64')?.name).toBe('Workbench-1.0.0-macos-x64.dmg')
-    expect(installerFor(both, 'darwin', 'arm64')?.name).toBe('Workbench-1.0.0-macos-arm64.dmg')
-    expect(installerFor(release('v1.0.0'), 'win32', 'x64')?.name).toBe('Workbench-1.0.0-windows-x64.exe')
-    expect(installerFor(release('v1.0.0'), 'linux', 'x64')?.name).toBe('Workbench-1.0.0-linux-x86_64.AppImage')
-    expect(installerFor(release('v1.0.0'), 'linux', 'x64', 'deb')?.name).toBe('Workbench-1.0.0-linux-amd64.deb')
+    const both = release('v1.0.0', { assets: [...release('v1.0.0').assets, { name: 'Assay-1.0.0-macos-x64.dmg', browser_download_url: 'https://example.com/x64.dmg', size: 4, digest: null }] })
+    expect(installerFor(both, 'darwin', 'x64')?.name).toBe('Assay-1.0.0-macos-x64.dmg')
+    expect(installerFor(both, 'darwin', 'arm64')?.name).toBe('Assay-1.0.0-macos-arm64.dmg')
+    expect(installerFor(release('v1.0.0'), 'win32', 'x64')?.name).toBe('Assay-1.0.0-windows-x64.exe')
+    expect(installerFor(release('v1.0.0'), 'linux', 'x64')?.name).toBe('Assay-1.0.0-linux-x86_64.AppImage')
+    expect(installerFor(release('v1.0.0'), 'linux', 'x64', 'deb')?.name).toBe('Assay-1.0.0-linux-amd64.deb')
     expect(installerFor(release('v1.0.0'), 'linux', 'arm64')).toBeNull()
     expect(installerFor(release('v1.0.0'), 'freebsd', 'x64')).toBeNull()
   })
@@ -125,7 +125,7 @@ describe('AppUpdater', () => {
       downloads: join(dir, 'downloads'),
       fetch: async (url) => {
         if (url.startsWith('https://api.example.com/')) return change.apiStatus ? new Response('', { status: change.apiStatus }) : Response.json(releases)
-        if (url === 'https://site.example.com/flyhero/antumi/releases.atom') return change.feed === undefined ? new Response('', { status: 404 }) : new Response(change.feed)
+        if (url === 'https://site.example.com/SU200287/Assay/releases.atom') return change.feed === undefined ? new Response('', { status: 404 }) : new Response(change.feed)
         if (url.endsWith('/SHA256SUMS')) return change.sums === undefined ? new Response('', { status: 404 }) : new Response(change.sums)
         downloads++
         await change.onDownload?.()
@@ -163,21 +163,21 @@ describe('AppUpdater', () => {
   it('removes installers a newer download replaced, and nothing else in the folder', async () => {
     const bytes = new Uint8Array([1, 2, 3, 4])
     const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-    const { instance, dir } = updater([release('v0.19.6', { assets: [{ name: 'Workbench-0.19.6-macos-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], bytes)
+    const { instance, dir } = updater([release('v0.19.6', { assets: [{ name: 'Assay-0.19.6-macos-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], bytes)
     const folder = join(dir, 'downloads')
-    mkdirSync(join(folder, 'Workbench-kept.dmg'), { recursive: true })
-    for (const name of ['Workbench-0.19.5-macos-arm64.dmg', 'Workbench-0.19.5-arm64.dmg', 'Workbench-0.19.5-linux-x86_64.AppImage', 'notes.txt', 'Other-1.0.0.dmg', 'Workbench-0.19.5.zip']) {
+    mkdirSync(join(folder, 'Assay-kept.dmg'), { recursive: true })
+    for (const name of ['Assay-0.19.5-macos-arm64.dmg', 'Assay-0.19.5-arm64.dmg', 'Assay-0.19.5-linux-x86_64.AppImage', 'notes.txt', 'Other-1.0.0.dmg', 'Assay-0.19.5.zip']) {
       writeFileSync(join(folder, name), 'old')
     }
     await instance.check()
     expect(instance.current().status).toBe('ready')
-    expect(readdirSync(folder).sort()).toEqual(['Other-1.0.0.dmg', 'Workbench-0.19.5.zip', 'Workbench-0.19.6-macos-arm64.dmg', 'Workbench-kept.dmg', 'notes.txt', 'pending.json'])
+    expect(readdirSync(folder).sort()).toEqual(['Assay-0.19.5.zip', 'Assay-0.19.6-macos-arm64.dmg', 'Assay-kept.dmg', 'Other-1.0.0.dmg', 'notes.txt', 'pending.json'])
   })
 
   it('installs a download that matches its digest, with progress on the way', async () => {
     const bytes = new Uint8Array([1, 2, 3, 4])
     const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
-    const { instance, states, installed } = updater([release('v0.19.5', { assets: [{ name: 'Workbench-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], bytes)
+    const { instance, states, installed } = updater([release('v0.19.5', { assets: [{ name: 'Assay-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], bytes)
     await instance.check()
     await instance.install()
     expect(installed).toHaveLength(1)
@@ -189,7 +189,7 @@ describe('AppUpdater', () => {
 
   it('refuses a download that does not match what GitHub says of it', async () => {
     const digest = `sha256:${'0'.repeat(64)}`
-    const { instance, installed } = updater([release('v0.19.5', { assets: [{ name: 'Workbench-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], new Uint8Array(4))
+    const { instance, installed } = updater([release('v0.19.5', { assets: [{ name: 'Assay-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }] })], new Uint8Array(4))
     await instance.check()
     await instance.install()
     expect(installed).toEqual([])
@@ -211,25 +211,25 @@ describe('AppUpdater', () => {
     expect(instance.current()).toMatchObject({ skipped: '0.19.5', prerelease: true, latest: { version: '0.19.6-beta.1' } })
   })
 
-  const feed = (...tags: string[]) => `<feed><link rel="alternate" href="https://github.com/flyhero/antumi/releases"/>${tags.map((tag) => `<entry><link rel="alternate" type="text/html" href="https://github.com/flyhero/antumi/releases/tag/${tag}"/></entry>`).join('')}</feed>`
+  const feed = (...tags: string[]) => `<feed><link rel="alternate" href="https://github.com/SU200287/Assay/releases"/>${tags.map((tag) => `<entry><link rel="alternate" type="text/html" href="https://github.com/SU200287/Assay/releases/tag/${tag}"/></entry>`).join('')}</feed>`
 
   it('reads the feed when the API refuses, and installs what the release checksums vouch for', async () => {
     const bytes = new Uint8Array([1, 2, 3, 4])
-    const sums = `${createHash('sha256').update(bytes).digest('hex')}  Workbench-0.19.5-arm64.dmg\n${'0'.repeat(64)}  Workbench-Setup-0.19.5-x64.exe\n`
+    const sums = `${createHash('sha256').update(bytes).digest('hex')}  Assay-0.19.5-arm64.dmg\n${'0'.repeat(64)}  Assay-Setup-0.19.5-x64.exe\n`
     const { instance, installed } = updater([], bytes, { apiStatus: 403, feed: feed('v0.19.6-beta.1', 'v0.19.5', 'v0.19.3'), sums })
     await instance.check()
     expect(instance.current()).toMatchObject({
       status: 'ready',
       canInstall: true,
       error: null,
-      latest: { version: '0.19.5', page: 'https://site.example.com/flyhero/antumi/releases/tag/v0.19.5', download: 'https://site.example.com/flyhero/antumi/releases/download/v0.19.5/Workbench-0.19.5-arm64.dmg' }
+      latest: { version: '0.19.5', page: 'https://site.example.com/SU200287/Assay/releases/tag/v0.19.5', download: 'https://site.example.com/SU200287/Assay/releases/download/v0.19.5/Assay-0.19.5-arm64.dmg' }
     })
     await instance.install()
     expect(installed).toHaveLength(1)
   })
 
   it('refuses a feed download its checksum does not match', async () => {
-    const sums = `${'0'.repeat(64)}  Workbench-0.19.5-arm64.dmg\n`
+    const sums = `${'0'.repeat(64)}  Assay-0.19.5-arm64.dmg\n`
     const { instance, installed } = updater([], new Uint8Array(4), { apiStatus: 429, feed: feed('v0.19.5'), sums })
     await instance.check()
     await instance.install()
@@ -273,7 +273,7 @@ describe('AppUpdater', () => {
 
   const bytes = new Uint8Array([1, 2, 3, 4])
   const verifiedRelease = () => release('v0.19.5', { assets: [{
-    name: 'Workbench-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: bytes.length,
+    name: 'Assay-0.19.5-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: bytes.length,
     digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`
   }] })
 
@@ -378,7 +378,7 @@ describe('AppUpdater', () => {
   it.each(['corrupted', 'missing'] as const)('does not install a %s cached installer', async (mode) => {
     const { instance, installed, restart, dir } = updater([verifiedRelease()], bytes)
     await instance.check()
-    const file = join(dir, 'downloads', 'Workbench-0.19.5-arm64.dmg')
+    const file = join(dir, 'downloads', 'Assay-0.19.5-arm64.dmg')
     if (mode === 'corrupted') writeFileSync(file, new Uint8Array([9, 9, 9, 9]))
     else rmSync(file)
     const next = restart()

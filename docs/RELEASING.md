@@ -32,9 +32,9 @@ node -p 'require("./package.json").version'
 
 ```bash
 pnpm install
-pnpm dist:mac    # → packages/desktop/dist/Workbench-<版本>-macos-arm64.dmg（Apple 芯片）和 -macos-x64.dmg（Intel）
-pnpm dist:win    # → packages/desktop/dist/Workbench-<版本>-windows-x64.exe（macOS 上也能打，但包里没有 WSL 用的后端，见下）
-pnpm dist:linux  # → packages/desktop/dist/Workbench-<版本>-linux-x86_64.AppImage 和 -linux-amd64.deb（只能在 Linux 上打，要有 C++ 编译器和 python3）
+pnpm dist:mac    # → packages/desktop/dist/Assay-<版本>-macos-arm64.dmg（Apple 芯片）和 -macos-x64.dmg（Intel）
+pnpm dist:win    # → packages/desktop/dist/Assay-<版本>-windows-x64.exe（macOS 上也能打，但包里没有 WSL 用的后端，见下）
+pnpm dist:linux  # → packages/desktop/dist/Assay-<版本>-linux-x86_64.AppImage 和 -linux-amd64.deb（只能在 Linux 上打，要有 C++ 编译器和 python3）
 ```
 
 给 WSL 和远程服务器用的 Linux 后端（`resources/linux-backend/`，见 [WSL.md](WSL.md)、[REMOTE.md](REMOTE.md)）要在 Linux 上编，只有 Release 工作流打的包带着；本机 `dist:*` 打出来的没有，设置里也就不出现「运行位置」。
@@ -48,16 +48,16 @@ cd packages/desktop
 pnpm exec electron-vite build
 node scripts/bundle-backend.mjs --platform darwin
 pnpm exec electron-builder --mac --publish never -c.extraMetadata.version=<下一版>-beta.1
-# → packages/desktop/dist/Workbench-<下一版>-beta.1-macos-arm64.dmg 和 -macos-x64.dmg
+# → packages/desktop/dist/Assay-<下一版>-beta.1-macos-arm64.dmg 和 -macos-x64.dmg
 ```
 
 打完检查（mac）：
 
 ```bash
 cd packages/desktop
-/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" dist/mac-arm64/Workbench.app/Contents/Info.plist   # 应为期望的版本号
-codesign --verify --deep --strict dist/mac-arm64/Workbench.app && echo 签名完好
-hdiutil verify dist/Workbench-<版本>-macos-arm64.dmg                                                                # 末行应为 VALID
+/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" dist/mac-arm64/Assay.app/Contents/Info.plist   # 应为期望的版本号
+codesign --verify --deep --strict dist/mac-arm64/Assay.app && echo 签名完好
+hdiutil verify dist/Assay-<版本>-macos-arm64.dmg                                                                # 末行应为 VALID
 ```
 
 `packages/desktop/dist/` 不进 git，产物留在那里，把完整路径告诉用户即可。
