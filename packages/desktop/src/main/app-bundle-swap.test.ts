@@ -2,6 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
+import { z } from 'zod'
+import { APP_ID } from './app-identity'
 import { bundleOf, leftovers, swapBlocked, swapInto } from './app-bundle-swap'
 
 describe('app bundle swap', () => {
@@ -22,6 +25,12 @@ describe('app bundle swap', () => {
   it('finds the bundle the executable runs from', () => {
     expect(bundleOf('/Applications/Antumi.app/Contents/MacOS/Antumi')).toBe('/Applications/Antumi.app')
     expect(bundleOf('/usr/local/bin/electron')).toBeNull()
+  })
+
+  it('checks the app id electron-builder signs the app with', () => {
+    const Config = z.object({ appId: z.string() })
+    const config = Config.parse(parseYaml(readFileSync(join(process.cwd(), 'packages/desktop/electron-builder.yml'), 'utf8')))
+    expect(APP_ID).toBe(config.appId)
   })
 
   it('puts the new version in place and the old one aside, both found as leftovers after', async () => {

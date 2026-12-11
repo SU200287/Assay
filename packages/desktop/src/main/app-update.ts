@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { compareVersions, isVersion, type UpdateState } from '../shared/app-update'
+import { PRODUCT_NAME } from './app-identity'
 
 // Releases as GitHub's REST API lists them; only what picking one needs.
 const Asset = z.object({ name: z.string().regex(/^[^/\\]+$/), browser_download_url: z.string().url(), size: z.number(), digest: z.string().nullish() })
@@ -18,6 +19,8 @@ const Release = z.object({
 export type Release = z.infer<typeof Release>
 export type ReleaseAsset = z.infer<typeof Asset>
 
+// The repository publishing this app's releases. Its assets must be named <PRODUCT_NAME>-...;
+// a release built under another name is never offered for installation.
 export const RELEASES_REPO = 'flyhero/antumi'
 const NOTES_LIMIT = 20_000
 const CHECK_EVERY = 6 * 60 * 60 * 1000
@@ -26,7 +29,12 @@ const RETRY_AFTER = 10 * 60_000
 const FEED_TAG = /<link\b[^>]*\bhref="[^"]*\/releases\/tag\/([^"]+)"/g
 const CHECKSUM_LINE = /^([0-9a-f]{64})\s+\*?(\S+)$/
 // An installer this updater downloaded; nothing else in its folder is ever removed.
-const INSTALLER = /^Antumi-.+\.(dmg|exe|AppImage|deb)$/
+const INSTALLER = new RegExp(`^${PRODUCT_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-.+\\.(dmg|exe|AppImage|deb)$`)
+
+// Whether a file in the download folder is one of this updater's installers.
+export function isOwnInstaller(name: string): boolean {
+  return INSTALLER.test(name)
+}
 
 // The newest published release above the running version, a pre-release only when the user takes
 // them. A skipped version is still found, so the settings page can say it is there.
@@ -50,7 +58,10 @@ export function installerFor(release: Release, platform: NodeJS.Platform, arch: 
     : platform === 'win32' ? `-${arch}.exe`
       : platform === 'linux' ? (linuxPackage === 'deb' ? `-${arch === 'x64' ? 'amd64' : arch}.deb` : `-${arch === 'x64' ? 'x86_64' : arch}.AppImage`)
         : null
-  return suffix ? (release.assets.find((asset) => asset.name.endsWith(suffix)) ?? null) : null
+  // The product prefix is part of the match, not just the suffix: a release that still carries
+  // installers from before the rename must not replace this app with the old one.
+  const prefix = `${PRODUCT_NAME}-`
+  return suffix ? (release.assets.find((asset) => asset.name.startsWith(prefix) && asset.name.endsWith(suffix)) ?? null) : null
 }
 
 export function versionOf(release: Release): string {
@@ -234,7 +245,7 @@ export class AppUpdater {
   private async removeSuperseded(pending: string): Promise<void> {
     const names = await readdir(this.options.downloads).catch(() => [])
     for (const name of names) {
-      if (name !== pending && INSTALLER.test(name)) await rm(join(this.options.downloads, name), { force: true }).catch(() => {})
+      if (name !== pending && isOwnInstaller(name)) await rm(join(this.options.downloads, name), { force: true }).catch(() => {})
     }
   }
 
@@ -322,7 +333,7 @@ export class AppUpdater {
   // The API answers 403 or 429 once an address has spent its hourly allowance, as a VPN shared by
   // many soon does; the site's Atom feed is not counted against it, so the check goes on there.
   private async releases(): Promise<{ releases: Release[]; feed: boolean }> {
-    const headers = { 'user-agent': `Antumi/${this.options.current}` }
+    const headers = { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` }
     const response = await this.options.fetch(`${this.options.api}/repos/${RELEASES_REPO}/releases?per_page=20`, { headers: { ...headers, accept: 'application/vnd.github+json' } })
     if (response.ok) {
       const releases = z.array(z.unknown()).parse(await response.json()).flatMap((entry) => {
@@ -350,7 +361,7 @@ export class AppUpdater {
   private async withChecksums(release: Release): Promise<Release> {
     const base = `${this.site}/${RELEASES_REPO}/releases/download/${encodeURIComponent(release.tag_name)}`
     try {
-      const response = await this.options.fetch(`${base}/SHA256SUMS`, { headers: { 'user-agent': `Antumi/${this.options.current}` } })
+      const response = await this.options.fetch(`${base}/SHA256SUMS`, { headers: { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` } })
       if (!response.ok) return release
       const assets = (await response.text()).split(/\r?\n/).flatMap((line) => {
         const match = CHECKSUM_LINE.exec(line.trim())
@@ -367,7 +378,7 @@ export class AppUpdater {
     this.downloadedAsset = null
     await mkdir(dirname(file), { recursive: true })
     await rm(file, { force: true })
-    const response = await this.options.fetch(asset.browser_download_url, { headers: { 'user-agent': `Antumi/${this.options.current}` } })
+    const response = await this.options.fetch(asset.browser_download_url, { headers: { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` } })
     if (!response.ok || !response.body) throw new Error('download-failed')
     const hash = createHash('sha256')
     const out = createWriteStream(file)
