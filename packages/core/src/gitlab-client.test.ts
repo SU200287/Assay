@@ -242,6 +242,21 @@ describe('GitLabClient', () => {
     expect(h.asked()).toHaveLength(2)
   })
 
+  it('retries failed jobs, leaving trigger bridges and passing jobs alone', async () => {
+    const h = harness()
+    const restarted = await h.client.rerunChecks(self, 5, [
+      { id: 'job:11', name: 'test', state: 'failure', url: `${SELF}/team/sub/app/-/jobs/11`, completedAt: null },
+      { id: 'job:12', name: 'lint', state: 'failure', url: `${SELF}/team/sub/app/-/jobs/12`, completedAt: null },
+      { id: 'bridge:13', name: 'trigger', state: 'failure', url: null, completedAt: null },
+      { id: 'job:14', name: 'build', state: 'success', url: `${SELF}/team/sub/app/-/jobs/14`, completedAt: null }
+    ])
+    expect(restarted).toBe(2)
+    expect(h.asked().filter((call) => call.method === 'POST').map((call) => call.path)).toEqual([
+      `${SELF_PROJECT}/jobs/11/retry`,
+      `${SELF_PROJECT}/jobs/12/retry`
+    ])
+  })
+
   it('stops reading near the end of the rate limit window, and waits out a 429', async () => {
     const reset = Math.floor((1_000_000 + 60_000) / 1000)
     const h = harness((call) => (call.path.endsWith('/merge_requests/5') ? Response.json(mr(), { headers: { 'ratelimit-remaining': '3', 'ratelimit-limit': '600', 'ratelimit-reset': String(reset) } }) : undefined))
@@ -256,6 +271,94 @@ describe('GitLabClient', () => {
     await expect(busy.client.pull(self, 5)).rejects.toMatchObject({ code: 'rate-limited' })
     await expect(busy.client.pull(self, 5)).rejects.toMatchObject({ code: 'rate-limited' })
     expect(busy.asked()).toHaveLength(1)
+  })
+
+  it('reads discussions as review threads with their ids and resolution', async () => {
+    const h = harness((call) => call.path.includes('/discussions')
+      ? Response.json([{
+        id: 'disc/1',
+        notes: [
+          { id: 1, body: 'Rename', author: { username: 'ann' }, created_at: '2026-11-07T10:00:00Z', resolvable: true, resolved: false, position: { new_path: 'src/a.ts', old_path: 'src/a.ts', new_line: 12, old_line: null } },
+          { id: 2, body: 'Agreed', author: { username: 'bob' }, created_at: '2026-11-07T11:00:00Z', resolvable: false, resolved: null }
+        ]
+      }])
+      : undefined)
+    const result = await h.client.reviewThreads(self, 5)
+    expect(result.threads).toEqual([{
+      id: 'disc/1',
+      path: 'src/a.ts',
+      line: 12,
+      side: 'new',
+      resolved: false,
+      canResolve: true,
+      comments: [
+        { id: 'note:1', author: 'ann', body: 'Rename', url: `${SELF}/team/sub/app/-/merge_requests/5#note_1`, createdAt: Date.parse('2026-11-07T10:00:00Z') },
+        { id: 'note:2', author: 'bob', body: 'Agreed', url: `${SELF}/team/sub/app/-/merge_requests/5#note_2`, createdAt: Date.parse('2026-11-07T11:00:00Z') }
+      ]
+    }])
+  })
+
+  it('replies and resolves through the discussion endpoints', async () => {
+    const h = harness((call) => (call.path.includes('/discussions') ? Response.json({}) : undefined))
+    await h.client.replyToThread(self, 5, 'disc/1', 'Thanks')
+    await h.client.resolveThread(self, 5, 'disc/1', false)
+    expect(h.asked().map((call) => [call.method, call.path, call.body])).toEqual([
+      ['POST', `${SELF_PROJECT}/merge_requests/5/discussions/disc%2F1/notes`, { body: 'Thanks' }],
+      ['PUT', `${SELF_PROJECT}/merge_requests/5/discussions/disc%2F1`, { resolved: false }]
+    ])
+  })
+
+  it('submits comments and a note before an approval, and never fakes request-changes', async () => {
+    const h = harness((call) => {
+      if (call.method === 'GET' && call.path.endsWith('/merge_requests/5')) {
+        return Response.json(mr({ diff_refs: { base_sha: 'b'.repeat(40), head_sha: SHA, start_sha: 'c'.repeat(40) } }))
+      }
+      if (call.method !== 'GET') return Response.json({})
+      return undefined
+    })
+    await h.client.submitReview(self, 5, {
+      expectedHeadSha: SHA,
+      verdict: 'comment',
+      body: 'Overall good',
+      comments: [{ path: 'src/a.ts', oldPath: 'src/old.ts', line: 12, side: 'new', body: 'Rename' }]
+    })
+    expect(h.asked().map((call) => [call.method, call.path, call.body])).toEqual([
+      ['GET', `${SELF_PROJECT}/merge_requests/5`, undefined],
+      ['POST', `${SELF_PROJECT}/merge_requests/5/discussions`, {
+        body: 'Rename',
+        position: {
+          base_sha: 'b'.repeat(40), head_sha: SHA, start_sha: 'c'.repeat(40), position_type: 'text',
+          old_path: 'src/old.ts', new_path: 'src/a.ts', new_line: 12
+        }
+      }],
+      ['POST', `${SELF_PROJECT}/merge_requests/5/notes`, { body: 'Overall good' }]
+    ])
+
+    const approving = harness((call) => call.method === 'GET' && call.path.endsWith('/merge_requests/5')
+      ? Response.json(mr())
+      : (call.method === 'GET' ? undefined : Response.json({})))
+    await approving.client.submitReview(self, 5, { expectedHeadSha: SHA, verdict: 'approve', body: '', comments: [] })
+    expect(approving.asked().map((call) => [call.method, call.path, call.body])).toEqual([
+      ['GET', `${SELF_PROJECT}/merge_requests/5`, undefined],
+      ['POST', `${SELF_PROJECT}/merge_requests/5/approve`, { sha: SHA }]
+    ])
+
+    const refused = harness()
+    await expect(refused.client.submitReview(self, 5, { expectedHeadSha: SHA, verdict: 'request-changes', body: 'No', comments: [] }))
+      .rejects.toMatchObject({ code: 'request-failed' })
+    expect(refused.asked()).toEqual([])
+  })
+
+  it('reads changed files as hunks with real line numbers', async () => {
+    const h = harness((call) => call.path.includes('/diffs')
+      ? Response.json([{ old_path: 'src/a.ts', new_path: 'src/a.ts', diff: '@@ -1,2 +1,2 @@\n-old\n+new\n context' }])
+      : undefined)
+    const result = await h.client.reviewFiles(self, 5)
+    expect(result).toEqual({ files: [{ path: 'src/a.ts', oldPath: null, additions: 1, deletions: 1, hunks: [{ header: '@@ -1,2 +1,2 @@', oldStart: 1, newStart: 1, lines: [
+      { kind: 'deletion', oldLine: 1, newLine: null, text: 'old' },
+      { kind: 'addition', oldLine: null, newLine: 1, text: 'new' },
+      { kind: 'context', oldLine: 2, newLine: 2, text: 'context' }
+    ] }] }] })
   })
 
   it('names what GitLab refused in the failure codes clients know', async () => {

@@ -28,6 +28,15 @@ describe('conversation files', () => {
     expect(await files.resolve('chat', '../extra/only.md')).toMatchObject({ path: path.join(extra, 'only.md') })
   })
 
+  it('copies uploaded bytes once under the project attachments folder', async () => {
+    const first = await files.attachBytes('chat', Buffer.from('hello'), 'notes.txt')
+    expect(first.path).toMatch(/[\\/]\.antumi[\\/]attachments[\\/][0-9a-f]{12}-notes\.txt$/)
+    expect(first.relative).toMatch(/^\.antumi[\\/]attachments[\\/][0-9a-f]{12}-notes\.txt$/)
+    expect(await readFile(first.path, 'utf8')).toBe('hello')
+    // Same bytes and name land on the same content-addressed path.
+    expect((await files.attachBytes('chat', Buffer.from('hello'), 'notes.txt')).path).toBe(first.path)
+  })
+
   it('finds a bare name below the project root with the existing shallowest match rule', async () => {
     await Promise.all([writeFile(path.join(primary, 'src/deep/a.ts'), ''), writeFile(path.join(primary, 'src/a.ts'), '')])
     expect(await files.resolve('chat', 'a.ts')).toMatchObject({ path: path.join(primary, 'src/a.ts') })
@@ -52,6 +61,40 @@ describe('conversation files', () => {
     expect(await files.read('chat', empty)).toMatchObject({ kind: 'text', text: '' })
     expect(await files.read('chat', path.join(primary, 'gone'))).toEqual({ kind: 'unavailable', reason: 'not-found' })
     expect(await files.read('chat', primary)).toEqual({ kind: 'unavailable', reason: 'is-directory' })
+  })
+
+  it('reports a UTF-8 BOM and line endings for the editor to preserve', async () => {
+    const crlf = path.join(primary, 'crlf.txt')
+    await writeFile(crlf, Buffer.from('﻿a\r\nb\r\n', 'utf8'))
+    expect(await files.read('chat', crlf)).toMatchObject({
+      kind: 'text',
+      text: 'a\r\nb\r\n',
+      bom: true,
+      lineEnding: 'crlf',
+      mixedLineEndings: false
+    })
+    const mixed = path.join(primary, 'mixed.txt')
+    await writeFile(mixed, 'a\r\nb\nc')
+    expect(await files.read('chat', mixed)).toMatchObject({
+      bom: false,
+      lineEnding: 'lf',
+      mixedLineEndings: true
+    })
+  })
+
+  it('stats open files cheaply and reports a deleted one', async () => {
+    const file = path.join(primary, 'stat.txt')
+    await writeFile(file, 'hello')
+    expect(await files.stat('chat', file)).toMatchObject({
+      kind: 'file',
+      size: 5,
+      mtimeMs: expect.any(Number)
+    })
+    expect(await files.stat('chat', path.join(primary, 'gone.txt'))).toEqual({
+      kind: 'missing',
+      mtimeMs: null,
+      size: null
+    })
   })
 
   it('rejects binary bytes and invalid UTF-8 instead of decoding them as text', async () => {

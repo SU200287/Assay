@@ -5,7 +5,9 @@ const FIRST_SWEEP_MS = 60_000
 
 // Puts away the free conversations idle longer than the user allows (ChatSettings.autoArchiveDays),
 // hourly and whenever that changes. Each goes through the usual archive, which refuses one whose
-// agent is working or waits on the user; such a one is left for a later sweep.
+// agent is working or waits on the user; such a one is left for a later sweep. The candidates
+// already leave out active work, snoozed threads and those whose auto-settle is off (idleSince);
+// a task's chat, which may hold a pull request, is never a candidate.
 export class ConversationAutoArchive {
   private timer: ReturnType<typeof setInterval> | undefined
   private first: ReturnType<typeof setTimeout> | undefined

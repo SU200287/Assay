@@ -436,6 +436,19 @@ describe('Git management', () => {
     expect((await service.compare(target, 'refs/remotes/origin/main', true)).files.map((file) => file.path)).toEqual(['local.txt', 'peer.txt'])
   })
 
+  it('pulls past local work the incoming commits leave alone', async () => {
+    const peer = path.join(root, 'peer')
+    git(root, 'clone', '-q', remote, peer); git(peer, 'config', 'user.name', 'Peer'); git(peer, 'config', 'user.email', 'peer@t')
+    // An unstaged edit and an untracked file the incoming commit does not name stay as they are.
+    writeFileSync(path.join(repo, 'file.txt'), 'mine\n')
+    writeFileSync(path.join(repo, 'notes.txt'), 'my notes\n')
+    writeFileSync(path.join(peer, 'incoming.txt'), 'theirs\n'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'incoming'); git(peer, 'push', '-q')
+    await service.execute(target, { kind: 'pull' })
+    expect(git(repo, 'log', '-1', '--format=%s')).toBe('incoming')
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('mine\n')
+    expect(readFileSync(path.join(repo, 'notes.txt'), 'utf8')).toBe('my notes\n')
+  })
+
   it('reads persisted merge conflicts and supports resolve, finish and abort', async () => withEditors('false', async () => {
     git(repo, 'switch', '-q', '-c', 'feature'); commit('file.txt', 'feature\n'); git(repo, 'switch', '-q', 'main'); commit('file.txt', 'main\n')
     expect(await service.execute(target, { kind: 'merge', ref: 'refs/heads/feature' })).toEqual({ state: 'conflicts' })

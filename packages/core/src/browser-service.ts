@@ -14,6 +14,8 @@ import {
   type BrowserPageContext,
   type BrowserNavigateTo,
   type BrowserNavigation,
+  type BrowserMockRule,
+  type BrowserMockRuleInput,
   type BrowserHandoff,
   type BrowserHandoffReason,
   type BrowserHandoffResume,
@@ -22,9 +24,19 @@ import {
   type BrowserTab,
   type BrowserViewport,
   type ChatDecision,
+  type AppSnapshot,
+  type ComputerActionParams,
+  type ComputerActionResult,
+  type ComputerCapabilities,
+  type ComputerLaunchResult,
+  type ComputerListAppsResult,
+  type ComputerListWindowsResult,
+  type ComputerPermissions,
+  type ComputerSnapshotParams,
+  type ComputerSnapshotResult,
   type browserActions
 } from '@antumi/protocol'
-import { BROWSER_HOST_PROTOCOL_VERSION, type BrowserHostEvent, type BrowserHostParams, type HostTab, type AntumiPaths } from '@antumi/protocol/node'
+import { BROWSER_HOST_PROTOCOL_VERSION, type BrowserHostEvent, type BrowserHostParams, type BrowserHostResult, type HostTab, type AntumiPaths } from '@antumi/protocol/node'
 import type { AttachmentStore } from './attachment-store'
 import { connectBrowserHost, type HostConnect, type HostLink } from './browser-host-client'
 import { readBrowserHostEndpoint } from './browser-host-file'
@@ -167,6 +179,9 @@ export class BrowserService {
     try {
       link = await this.connect(endpoint)
     } catch (error) {
+      // A host that accepted the socket but never answered is not the same as an app that is
+      // closed: keep the timeout message so the agent knows to retry rather than reopen the app.
+      if (error instanceof Rejection && error.reason === 'browser-host-timeout') throw error
       // A file left by an app that crashed names a port nothing answers on.
       this.noteClosed()
       throw error instanceof Rejection ? new Rejection('browser-app-closed', APP_CLOSED_TEXT) : error
@@ -309,6 +324,90 @@ export class BrowserService {
     map.set(conversationId, hosts)
   }
 
+  // ---- the app's own window
+
+  // The app-scoped calls share the browser host link, but name no conversation and no tab. An app
+  // older than these methods answers unknown-method; say what to do about it instead.
+  private async appRequest<M extends 'app.snapshot' | 'app.screenshot' | 'app.click' | 'app.drag' | 'app.type' | 'app.key' | 'app.command'>(method: M, params: BrowserHostParams<M>): Promise<BrowserHostResult<M>> {
+    try {
+      return await (await this.ensureLink()).request(method, params)
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'unknown-method') throw new Rejection('browser-app-outdated', '当前 Antumi 应用不支持桌面操作，请升级应用')
+      throw error
+    }
+  }
+
+  snapshotApp(): Promise<AppSnapshot> {
+    return this.appRequest('app.snapshot', {})
+  }
+
+  screenshotApp(): Promise<{ jpeg: string }> {
+    return this.appRequest('app.screenshot', {})
+  }
+
+  clickApp(x: number, y: number, button?: 'left' | 'right' | 'middle'): Promise<{ ok: true }> {
+    return this.appRequest('app.click', { x, y, ...(button ? { button } : {}) })
+  }
+
+  dragApp(from: { x: number; y: number }, to: { x: number; y: number }): Promise<{ ok: true }> {
+    return this.appRequest('app.drag', { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y })
+  }
+
+  typeApp(text: string): Promise<{ ok: true }> {
+    return this.appRequest('app.type', { text })
+  }
+
+  keyApp(key: string): Promise<{ ok: true }> {
+    return this.appRequest('app.key', { key })
+  }
+
+  commandApp(command: BrowserHostParams<'app.command'>): Promise<{ ok: true }> {
+    return this.appRequest('app.command', command)
+  }
+
+  // ---- other applications on this machine
+
+  // The same host link as browser.* and desktop.*, so core stays free of Electron. An app older
+  // than these methods answers unknown-method; say what to do about it instead.
+  private async computerRequest<M extends 'computer.capabilities' | 'computer.permissions' | 'computer.apps' | 'computer.windows' | 'computer.launch' | 'computer.snapshot' | 'computer.action'>(method: M, params: BrowserHostParams<M>): Promise<BrowserHostResult<M>> {
+    try {
+      return await (await this.ensureLink()).request(method, params)
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'unknown-method') {
+        throw new Rejection('browser-app-outdated', '当前桌面应用不支持桌面控制，请升级应用')
+      }
+      throw error
+    }
+  }
+
+  computerCapabilities(): Promise<ComputerCapabilities> {
+    return this.computerRequest('computer.capabilities', {})
+  }
+
+  computerPermissions(open: boolean): Promise<ComputerPermissions> {
+    return this.computerRequest('computer.permissions', { open })
+  }
+
+  computerApps(allowedMonitors?: string[]): Promise<ComputerListAppsResult> {
+    return this.computerRequest('computer.apps', { allowedMonitors })
+  }
+
+  computerWindows(app: string, allowedMonitors?: string[]): Promise<ComputerListWindowsResult> {
+    return this.computerRequest('computer.windows', { app, allowedMonitors })
+  }
+
+  computerLaunch(app: string, activate: boolean): Promise<ComputerLaunchResult> {
+    return this.computerRequest('computer.launch', { app, activate })
+  }
+
+  computerSnapshot(params: ComputerSnapshotParams): Promise<ComputerSnapshotResult> {
+    return this.computerRequest('computer.snapshot', params)
+  }
+
+  computerAction(params: ComputerActionParams): Promise<ComputerActionResult> {
+    return this.computerRequest('computer.action', params)
+  }
+
   // ---- what the app asks
 
   async status(): Promise<BrowserStatus> {
@@ -364,8 +463,12 @@ export class BrowserService {
 
   handBack(connection: Connection, tabId: string): void {
     this.checkWatching(connection, tabId)
-    this.held.delete(tabId)
+    // 明确接管在 5 秒窗口过后仍由 held 保持；交还时窗口可能已被 stopDriving 清掉，
+    // 这里要以 held 是否真的移除来判断是否补发状态，否则界面会一直显示“用户操作中”。
+    const released = this.held.delete(tabId)
+    const hadDeadline = this.drivingUntil.has(tabId)
     this.stopDriving(tabId)
+    if (released && !hadDeadline) this.tabChanged(tabId)
   }
 
   // Explicit control: the agent waits until the user hands the tab back, not just a few seconds.
@@ -483,6 +586,36 @@ export class BrowserService {
     return (await this.panelTab(connection, tabId)).request('console', { tabId, requestId })
   }
 
+  // ---- 面板的网络 mock。规则保存在宿主内存并由宿主执行，core 只做转发，不解释规则内容。
+
+  // mock 是较新的宿主能力：旧应用会返回 unknown-method，明确提示升级而不是暴露方法名。
+  private async mockRequest<M extends 'mock.rules' | 'mock.add' | 'mock.set' | 'mock.clear'>(connection: Connection, tabId: string, method: M, params: BrowserHostParams<M>): Promise<BrowserHostResult<M>> {
+    try {
+      return await (await this.panelTab(connection, tabId)).request(method, params)
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'unknown-method') {
+        throw new Rejection('browser-app-outdated', '当前 Antumi 应用不支持网络 mock，请升级应用')
+      }
+      throw error
+    }
+  }
+
+  async mockRules(connection: Connection, tabId: string): Promise<BrowserMockRule[]> {
+    return this.mockRequest(connection, tabId, 'mock.rules', { tabId }).then((result) => result.rules)
+  }
+
+  async addMockRule(connection: Connection, tabId: string, input: BrowserMockRuleInput): Promise<BrowserMockRule> {
+    return this.mockRequest(connection, tabId, 'mock.add', { tabId, ...input }).then((result) => result.rule)
+  }
+
+  async setMockRule(connection: Connection, tabId: string, ruleId: string, enabled: boolean): Promise<BrowserMockRule> {
+    return this.mockRequest(connection, tabId, 'mock.set', { tabId, ruleId, enabled }).then((result) => result.rule)
+  }
+
+  async clearMockRules(connection: Connection, tabId: string, ruleId?: string): Promise<BrowserMockRule[]> {
+    return this.mockRequest(connection, tabId, 'mock.clear', { tabId, ...(ruleId ? { ruleId } : {}) }).then((result) => result.rules)
+  }
+
   async downloads(connection: Connection, conversationId?: string, tabId?: string): Promise<BrowserDownload[]> {
     if (conversationId === undefined && !connection.browsing.has(WATCH_ALL)) throw new Rejection('browser-not-watching', '请先打开浏览器面板')
     const records = await (await this.ensureLink()).request('downloads.list', {})
@@ -524,8 +657,9 @@ export class BrowserService {
     const timer = this.drivingTimers.get(tabId)
     if (timer) clearTimeout(timer)
     this.drivingTimers.delete(tabId)
-    const was = this.isDriving(tabId)
-    this.drivingUntil.delete(tabId)
+    // 定时器到期时 isDriving 已经变成 false，不能拿它判断此前是否在驾驶；
+    // 删除前还留着截止时间，就说明界面仍显示“用户操作中”，必须发一次新的标签页状态。
+    const was = this.drivingUntil.delete(tabId)
     if (was) this.tabChanged(tabId)
   }
 
@@ -628,6 +762,18 @@ export class BrowserService {
 
   wait(conversationId: string, tabId: string, params: ActionParams<'wait'>): Promise<BrowserAction> {
     return this.action(conversationId, 'wait', { tabId, ...params })
+  }
+
+  drag(conversationId: string, tabId: string, params: ActionParams<'drag'>): Promise<BrowserAction> {
+    return this.action(conversationId, 'drag', { tabId, ...params })
+  }
+
+  async evaluate(conversationId: string, tabId: string, script: string): Promise<BrowserAction & { value: unknown }> {
+    const link = await this.agentTab(conversationId, tabId)
+    return this.whileActing(conversationId, tabId, () => link.request('evaluate', { tabId, script }), (result) => ({
+      ...this.page(conversationId, result),
+      value: result.value
+    }))
   }
 
   async upload(conversationId: string, tabId: string, ref: string, files: string[]): Promise<BrowserAction> {

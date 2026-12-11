@@ -61,11 +61,17 @@ describe('environment tools over core', () => {
     expect((await tools.call('status', {})).text).toContain('启动失败：EADDRINUSE')
   })
 
-  it('returns logs, or says there are none yet', async () => {
+  it('returns logs, or says where to look when there are none', async () => {
     const tools = environmentToolsOverCore(withCore, CONV)
     expect((await tools.call('logs', {})).text).toContain('ready on 5173')
     logs = ''
-    expect((await tools.call('logs', {})).text).toContain('还没有输出')
+    expect((await tools.call('logs', {})).text).toContain('没有可读的日志')
+  })
+
+  it('says when the page is served outside Antumi', async () => {
+    const tools = environmentToolsOverCore(withCore, CONV)
+    current = env({ external: true, terminalId: null, command: '' })
+    expect((await tools.call('status', {})).text).toContain('外部服务')
   })
 
   it('opens the running URL in the shared browser and returns a snapshot', async () => {
@@ -75,6 +81,9 @@ describe('environment tools over core', () => {
     const outcome = await tools.call('open', { path: '/orders?status=new' })
     expect(calls.at(-1)).toMatchObject({ method: 'browser.open', params: { conversationId: CONV, url: 'http://localhost:5173/orders?status=new' } })
     expect(outcome.text).toContain('[ref=e1]')
+    expect(outcome.text).toContain('逐级')
+    // 入口本身不附这条提示。
+    expect((await tools.call('open', {})).text).not.toContain('直接打开子路径')
   })
 
   it('does not open a page before the project runs', async () => {

@@ -182,6 +182,7 @@ describe('ClaudeStream', () => {
     const driver = replay([
       { dir: 'out', at, frame: { type: 'user', message: { role: 'user', content: '一个后台，一个前台' } }, ref: 'ref-1' },
       { dir: 'in', at, frame: { type: 'system', subtype: 'init', session_id: 's-1' } },
+      { dir: 'in', at, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: {} } } },
       { dir: 'in', at, frame: { type: 'assistant', message: { id: 'm1', content: [
         { type: 'tool_use', id: 'A1', name: 'Agent', input: { subagent_type: 'Explore', description: 'Slow', prompt: 'p', run_in_background: true } },
         { type: 'tool_use', id: 'A2', name: 'Agent', input: { subagent_type: 'Explore', description: 'Quick', prompt: 'p' } }
@@ -192,7 +193,17 @@ describe('ClaudeStream', () => {
       { dir: 'in', at, frame: { type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: '快的那个回来了，慢的还在跑。' }] } } },
       { dir: 'in', at, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 1500, num_turns: 2, subagent_stats: { completed: 1 } } }
     ])
-    expect(ofKind(driver.items.list(), 'tool').map((tool) => tool.status)).toEqual(['running', 'done'])
+    const [slow, quick] = ofKind(driver.items.list(), 'tool')
+    expect(slow).toMatchObject({ status: 'running', background: true, stoppable: true })
+    expect(quick).toMatchObject({ status: 'done' })
+    // 只有 task_started 给了 task_id 的后台调用能单独停止；前台调用没有这个入口。
+    expect(quick?.stoppable).toBeUndefined()
+    expect(driver.stopBackground(slow!.id)).toEqual([{
+      type: 'control_request',
+      request_id: 'antumi-stop-1',
+      request: { subtype: 'stop_task', task_id: 'T1' }
+    }])
+    expect(() => driver.stopBackground(quick!.id)).toThrow('not running in the background')
     expect(driver.activity()).toBe('running')
   })
 
@@ -422,6 +433,33 @@ describe('ClaudeStream state', () => {
     expect(stateOf(replay(records.slice(0, init), { ...OPTIONS, preferred: { model: 'opus[1m]' } }))?.model).toBe('opus[1m]')
     // Not in the CLI's own list, so no new chat is offered it.
     expect(catalogOf(reported.items.list())?.models.map((model) => model.id)).not.toContain('opus[1m]')
+  })
+
+  it('maps a default 1M window to the alias that keeps it, never a plain alias of the same model', () => {
+    const at = 1_790_200_000_000
+    const records: ChatRecord[] = [
+      { dir: 'out', at, frame: { type: 'control_request', request_id: 'antumi-init', request: { subtype: 'initialize' } } },
+      { dir: 'in', at: at + 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: { models: [
+        { value: 'default', resolvedModel: 'deepseek-flash[1m]', displayName: 'Default (recommended)' },
+        { value: 'opus', resolvedModel: 'deepseek-flash', displayName: 'deepseek-flash' },
+        { value: 'sonnet', resolvedModel: 'deepseek-flash[1M]', displayName: 'deepseek-flash' }
+      ] } } } },
+      { dir: 'in', at: at + 2, frame: { type: 'system', subtype: 'init', model: 'deepseek-flash' } }
+    ]
+    const state = stateOf(replay(records))
+    expect(state).toMatchObject({ model: 'sonnet', billingModel: 'deepseek-flash[1M]' })
+    expect(state?.models.some((model) => model.id === 'sonnet')).toBe(true)
+    // A chosen alias whose mapping is the 1M window must not fall back to the plain first row.
+    expect(stateOf(replay(records, { ...OPTIONS, preferred: { model: 'sonnet' } }))).toMatchObject({ model: 'sonnet' })
+  })
+
+  it('keeps a 1M model the chat was started on when init reports its base id', () => {
+    const init = records.findIndex((record) => record.dir === 'in' && JSON.stringify(record.frame).includes('"subtype":"init"'))
+    const reported = replay(records.slice(0, init + 1).map((record, index): ChatRecord => index === init && record.dir === 'in' && typeof record.frame === 'object' && record.frame
+      ? { ...record, frame: { ...record.frame, model: 'claude-opus-5-5' } } : record), { ...OPTIONS, preferred: { model: 'opus[1m]' } })
+    expect(stateOf(reported)).toMatchObject({ model: 'opus[1m]', billingModel: 'claude-opus-5-5' })
+    const ids = stateOf(reported)?.models.map((model) => model.id) ?? []
+    expect(ids[ids.indexOf('opus') + 1]).toBe('opus[1m]')
   })
 
   it('reports the effort it was started with, which the settings leave out', () => {
@@ -1033,5 +1071,52 @@ describe('ClaudeStream background tasks, as recorded', () => {
   it('lets a command still running go when the agent exits', () => {
     const driver = replay([...records.slice(0, reported), { dir: 'exit', at: 99_999, code: 0, stderr: '' }])
     expect(ofKind(driver.items.list(), 'tool')[0]?.status).toBe('interrupted')
+  })
+
+})
+
+describe('ClaudeStream step reminder', () => {
+  it('keeps the step reminder on the wire and leaves it out of the chat log', () => {
+    const driver = new ClaudeStream('stage-1', { cwd: '/work/repo', extraDirs: [], resume: null, checklistNudge: true })
+    const [init] = driver.due()
+    driver.apply({ dir: 'out', at: 1, frame: init })
+    driver.apply({ dir: 'in', at: 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init' } } })
+    const [settings] = driver.due()
+    driver.apply({ dir: 'out', at: 1, frame: settings })
+    const outgoing = driver.send('帮我看一下这个项目')
+    expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining('TaskCreate') } })
+    expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining('帮我看一下这个项目') } })
+    expect(outgoing.logged).toMatchObject({ message: { content: '帮我看一下这个项目' } })
+  })
+})
+
+describe('ClaudeStream auxiliary model query exit', () => {
+  const started = () => {
+    const driver = new ClaudeStream('stage-1', { cwd: '/work/repo', extraDirs: [], resume: null })
+    const [init] = driver.due()
+    driver.apply({ dir: 'out', at: 1, frame: init })
+    driver.apply({ dir: 'in', at: 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init' } } })
+    const [settings] = driver.due()
+    driver.apply({ dir: 'out', at: 1, frame: settings })
+    return driver
+  }
+  const completed = (driver: ClaudeStream) => {
+    driver.apply({ dir: 'in', at: 2, frame: { type: 'result', subtype: 'success', is_error: false, num_turns: 1, duration_ms: 10, usage: { input_tokens: 1, output_tokens: 1 } } })
+  }
+
+  it('does not warn when a completed turn exits because its own title or SDK query failed', () => {
+    const driver = started()
+    completed(driver)
+    driver.apply({ dir: 'exit', at: 3, code: 1, stderr: '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"generate_session_title"}\n[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}' })
+    expect(ofKind(driver.items.list(), 'notice')).toEqual([])
+  })
+
+  it('still warns on a real failure after a completed turn', () => {
+    const driver = started()
+    completed(driver)
+    driver.apply({ dir: 'exit', at: 3, code: 1, stderr: 'Invalid API key' })
+    expect(ofKind(driver.items.list(), 'notice').map((notice) => notice.text)).toEqual([
+      'Claude Code 异常退出（code 1）：\nInvalid API key'
+    ])
   })
 })

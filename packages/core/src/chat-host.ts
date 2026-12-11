@@ -4,6 +4,7 @@ import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind
 import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
+import { ChatItemReplay } from './chat-item-replay'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
 import { clip } from './chat-items'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
@@ -16,8 +17,11 @@ import type { WireLog } from './wire-log'
 
 const START_TIMEOUT_MS = 30_000
 const STDERR_TAIL_CHARS = 8 * 1024
-// Ended stages kept rebuilt in memory, most recently read last.
-const HISTORY_CACHE = 20
+// Ended stages kept rebuilt in memory, least recently read evicted first. Paging walks newest to
+// oldest and touches each hit, so the newest stages stay while older pages are read.
+const HISTORY_CACHE = 32
+// Ended stages whose queue pause is already read from the log.
+const QUEUE_PAUSE_CACHE = 64
 const SILENCE_NOTICE_MS = 5 * 60_000
 // How a message sent into a turn for it alone (steerInto) is waited on. settleMs: how long a turn
 // that took one is held as maybe not the last, once it ends: Claude says nothing of a message it
@@ -28,6 +32,13 @@ export const STEER_TIMING = { settleMs: 3000, answerMs: 30_000 }
 // ended: the stage is over in the store (its agent is gone), not merely not taken over yet.
 // cutAt: what it showed from then on was taken back by an edit (ConversationStage.rewoundAt).
 export type ChatStage = { conversationId: string; stageId: string; agent: AgentKind; options: ChatStageOptions; ended?: boolean; cutAt?: number | null }
+
+// The options a queued message was written under, and the values to put back once its turn is
+// over. applied is what the send used; previous is the conversation's own choice.
+const SEND_OPTION_NAMES = ['model', 'effort', 'permissionMode'] as const
+type SendOptionName = (typeof SEND_OPTION_NAMES)[number]
+type AppliedSendOptions = Partial<Record<SendOptionName, { applied: string; previous: string }>>
+const SEND_OPTION_LABELS: Record<SendOptionName, string> = { model: '模型', effort: '思考强度', permissionMode: '权限模式' }
 
 // Where a chat stage's news goes: to the clients watching it, and into the conversation's records.
 export type ChatSink = {
@@ -103,6 +114,14 @@ type Live = ChatStage & {
   steerSettleUntil: number
   // Whether such a message was still unsettled, as last told to the sink.
   steering: boolean
+  // The queue waits until the user resumes it; reason says why core paused it.
+  queuePaused: boolean
+  queuePauseReason: string | null
+  // The options a queued send changed, to put back once its turn is over.
+  restoreOptions: AppliedSendOptions | null
+  restoring: boolean
+  // A queued send is applying its options and going out; another pump waits for it.
+  draining: boolean
 }
 
 // Where the raw traffic goes, for the user to debug with; it records nothing while switched off.
@@ -113,6 +132,18 @@ export function createDriver(stage: ChatStage): ChatDriver {
 }
 
 const ignore = () => {}
+
+// The queue's pause as the log last recorded it. A record without paused changes nothing here.
+function queuePauseFrom(records: readonly LoggedRecord[]): { paused: boolean; reason: string | null } {
+  let paused = false
+  let reason: string | null = null
+  for (const record of records) {
+    if (record.dir !== 'queue' || record.paused === undefined) continue
+    paused = record.paused
+    reason = record.paused ? (record.reason ?? null) : null
+  }
+  return { paused, reason }
+}
 
 type OpenRequest = Extract<ChatItem, { kind: 'approval' | 'question' }>
 
@@ -149,6 +180,8 @@ function asksOf(driver: ChatDriver): OpenRequest[] {
 export class ChatHost {
   private readonly lives = new Map<string, Live>()
   private readonly history = new Map<string, ChatDriver>()
+  private readonly queuePauses = new Map<string, { paused: boolean; reason: string | null }>()
+  private readonly replay = new ChatItemReplay()
 
   constructor(
     private readonly daemon: SessionHost,
@@ -191,6 +224,7 @@ export class ChatHost {
       else if (record.dir === 'receipt' || record.dir === 'undelivered') pendingReceipts.delete(record.ref)
     }
     const steers = new Map(records.flatMap((record) => record.dir === 'out' && record.strict && record.ref ? [[record.ref, record.at] as const] : []))
+    const pause = queuePauseFrom(records)
     const live: Live = {
       ...stage,
       sessionId,
@@ -220,10 +254,15 @@ export class ChatHost {
       steers,
       steered: false,
       steerSettleUntil: 0,
-      steering: false
+      steering: false,
+      queuePaused: pause.paused,
+      queuePauseReason: pause.reason,
+      restoreOptions: null,
+      restoring: false,
+      draining: false
     }
     this.lives.set(sessionId, live)
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     const started = waitForStart
       ? new Promise<void>((resolve, reject) => { live.started = { resolve, reject } })
       : null
@@ -245,10 +284,18 @@ export class ChatHost {
     const live = this.lives.get(sessionId)
     if (live) { this.clearSilence(live); this.clearWatchTimer(live) }
     this.lives.delete(sessionId)
-    this.history.delete(stageId)
+    this.invalidateHistory(stageId)
   }
 
-  invalidateHistory(stageId: string): void { this.history.delete(stageId) }
+  invalidateHistory(stageId: string): void {
+    this.history.delete(stageId)
+    this.queuePauses.delete(stageId)
+  }
+
+  // The high-water sequence of chat item batches emitted for the conversation.
+  sequenceOf(conversationId: string): number { return this.replay.sequenceOf(conversationId) }
+  // Items emitted after a client's cursor; null means it must take a fresh tail snapshot.
+  itemsSince(conversationId: string, after: number): ChatItem[] | null { return this.replay.since(conversationId, after) }
 
   // Reads what the daemon holds past what the stage has seen: on open, and again after the
   // connection to the daemon dropped and output went by unseen.
@@ -408,8 +455,30 @@ export class ChatHost {
   items(stage: ChatStage): ChatItem[] {
     const driver = this.driverOf(stage)
     const items = stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
+    const pause = this.queuePauseOf(stage)
     const { cutAt } = stage
-    return cutAt == null ? items : items.filter((item) => item.kind === 'state' || item.at < cutAt)
+    const visible = cutAt == null ? items : items.filter((item) => item.kind === 'state' || item.at < cutAt)
+    return visible.map((item) => item.kind === 'state' ? { ...item, queuePaused: pause.paused, queuePauseReason: pause.reason } : item)
+  }
+
+  // The queue's pause while the stage runs, or as its log last left it.
+  private queuePauseOf(stage: ChatStage): { paused: boolean; reason: string | null } {
+    const live = this.liveOf(stage.conversationId)
+    if (live?.stageId === stage.stageId) return { paused: live.queuePaused, reason: live.queuePauseReason }
+    const cached = this.queuePauses.get(stage.stageId)
+    if (cached) {
+      this.queuePauses.delete(stage.stageId)
+      this.queuePauses.set(stage.stageId, cached)
+      return cached
+    }
+    const pause = queuePauseFrom(ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records)
+    this.queuePauses.set(stage.stageId, pause)
+    while (this.queuePauses.size > QUEUE_PAUSE_CACHE) {
+      const oldest = this.queuePauses.keys().next()
+      if (oldest.done) break
+      this.queuePauses.delete(oldest.value)
+    }
+    return pause
   }
 
   // If core and daemon died together there may be no exit record. Replaying the agent's
@@ -469,12 +538,17 @@ export class ChatHost {
     if (!records.some((record) => record.dir === 'note' && record.id?.startsWith('send-failed:') || record.dir === 'exit' && record.code !== 0)) return
     const live = this.running(conversationId)
     const state = this.items(previous).find((item) => item.kind === 'state')
+    // A queue the user had paused goes on waiting in the new stage, as it did before.
+    const pause = queuePauseFrom(records)
+    live.queuePaused = pause.paused
+    live.queuePauseReason = pause.reason
     for (const entry of state?.queue ?? []) {
       if (!canRestoreChatQueueEntry(records, entry.ref)) continue
       this.record(live, { dir: 'queue', at: this.now(), ...entry, held: true })
       source.append([{ dir: 'queue', at: this.now(), ref: entry.ref, text: null }])
     }
-    this.history.delete(previous.stageId)
+    if (pause.paused) this.record(live, { dir: 'queue', at: this.now(), text: null, paused: true, ...(pause.reason ? { reason: pause.reason } : {}) })
+    this.invalidateHistory(previous.stageId)
     this.flush(live)
   }
 
@@ -483,12 +557,18 @@ export class ChatHost {
   // A caller that names the message's ref sends it at most once per stage: again, it is a no-op.
   async send(conversationId: string, text: string, images: readonly ChatImage[] = [], queue = false, steer = false, ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): Promise<void> {
     const live = this.running(conversationId)
+    // The conversation's own options come back before anything new goes out.
+    if (live.restoreOptions) await this.restoreSendOptions(live)
     this.assertDelivery(live, ref)
     if (live.driver.items.delivery(ref) === 'submitted') return
     if (live.driver.items.get(`u:${ref}`)) return
     if (this.queued(live).some((entry) => entry.ref === ref)) return
-    const busy = inTurn(live.driver)
-    if (busy && queue && !steer) {
+    // While a queued send is applying its options the agent may still look idle: it must not be
+    // overtaken, so anything meant for later waits behind it.
+    const busy = inTurn(live.driver) || live.draining
+    if (steer && live.draining) throw new Rejection('chat-busy', '正在发送上一条排队消息，请稍后再试')
+    // A paused queue takes even an idle agent's message to wait, until the user resumes it.
+    if (!steer && (live.draining || (queue && (busy || live.queuePaused)))) {
       this.enqueue(live, text, images, ref, references, deliveryAttempt, literalSlashPrompt)
       return
     }
@@ -570,10 +650,59 @@ export class ChatHost {
     this.flush(live)
   }
 
+  // Stops the queue draining by itself: what waits now, and what is queued meanwhile, stays queued
+  // until resumeQueue. reason, where core paused it, shows beside the paused state.
+  pauseQueue(conversationId: string, reason?: string): void {
+    const live = this.running(conversationId)
+    const trimmed = reason?.trim() || null
+    if (live.queuePaused && live.queuePauseReason === trimmed) return
+    live.queuePaused = true
+    live.queuePauseReason = trimmed
+    this.record(live, { dir: 'queue', at: this.now(), text: null, paused: true, ...(trimmed ? { reason: trimmed } : {}) })
+    this.republishQueuePause(live)
+  }
+
+  // Lets the queue go on: the next waiting message starts after the turn under way, or now.
+  resumeQueue(conversationId: string): void {
+    const live = this.running(conversationId)
+    if (!live.queuePaused) return
+    live.queuePaused = false
+    live.queuePauseReason = null
+    this.record(live, { dir: 'queue', at: this.now(), text: null, paused: false })
+    this.republishQueuePause(live)
+    this.pump(live)
+  }
+
+  // Drops every waiting message at once. One whose delivery is still uncertain stays: it may have
+  // reached the agent, so the user decides. All drops go to the log in one write.
+  clearQueue(conversationId: string): void {
+    const live = this.running(conversationId)
+    const records = live.log.read().records
+    const at = this.now()
+    const drops = this.queued(live)
+      .filter((entry) => chatDeliveryStatus(records, entry.ref) !== 'uncertain')
+      .map((entry): LoggedRecord => ({ dir: 'queue', at, text: null, ref: entry.ref }))
+    if (drops.length === 0) return
+    live.log.append(drops)
+    for (const drop of drops) live.driver.apply(drop)
+    live.lastActive = at
+    this.flush(live)
+  }
+
+  // The state item the clients hold carries the pause; it is ChatHost's, not a driver's.
+  private republishQueuePause(live: Live): void {
+    const state = live.driver.items.list().find((item) => item.kind === 'state')
+    if (state?.kind !== 'state') return
+    const { stageId: _stageId, revision: _revision, at: _at, ...body } = state
+    live.driver.items.put({ ...body, queuePaused: live.queuePaused, queuePauseReason: live.queuePauseReason }, this.now())
+    this.flush(live)
+  }
+
   // Lets a message a failed turn held go out when the agent is idle: the one with this ref, or the
   // first. With now, it leaves the queue and goes at once, into the running turn if there is one.
   async sendQueued(conversationId: string, ref?: string, now = false): Promise<void> {
     const live = this.running(conversationId)
+    if (live.draining) throw new Rejection('chat-busy', '正在发送上一条排队消息，请稍后再试')
     if (this.sink.maySendQueued?.(live.sessionId) === false) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
     const queue = this.queued(live)
     const entry = queue.find((each) => ref === undefined || each.ref === ref)
@@ -586,8 +715,11 @@ export class ChatHost {
         return
       }
       if (live.driver.activity() !== 'idle' && !live.driver.canSteer()) throw new Rejection('chat-no-steer', 'the agent takes no message into a running turn')
+      if (live.restoreOptions) await this.restoreSendOptions(live)
       this.record(live, { dir: 'queue', at: this.now(), text: null, ref: entry.ref })
       try {
+        // Its snapshot goes on for this send; the conversation's own choices come back after.
+        await this.applyQueuedOptions(live, entry.options)
         const files = this.files(entry.images)
         const message = inTurn(live.driver) ? live.driver.steer(entry.text, files, entry.references, entry.literalSlashPrompt)
           : live.driver.send(entry.text, files, entry.references, entry.literalSlashPrompt)
@@ -620,14 +752,18 @@ export class ChatHost {
     log.append([record])
     const driver = createDriver(stage)
     log.read().records.forEach((entry) => driver.apply(entry))
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     this.remember(stage.stageId, driver)
     const changed = driver.items.drain().items.filter((item) => item.id === record.id)
-    if (changed.length) this.sink.items(stage.conversationId, changed)
+    if (changed.length) {
+      this.replay.remember(stage.conversationId, changed)
+      this.sink.items(stage.conversationId, changed)
+    }
   }
 
   private enqueue(live: Live, text: string, images: readonly ChatImage[], ref: string, references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): void {
-    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}) })
+    const options = this.queuedOptions(live)
+    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(options ? { options } : {}) })
     this.pump(live)
     this.flush(live)
   }
@@ -635,6 +771,35 @@ export class ChatHost {
   private queued(live: Live): ChatQueued[] {
     const state = live.driver.items.list().find((item) => item.kind === 'state')
     return state?.kind === 'state' ? state.queue : []
+  }
+
+  // What the stage shows now, for a message queued this moment. Null fields say the agent offers
+  // no such choice yet, and are left out of the snapshot.
+  private queuedOptions(live: Live): ChatQueued['options'] | undefined {
+    const options = this.currentSendOptions(live)
+    if (!options) return undefined
+    const snapshot = {
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { effort: options.effort } : {}),
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {})
+    }
+    return Object.keys(snapshot).length > 0 ? snapshot : undefined
+  }
+
+  private currentSendOptions(live: Live): Record<SendOptionName, string | null> | null {
+    const state = live.driver.items.list().find((item) => item.kind === 'state')
+    return state?.kind === 'state'
+      ? { model: state.model, effort: state.effort, permissionMode: state.permissionMode }
+      : null
+  }
+
+  // Whether sending now would have to switch an option first. The queue drains asynchronously
+  // only then, so an ordinary queued send still goes out in the same step it was reached.
+  private queuedOptionsChange(live: Live, options: ChatQueued['options'] | undefined): boolean {
+    if (!options) return false
+    const current = this.currentSendOptions(live)
+    if (!current) return true
+    return SEND_OPTION_NAMES.some((option) => options[option] !== undefined && options[option] !== current[option])
   }
 
   private files(images: readonly ChatImage[]): ChatImageFile[] {
@@ -880,15 +1045,22 @@ export class ChatHost {
   }
 
   // Sends what the driver says is owed (the handshake, say), and a queued message the agent can
-  // now take. Each goes into the log before it goes out, so none is sent twice.
+  // now take. Each goes into the log before it goes out, so none is sent twice. A paused queue
+  // waits; one whose message carries options, or whose last send left options to put back, is
+  // drained in order by drain().
   private pump(live: Live): void {
     if (this.lives.get(live.sessionId) !== live) return
     for (const frame of live.driver.due()) {
       void this.write(live, frame).catch(ignore)
     }
+    if (live.queuePaused || live.draining) return
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
     if (!queued) return
+    if (live.restoreOptions || this.queuedOptionsChange(live, queued.options)) {
+      void this.drain(live).catch(ignore)
+      return
+    }
     const queue = this.queued(live)
     try {
       this.assertDelivery(live, queued.ref)
@@ -903,6 +1075,131 @@ export class ChatHost {
       this.holdQueued(live, queued, queue)
       this.record(live, { dir: 'note', at: this.now(), level: 'error', text: `排队的消息没能发出：${error instanceof Error ? error.message : String(error)}` })
     }
+  }
+
+  // The queue's drain when a message's own options have to go on first, or the previous send's
+  // have to come back. Serialized per stage so two pumps cannot send the same message.
+  private async drain(live: Live): Promise<void> {
+    if (live.draining) return
+    live.draining = true
+    try {
+      await this.restoreSendOptions(live)
+      if (this.lives.get(live.sessionId) !== live || live.queuePaused) return
+      if (this.sink.maySendQueued?.(live.sessionId) === false) return
+      const queued = live.driver.queuedToSend()
+      if (!queued) return
+      const queue = this.queued(live)
+      if (!queue.some((entry) => entry.ref === queued.ref)) return
+      try {
+        this.assertDelivery(live, queued.ref)
+        if (live.driver.items.get(`u:${queued.ref}`)) {
+          this.record(live, { dir: 'queue', at: this.now(), ref: queued.ref, text: null })
+          return
+        }
+        await this.applyQueuedOptions(live, queued.options)
+        if (this.lives.get(live.sessionId) !== live || live.queuePaused) return
+        // Applying options may have taken a moment; the user may have moved or sent it since.
+        if (live.driver.queuedToSend()?.ref !== queued.ref) return
+        void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references, queued.literalSlashPrompt), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt, queued.literalSlashPrompt).catch(ignore)
+      } catch (error) {
+        this.holdQueued(live, queued, queue)
+        this.record(live, { dir: 'note', at: this.now(), level: 'error', text: `排队的消息没能发出：${error instanceof Error ? error.message : String(error)}` })
+        this.flush(live)
+      }
+    } finally {
+      live.draining = false
+    }
+  }
+
+  // Options may change between turns only; the queue drains at just that moment.
+  private optionsChangeable(live: Live): boolean {
+    return live.driver.activity() === 'idle' || betweenTurns(live.driver)
+  }
+
+  // Applies the options a message was queued under, for its send alone. What it changed is kept so
+  // restoreSendOptions can put the conversation's own choices back after the turn. Impossible to
+  // apply is refused with why, never silently dropped.
+  private async applyQueuedOptions(live: Live, options: ChatQueued['options'] | undefined): Promise<void> {
+    if (!options) return
+    const current = this.currentSendOptions(live)
+    if (!current) throw new Rejection('chat-options-unavailable', '排队消息保存的发送配置已不可用，无法按原配置发送')
+    const wanted: Array<[SendOptionName, string, string]> = []
+    for (const option of SEND_OPTION_NAMES) {
+      const value = options[option]
+      if (!value || value === current[option]) continue
+      const previous = current[option]
+      if (previous === null) throw new Rejection('chat-options-unavailable', `排队消息保存的${SEND_OPTION_LABELS[option]}已无法恢复原值，消息没有发送`)
+      wanted.push([option, value, previous])
+    }
+    if (wanted.length === 0) return
+    const changed: AppliedSendOptions = {}
+    try {
+      for (const [option, value, previous] of wanted) {
+        await this.applyOption(live, option, value)
+        changed[option] = { applied: value, previous }
+        // The effort belongs to the model just switched to: let the stage report it first.
+        if (option === 'model' && wanted.some(([each]) => each === 'effort')) await this.waitForOption(live, 'model', value)
+      }
+    } catch (error) {
+      await this.revertSendOptions(live, changed)
+      throw error instanceof Rejection ? error : new Rejection('chat-options-unavailable', `排队消息保存的发送配置没能应用：${error instanceof Error ? error.message : String(error)}`)
+    }
+    live.restoreOptions = { ...(live.restoreOptions ?? {}), ...changed }
+  }
+
+  // Puts back what a queued send changed, once its turn is over, and only where the user has not
+  // chosen something else since. A failure leaves the choice as it is rather than blocking the queue.
+  private async restoreSendOptions(live: Live): Promise<void> {
+    const restore = live.restoreOptions
+    if (!restore || live.restoring || !this.optionsChangeable(live)) return
+    live.restoreOptions = null
+    live.restoring = true
+    try {
+      await this.revertSendOptions(live, restore)
+    } finally {
+      live.restoring = false
+    }
+  }
+
+  private async revertSendOptions(live: Live, restore: AppliedSendOptions): Promise<void> {
+    const current = this.currentSendOptions(live)
+    if (!current) return
+    for (const option of ['permissionMode', 'model', 'effort'] as const) {
+      const entry = restore[option]
+      if (!entry || current[option] !== entry.applied) continue
+      try {
+        await this.applyOption(live, option, entry.previous)
+        // The effort to put back belongs to the model just put back.
+        if (option === 'model' && restore.effort) await this.waitForOption(live, 'model', entry.previous)
+      } catch {
+        // The stage moved on; the user can choose again.
+      }
+    }
+  }
+
+  private async waitForOption(live: Live, option: SendOptionName, value: string): Promise<void> {
+    const until = Date.now() + 5000
+    while (this.currentSendOptions(live)?.[option] !== value) {
+      if (this.lives.get(live.sessionId) !== live || Date.now() >= until) return
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+
+  // One option through the driver, logged before it is written like every other change.
+  private async applyOption(live: Live, option: SendOptionName, value: string): Promise<void> {
+    const frames = live.driver.setOption(option, value)
+    this.record(live, { dir: 'option', at: this.now(), option, value })
+    const sent = frames.map((frame) => this.write(live, frame))
+    this.flush(live)
+    await Promise.all(sent)
+    await this.waitForOptions(live, frames)
+  }
+
+  // A restore waiting for its turn to end goes as soon as the agent is idle, without the queue
+  // having to move.
+  private maybeRestoreOptions(live: Live): void {
+    if (!live.restoreOptions || live.restoring || live.draining || !this.optionsChangeable(live)) return
+    void this.restoreSendOptions(live).then(() => this.flush(live)).catch(ignore)
   }
 
   private write(live: Live, frame: unknown, ref?: string): Promise<unknown> {
@@ -1004,9 +1301,15 @@ export class ChatHost {
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
     const diagnostic = live.driver.items.drain()
-    const items = [...changed.items, ...diagnostic.items]
+    // The state item carries the queue's pause, which ChatHost keeps rather than a driver.
+    const items = [...changed.items, ...diagnostic.items].map((item) => item.kind === 'state'
+      ? { ...item, queuePaused: live.queuePaused, queuePauseReason: live.queuePauseReason }
+      : item)
     const deltas = changed.deltas
-    if (items.length) this.sink.items(live.conversationId, items)
+    if (items.length) {
+      this.replay.remember(live.conversationId, items)
+      this.sink.items(live.conversationId, items)
+    }
     deltas.forEach((delta) => this.sink.delta(live.conversationId, live.stageId, delta.itemId, delta.append))
     const provider = live.driver.providerSessionId()
     if (provider && provider !== live.provider) {
@@ -1019,6 +1322,7 @@ export class ChatHost {
     const usage = live.driver.takeUsage?.()
     if (usage) this.sink.usage(live, usage)
     const activity = live.driver.activity()
+    this.maybeRestoreOptions(live)
     const suggestion = live.driver.suggestion?.() ?? null
     const requests = [...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)].join(' ')
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''

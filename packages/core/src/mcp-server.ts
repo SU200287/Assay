@@ -18,6 +18,8 @@ import { AgentKind, agentDescriptor, connectRpc, coreUrl, canDelegate, imageMark
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_HANDOFF_SPEC, BROWSER_TOOL_SPECS, browserToolsOverCore, handoffToolOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
+import { DESKTOP_ARGUMENTS, DESKTOP_TOOL_SPECS, desktopToolsOverCore, type DesktopTools } from './mcp-desktop-tools'
+import { COMPUTER_ARGUMENTS, COMPUTER_TOOL_SPECS, computerToolsOverCore, type ComputerTools } from './mcp-computer-tools'
 import { HISTORY_ARGUMENTS, HISTORY_TOOL_SPECS, historyToolsOverCore, type HistoryTools } from './mcp-history-tools'
 import { TERMINAL_ARGUMENTS, TERMINAL_TOOL_SPECS, terminalToolsOverCore, type TerminalTools } from './mcp-terminal-tools'
 import { ENVIRONMENT_TOOL_SPECS, environmentToolsOverCore, type EnvironmentToolKind, type EnvironmentTools } from './mcp-environment-tools'
@@ -80,6 +82,9 @@ const PREVIEW_TOOL = {
 
 export type McpTools = {
   planOnly?: boolean
+  // How long a browser or environment tool may wait for its answer. Tests shorten it; core keeps
+  // 90 seconds so a dead host or a lost core connection cannot leave a turn spinning forever.
+  toolTimeoutMs?: number
   initialized?: () => Promise<void>
   // The client has its tools: an agent that loads the server alongside its session (OpenCode) can
   // offer them only from then on.
@@ -90,6 +95,11 @@ export type McpTools = {
   previewDirectory?: string
   // The browser tools, there when the server was started for a conversation.
   browser?: BrowserTools
+  // Driving Antumi's own window; likewise only for a conversation.
+  desktop?: DesktopTools
+  // Other applications on this machine, when the user turned 桌面控制 on and the sidecar is
+  // available. A read-only conversation keeps only the observation tools.
+  computer?: ComputerTools
   // The user's bookmarks, there with the browser.
   bookmarks?: ReturnType<typeof bookmarkToolsOverCore>
   // Drawing with the WorkBuddy account the conversation runs as; there only for a WorkBuddy conversation. It spends that account's credits, so a read-only conversation has none.
@@ -145,7 +155,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, handoff, environment, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, desktop, computer, bookmarks, images, videos, terminal, handoff, environment, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: previewDirectory ? {
@@ -189,6 +199,32 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
           const args = BROWSER_ARGUMENTS[kind].safeParse(raw)
           if (!args.success) return textResult(`参数不对：${args.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}`, true)
           return outcomeResult(await browser.call(kind, args.data))
+        }
+      })
+    }
+  }
+  if (desktop) {
+    for (const { kind, ...spec } of DESKTOP_TOOL_SPECS) {
+      if (planOnly && !spec.annotations.readOnlyHint) continue
+      entries.push({
+        spec,
+        run: async (raw) => {
+          const args = DESKTOP_ARGUMENTS[kind].safeParse(raw)
+          if (!args.success) return textResult(`参数不对：${args.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}`, true)
+          return outcomeResult(await desktop.call(kind, args.data))
+        }
+      })
+    }
+  }
+  if (computer) {
+    for (const { kind, ...spec } of COMPUTER_TOOL_SPECS) {
+      if (planOnly && !spec.annotations.readOnlyHint) continue
+      entries.push({
+        spec,
+        run: async (raw) => {
+          const args = COMPUTER_ARGUMENTS[kind].safeParse(raw)
+          if (!args.success) return textResult(`参数不对：${args.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}`, true)
+          return outcomeResult(await computer.call(kind, args.data))
         }
       })
     }
@@ -241,6 +277,22 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
   return entries
 }
 
+// What every agent is told once, beyond the tools: the shared environment loop, and the two
+// habits that keep its results checkable by the user.
+export const AGENT_INSTRUCTIONS =
+  '做前端或 UI 任务时不要只改代码：先用 env_start 启动项目，env_open 打开项目入口，' +
+  '再用 browser_snapshot / browser_click / browser_type / browser_screenshot 验证真实效果；' +
+  '验证功能必须从真实入口进入：用 browser_snapshot + browser_click 按菜单逐级到达目标页，不要用 browser_navigate 或拼接路径直接打开目标页。' +
+  '弹窗字段由父级页面带入时，先在父级选中记录或填好条件，再点开弹窗；直接打开弹窗地址会丢失带入的数据。' +
+  '失败就继续改并重新验证。遇到登录、验证码、单据号等你不知道或只能由人完成的值，调用 browser_request_user 交给用户，完成后会自动继续。' +
+  '如果 env_start 说缺少运行配置，把「待你配置运行方式」写进最终回复并结束回合；用户保存后会自动继续验证，不要把未验证说成完成。' +
+  '数据库变更可以在事务或临时对象上预演，但结束前必须回滚并核对零残留（执行过正向脚本的，用对应的回滚脚本还原）；' +
+  '不要对正式库执行最终 DDL/DML，把正向和回滚脚本交给用户，在最终回复里单列「待你审核执行」的脚本路径。' +
+  '结束时用清单列出实际做过的验证（构建、页面、SQL 预演）和仍未验证的项，并写清页面验证的入口和操作路径（从哪个菜单、点了什么打开页面或弹窗），不要把未验证说成已完成。'
+
+const DEFAULT_TOOL_TIMEOUT_MS = 90_000
+const isHostTool = (name: string) => name.startsWith('browser_') || name.startsWith('env_')
+
 export function createMcpHandler(tools: McpTools) {
   const table = toolTable(tools)
   const specs = table.map((entry) => entry.spec)
@@ -269,10 +321,7 @@ export function createMcpHandler(tools: McpTools) {
           protocolVersion: requested.success ? requested.data.protocolVersion : FALLBACK_PROTOCOL_VERSION,
           capabilities: { tools: {} },
           serverInfo: { name: 'antumi', version: '0.0.0' },
-          instructions:
-            '做前端或 UI 任务时不要只改代码：先用 env_start 启动项目，env_open 打开页面，' +
-            '再用 browser_snapshot / browser_click / browser_type / browser_screenshot 验证真实效果；' +
-            '失败就继续改并重新验证。遇到登录、验证码、单据号等你不知道或只能由人完成的值，调用 browser_request_user 交给用户，完成后会自动继续。'
+          instructions: AGENT_INSTRUCTIONS
         })
       }
       case 'ping':
@@ -290,7 +339,22 @@ export function createMcpHandler(tools: McpTools) {
         }
         const refused = await tools.gate?.()
         if (refused) return reply(textResult(refused, true))
-        return reply(await entry.run(call.data.arguments ?? {}))
+        const run = entry.run(call.data.arguments ?? {})
+        // A browser/host call with no answer must become a tool error the model can act on,
+        // never an indefinitely running turn.
+        if (!isHostTool(entry.spec.name)) return reply(await run)
+        const timeoutMs = tools.toolTimeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS
+        const result = await Promise.race([
+          run,
+          new Promise<null>((resolve) => {
+            const timer = setTimeout(() => resolve(null), timeoutMs)
+            timer.unref()
+          })
+        ])
+        if (result === null) {
+          return reply(textResult(`工具 ${entry.spec.name} 超过 ${Math.round(timeoutMs / 1000)} 秒没有返回，已结束这次调用；先用 browser_snapshot 看当前页面，或停止本轮后重试。`, true))
+        }
+        return reply(result)
       }
       default:
         return { jsonrpc: '2.0', id, error: { code: -32601, message: `method not found: ${method}` } }
@@ -366,7 +430,7 @@ export function filmsWithWorkbuddy(scope: { agent: string; features: readonly st
   return scope !== null && makes(scope.agent, 'video') && scope.features.includes('workbuddy-video')
 }
 
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>): Promise<void> {
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, computer = false): Promise<void> {
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) {
@@ -390,8 +454,14 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     // A task from a chat platform has no issue, but its summary goes back to the thread it came from.
     const chat = view?.supported !== true && view?.reportable === true
     const writeback = (view?.supported === true && (view.comments || rpc.features.includes('source-auto-fix'))) || chat || (!!conversation.autoInvestigationId && rpc.features.includes('source-auto-fix'))
-    return { ...conversationToolLimits(conversation), agent: conversation.agent, run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && !conversation.taskId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), memory: await conversationMemory(rpc, conversationId) }
+    // 桌面控制可能刚被关掉：以 core 此刻的设置为准，而不只看启动参数。
+    const computerOn = computer && (await rpc.call('system.chatSettings', {}).then((settings) => settings.computerUse === true, () => false))
+    return { ...conversationToolLimits(conversation), agent: conversation.agent, run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && !conversation.taskId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), memory: await conversationMemory(rpc, conversationId), computer: computerOn }
   }) : null
+  // 只有桌面端宿主确实能控制其他应用时才暴露工具；应用没开、平台不支持或 sidecar 缺失都不暴露。
+  const computerAvailable = conversationId && scope?.computer === true
+    ? await withCore(async (rpc) => (await rpc.call('computer.capabilities', {})).available).catch(() => false)
+    : false
   const attachments = new AttachmentStore(antumiPaths(home).attachments)
   const previewDirectory = conversationId && scope?.features.includes('scoped-agent-previews')
     ? await withCore((rpc) => rpc.call('previews.directory', { conversationId }))
@@ -410,6 +480,8 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       : { preview: storingPreview(attachments) }),
     ...(conversationId ? {
       browser: browserToolsOverCore(withCore, conversationId, attachments),
+      desktop: desktopToolsOverCore(withCore),
+      ...(computerAvailable ? { computer: computerToolsOverCore(withCore) } : {}),
       handoff: handoffToolOverCore(withCore, conversationId),
       environment: environmentToolsOverCore(withCore, conversationId),
       bookmarks: bookmarkToolsOverCore(withCore),

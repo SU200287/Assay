@@ -53,15 +53,32 @@ describe('antumi MCP server', () => {
     expect(conversationToolLimits({})).toEqual({ readOnly: false, todos: true })
   })
 
-  it('answers the handshake with the client version and a tools capability', async () => {
+  it('answers the handshake with the client version, a tools capability and the shared working rules', async () => {
     const response = await handle(frame('initialize', { protocolVersion: '2025-03-26', capabilities: {} }))
     expect(response?.result).toMatchObject({ protocolVersion: '2025-03-26', capabilities: { tools: {} } })
+    const instructions = (response?.result as { instructions?: string } | undefined)?.instructions ?? ''
+    expect(instructions).toContain('env_start')
+    expect(instructions).toContain('自动继续')
+    expect(instructions).toContain('逐级')
+    expect(instructions).toContain('弹窗')
+    expect(instructions).toContain('回滚')
+    expect(instructions).toContain('待你审核执行')
     expect(await handle(notification('notifications/initialized'))).toBeNull()
   })
 
   it('lists the preview tool alone without a conversation', async () => {
     const response = await handle(frame('tools/list'))
     expect(response?.result).toEqual({ tools: [expect.objectContaining({ name: 'show_preview', annotations: expect.objectContaining({ readOnlyHint: true }) })] })
+  })
+
+  it('turns a browser tool that never answers into an error instead of a running turn', async () => {
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      toolTimeoutMs: 20,
+      browser: { call: () => new Promise(() => {}) }
+    })
+    const response = await server(frame('tools/call', { name: 'browser_click', arguments: { ref: 'e1' } }))
+    expect(response?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('没有返回') }] })
   })
 
   it('adds the browser tools for a conversation, checks their arguments, and passes a screenshot through', async () => {

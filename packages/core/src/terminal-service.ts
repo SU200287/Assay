@@ -108,6 +108,17 @@ export class TerminalService {
     return this.rows().map(({ exited, ...row }) => Terminal.parse({ ...row, exited: exited === 1 }))
   }
 
+  // Renames a tab in the panel only; the running process and its command are unchanged.
+  rename(id: string, title: string): Terminal {
+    const row = this.rows().find((each) => each.id === id)
+    if (!row) throw new Rejection('terminal-not-found')
+    this.db.prepare('UPDATE terminals SET title = ? WHERE id = ?').run(title.trim(), id)
+    this.changed()
+    const terminal = this.list().find((each) => each.id === id)
+    if (!terminal) throw new Rejection('terminal-not-found')
+    return terminal
+  }
+
   private rows(): Row[] {
     const rows: unknown[] = this.db
       .prepare(`SELECT id, session_id AS sessionId, cwd, title, created_at AS createdAt, conversation_id AS conversationId,

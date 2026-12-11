@@ -33,8 +33,9 @@ export type ChatRecord =
   // A message to wait for the turn to end (ref names its user item); text null with a ref drops
   // that one, or with release lets a held one go; text null alone drops them all.
   // before restores a failed send to its original position without clearing the queue; move
-  // reorders without releasing it.
-  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean }
+  // reorders without releasing it. options are the model, effort and permission mode it was
+  // queued under. paused with no text sets whether the queue drains by itself (reason why).
+  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean; options?: ChatQueued['options']; paused?: boolean; reason?: string }
   | { dir: 'exit'; at: number; code: number | null; stderr: string }
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }
@@ -123,6 +124,9 @@ export type ChatStageOptions = {
   keepImage?: (data: string) => ChatImage | null
   // Whether the agent is told to note down the user's to-dos (its tools come with mcp); unset is on.
   todos?: boolean
+  // Whether a Claude turn carries the hidden reminder to create one checklist step per phase.
+  // Unset reads ANTUMI_STEP_NUDGE, so tests can leave the user frame untouched.
+  checklistNudge?: boolean
   // The user's Obsidian vault, for a driver that gives roots over its protocol: writable only
   // where the stage may edit (write is false otherwise).
   knowledgeBase?: KnowledgeBase

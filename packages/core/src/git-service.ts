@@ -430,6 +430,14 @@ export class GitService {
       case 'update': return updateBranch(dir, status, action.ref, action.method, remoteAt)
       case 'push': return push(action)
       case 'track': return trackBranch(dir, status, action.ref, action.upstream)
+      case 'stage':
+        await writeGit(dir, ['add', '--', ...action.files])
+        break
+      case 'unstage':
+        // restore --staged leaves the working tree alone; a repo without a commit has nothing
+        // staged yet, and git answers that with a harmless error.
+        await writeGit(dir, ['restore', '--staged', '--', ...action.files]).catch(() => undefined)
+        break
       case 'commit': {
         requireBranch()
         const commit = await commitAll(dir, action.message, action.amend)

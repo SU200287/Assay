@@ -21,6 +21,14 @@ describe('Claude permission rules', () => {
   })
 })
 
+describe('a normal Claude', () => {
+  it('names its checklist tools, which print mode otherwise leaves out', () => {
+    const { args } = claudeCommand({ providerSessionId: 's1', resume: false, handoffPath: null, extraProjects: [] })
+    const allowed = args[args.indexOf('--allowedTools') + 1]?.split(',') ?? []
+    expect(allowed).toEqual(expect.arrayContaining(['TaskCreate', 'TaskUpdate', 'TodoWrite']))
+  })
+})
+
 describe('a locked-down Claude', () => {
   it('starts with Antumi\'s named tools and nothing of its own or the user\'s', () => {
     const { args } = claudeCommand({

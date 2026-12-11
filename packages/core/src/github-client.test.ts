@@ -210,6 +210,103 @@ describe('GitHubClient', () => {
     await h.client.defaultBranch(repo)
     expect(h.calls).toHaveLength(2)
   })
+
+  it('reruns failed Actions runs once each, skipping statuses and passing checks', async () => {
+    const h = harness((call) => (call.method === 'POST' ? new Response(null, { status: 201 }) : Response.json(pull())))
+    const restarted = await h.client.rerunChecks(repo, 7, [
+      { id: 'run:1', name: 'test', state: 'failure', url: 'https://github.com/flyhero/antumi/actions/runs/42/job/9', completedAt: null },
+      { id: 'run:2', name: 'lint', state: 'failure', url: 'https://github.com/flyhero/antumi/actions/runs/42/job/10', completedAt: null },
+      { id: 'status:3', name: 'external ci', state: 'failure', url: 'https://ci.example.com/1', completedAt: null },
+      { id: 'run:4', name: 'build', state: 'success', url: 'https://github.com/flyhero/antumi/actions/runs/43', completedAt: null }
+    ])
+    expect(restarted).toBe(1)
+    const posts = h.asked().filter((call) => call.method === 'POST')
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ path: '/repos/flyhero/antumi/actions/runs/42/rerun-failed-jobs' })
+  })
+
+  it('submits one review with its verdict and inline comments pinned to the head', async () => {
+    const h = harness(() => Response.json({}))
+    await h.client.submitReview(repo, 7, {
+      expectedHeadSha: 'a'.repeat(40),
+      verdict: 'request-changes',
+      body: 'Please adjust',
+      comments: [
+        { path: 'src/a.ts', line: 12, side: 'new', body: 'Rename' },
+        { path: 'src/a.ts', line: 4, side: 'old', body: 'Keep this' }
+      ]
+    })
+    expect(h.asked()).toEqual([expect.objectContaining({
+      method: 'POST',
+      path: '/repos/flyhero/antumi/pulls/7/reviews',
+      body: {
+        commit_id: 'a'.repeat(40),
+        event: 'REQUEST_CHANGES',
+        body: 'Please adjust',
+        comments: [
+          { path: 'src/a.ts', line: 12, side: 'RIGHT', body: 'Rename' },
+          { path: 'src/a.ts', line: 4, side: 'LEFT', body: 'Keep this' }
+        ]
+      }
+    })])
+  })
+
+  it('reads review threads from GraphQL with the id and resolution REST cannot give', async () => {
+    const h = harness((call) => call.path === '/graphql'
+      ? Response.json({ data: { repository: { pullRequest: {
+        headRefOid: 'a'.repeat(40),
+        reviewThreads: {
+          pageInfo: { hasNextPage: false },
+          nodes: [{
+            id: 'PRRT_1', isResolved: true,
+            comments: { pageInfo: { hasNextPage: false }, nodes: [
+              { databaseId: 3, body: 'Rename', path: 'src/a.ts', line: 12, originalLine: 10, diffSide: 'RIGHT', url: 'https://github.com/c/3', createdAt: '2026-11-07T10:00:00Z', author: { login: 'ann' } },
+              { databaseId: 4, body: 'Gone', path: 'src/a.ts', line: null, originalLine: 4, diffSide: 'LEFT', url: 'https://github.com/c/4', createdAt: '2026-11-07T11:00:00Z', author: null }
+            ] }
+          }]
+        }
+      } } } })
+      : Response.json(pull()))
+    const result = await h.client.reviewThreads(repo, 7)
+    expect(result).toEqual({
+      threads: [{
+        id: 'PRRT_1', path: 'src/a.ts', line: 12, side: 'new', resolved: true, canResolve: true,
+        comments: [
+          { id: 'diff:3', author: 'ann', body: 'Rename', url: 'https://github.com/c/3', createdAt: Date.parse('2026-11-07T10:00:00Z') },
+          { id: 'diff:4', author: '', body: 'Gone', url: 'https://github.com/c/4', createdAt: Date.parse('2026-11-07T11:00:00Z') }
+        ]
+      }]
+    })
+    expect(h.asked()[0]).toMatchObject({ method: 'POST', path: '/graphql' })
+  })
+
+  it('checks the thread belongs to the PR, then replies and resolves through GraphQL', async () => {
+    const h = harness((call) => {
+      if (call.path !== '/graphql') return Response.json(pull())
+      const query = String((call.body as { query?: unknown } | undefined)?.query ?? '')
+      if (query.includes('node(id')) return Response.json({ data: { node: { pullRequest: { number: 7, repository: { nameWithOwner: 'flyhero/antumi' } } } } })
+      return Response.json({ data: {} })
+    })
+    await h.client.replyToThread(repo, 7, 'PRRT_1', 'Thanks')
+    await h.client.resolveThread(repo, 7, 'PRRT_1', true)
+    const mutations = h.asked().filter((call) => call.path === '/graphql' && /mutation/.test(String((call.body as { query?: unknown } | undefined)?.query ?? '')))
+    expect(mutations.map((call) => (call.body as { variables: unknown }).variables)).toEqual([
+      { threadId: 'PRRT_1', body: 'Thanks' },
+      { threadId: 'PRRT_1', resolved: true }
+    ])
+  })
+
+  it('reads changed files as hunks whose lines can be commented on', async () => {
+    const h = harness((call) => call.path.startsWith('/repos/flyhero/antumi/pulls/7/files')
+      ? Response.json([{ filename: 'src/a.ts', previous_filename: 'src/old.ts', status: 'renamed', additions: 1, deletions: 1, patch: '@@ -10,2 +10,2 @@\n-old\n+new\n context' }])
+      : Response.json(pull()))
+    const result = await h.client.reviewFiles(repo, 7)
+    expect(result).toEqual({ files: [{ path: 'src/a.ts', oldPath: 'src/old.ts', additions: 1, deletions: 1, hunks: [{ header: '@@ -10,2 +10,2 @@', oldStart: 10, newStart: 10, lines: [
+      { kind: 'deletion', oldLine: 10, newLine: null, text: 'old' },
+      { kind: 'addition', oldLine: null, newLine: 10, text: 'new' },
+      { kind: 'context', oldLine: 11, newLine: 11, text: 'context' }
+    ] }] }] })
+  })
 })
 
 describe('the gh credential probe', () => {

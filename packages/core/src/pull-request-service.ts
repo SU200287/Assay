@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { promisify } from 'node:util'
-import { checkAcceptOnMerge, mergeMethodsFor, pullRequestNoun, type GitTarget, type PullRequestHostKind, type PullRequestBlocker, type PullRequestCheck, type PullRequestComment, type PullRequestEligibility, type PullRequestHandoffKind, type PullRequestLink, type PullRequestMergeMethod, type PullRequestRepo, type PullRequestReview, type PullRequestStatus, type Task, type TaskRepo } from '@antumi/protocol'
+import { checkAcceptOnMerge, mergeMethodsFor, pullRequestNoun, type GitTarget, type PullRequestHostKind, type PullRequestAutomation, type PullRequestAutomationEvent, type PullRequestBlocker, type PullRequestCheck, type PullRequestComment, type PullRequestEligibility, type PullRequestHandoffKind, type PullRequestLink, type PullRequestMergeMethod, type PullRequestRepo, type PullRequestReview, type PullRequestReviewCommentDraft, type PullRequestReviewFiles, type PullRequestReviewThreads, type PullRequestReviewVerdict, type PullRequestStatus, type Task, type TaskRepo } from '@antumi/protocol'
 import { gitOrNull } from './git-changes'
 import type { GitService } from './git-service'
 import { HostError, pullRequestProblem, type HostPull, type PullRequestHost } from './pull-request-host'
@@ -9,6 +10,7 @@ import { pullRequestRemote, type GitLabRemotes } from './pull-request-remote'
 import { readProjectConfig } from './project-config'
 import { pullRequestContext, type PullRequestContext } from './pull-request-draft'
 import { MAX_FEEDBACK, checksPrompt, chosenFeedback, failedJob, reviewsPrompt } from './pull-request-handoff'
+import type { PullRequestAutomationPatch, PullRequestAutomationSettings, PullRequestAutomationStore } from './pull-request-automation'
 import type { PullRequestStore } from './pull-request-store'
 import { Rejection } from './rejection'
 import type { TaskService } from './task-service'
@@ -44,7 +46,7 @@ export type PullRequestChat = {
 export type PullRequestAccepting = { enabled(): boolean; accept(taskId: string): void }
 // gitlab: the GitLab client, which also tells which remotes are on a GitLab it has a credential for;
 // without it only GitHub is a host.
-type Dependencies = { now?: () => number; changed?: (taskId: string, links: PullRequestLink[]) => void; chat?: PullRequestChat; accepting?: PullRequestAccepting; gitlab?: PullRequestHost & GitLabRemotes }
+type Dependencies = { now?: () => number; changed?: (taskId: string, links: PullRequestLink[]) => void; chat?: PullRequestChat; accepting?: PullRequestAccepting; gitlab?: PullRequestHost & GitLabRemotes; automation?: PullRequestAutomationStore; automationChanged?: (taskId: string, states: PullRequestAutomation[]) => void }
 type Watcher = { onClose(listener: () => void): () => void }
 // Past this, the message goes as a file the agent reads, as a flood of issue comments does.
 const MAX_MESSAGE = 12_000
@@ -58,6 +60,33 @@ function statusOf(pull: HostPull, parts: { checks: PullRequestCheck[]; reviews: 
 }
 
 const EMPTY_PARTS = { checks: [], reviews: [], comments: [] }
+
+// Checks that do not block a merge: skipped and neutral never failed, and success passed.
+const PASSING_CHECKS: ReadonlySet<PullRequestCheck['state']> = new Set(['success', 'skipped', 'neutral'])
+
+// The verdicts as the refusal message names them; the interface uses its own labels.
+const REVIEW_VERDICT_LABEL: Record<PullRequestReviewVerdict, string> = {
+  comment: '评论',
+  approve: '通过',
+  'request-changes': '要求修改'
+}
+
+// Automatic merge waits for all green; a pull request with no checks is not treated as green, since
+// nothing then tells core the branch was tested.
+function allChecksPassed(checks: readonly PullRequestCheck[]): boolean {
+  return checks.length > 0 && checks.every((check) => PASSING_CHECKS.has(check.state))
+}
+
+const shortSha = (sha: string) => (sha.length > 10 ? sha.slice(0, 10) : sha)
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+// The message ref of an automatic failed-check handoff, stable for the same head and checks so a
+// poll, a restart, a CI rerun with new run ids or a slow agent never gets the same failures twice.
+function checksRef(taskId: string, repoPath: string, headSha: string, checks: readonly PullRequestCheck[]): string {
+  const names = checks.map((check) => check.name.trim() || check.id).sort()
+  const fingerprint = createHash('sha1').update(names.join('\n')).digest('hex').slice(0, 16)
+  return `pull-request-checks:${taskId}:${repoPath}:${headSha}:${fingerprint}`
+}
 
 function realPath(folder: string): string {
   try {
@@ -97,10 +126,15 @@ export class PullRequestService {
   private readonly chat: PullRequestChat | null
   private readonly accepting: PullRequestAccepting | null
   private readonly gitlab: (PullRequestHost & GitLabRemotes) | null
+  private readonly automation: PullRequestAutomationStore | null
+  private readonly automationChanged: NonNullable<Dependencies['automationChanged']>
   private readonly refreshing = new Map<string, Promise<PullRequestLink>>()
   private readonly watchers = new Map<string, Set<Watcher>>()
   private readonly cadence = new Map<string, Cadence>()
   private readonly discovered = new Map<string, number>()
+  private readonly automating = new Set<string>()
+  // One review submission per pull request at a time: a double click must not post twice.
+  private readonly submittingReviews = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | null = null
   private started = false
 
@@ -116,6 +150,8 @@ export class PullRequestService {
     this.chat = dependencies.chat ?? null
     this.accepting = dependencies.accepting ?? null
     this.gitlab = dependencies.gitlab ?? null
+    this.automation = dependencies.automation ?? null
+    this.automationChanged = dependencies.automationChanged ?? (() => {})
   }
 
   // The client for the repo's host; a link on a host this core has no client for cannot be followed.
@@ -148,6 +184,172 @@ export class PullRequestService {
     return merged ?? link
   }
 
+  // Asks the host to restart the failed checks named. Nothing is guessed at: a status check or a
+  // check kind the host cannot restart in place leaves the count at zero, and the user is pointed
+  // at the host. Afterwards the link is fetched again, so the client sees the new run states.
+  async rerunChecks(taskId: string, repoPath: string, ids: readonly string[]): Promise<PullRequestLink> {
+    const task = this.tasks.get(taskId)
+    const link = this.store.get(task.id, repoPath)
+    if (!link?.status) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR，或还没读到它的状态。')
+    if (link.status.state !== 'open') throw new Rejection('pull-request-not-open', 'PR 已经合并或关闭了。')
+    const wanted = new Set(ids)
+    const chosen = link.status.checks.filter((check) => wanted.has(check.id))
+    if (chosen.length === 0) throw new Rejection('pull-request-nothing-chosen', '选中的检查已经不在 PR 上了，请刷新。')
+    let restarted: number
+    try {
+      restarted = await this.hostFor(link.repo).rerunChecks(link.repo, link.number, chosen)
+    } catch (error) {
+      throw this.rejection(error)
+    }
+    if (restarted === 0) throw new Rejection('pull-request-rerun-unsupported', '这些检查不能在 Antumi 里重跑；请到托管平台重试。')
+    return this.refreshLink(link, true)
+  }
+
+  // The review view's read. The link is refreshed when it is stale so the head shown is the one a
+  // draft is pinned to; a host that cannot answer is reported, never replaced by local guesses.
+  async reviewThreads(taskId: string, repoPath: string): Promise<PullRequestReviewThreads> {
+    const task = this.tasks.get(taskId)
+    const known = this.store.get(task.id, repoPath)
+    if (!known) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+    const link = await this.refreshLink(known, false)
+    const status = link.status
+    if (!status) {
+      throw new Rejection('pull-request-status-unknown', link.problem?.message ? `读不到 PR 状态：${link.problem.message}` : '还没有读到这个 PR 的状态，请先刷新。')
+    }
+    const host = this.hostFor(link.repo)
+    try {
+      const { threads, truncated } = await host.reviewThreads(link.repo, link.number)
+      return {
+        headSha: status.headSha,
+        threads,
+        capabilities: host.reviewCapabilities(link.repo),
+        ...(truncated ? { truncated } : {})
+      }
+    } catch (error) {
+      throw this.rejection(error)
+    }
+  }
+
+  // The changed files a draft can anchor on. A host without inline comments refuses before asking.
+  async reviewFiles(taskId: string, repoPath: string): Promise<PullRequestReviewFiles> {
+    const link = this.requireLink(taskId, repoPath, false)
+    const host = this.hostFor(link.repo)
+    if (!host.reviewCapabilities(link.repo).inlineComment) {
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里写行内评论，请到托管平台评论。`)
+    }
+    try {
+      const { files, truncated } = await host.reviewFiles(link.repo, link.number)
+      return { headSha: link.status?.headSha ?? '', files, ...(truncated ? { truncated } : {}) }
+    } catch (error) {
+      throw this.rejection(error)
+    }
+  }
+
+  // Replies in a thread on the host. A host that cannot is refused, never kept as a local note.
+  async replyToThread(taskId: string, repoPath: string, threadId: string, body: string): Promise<void> {
+    const link = this.requireLink(taskId, repoPath, true)
+    const host = this.hostFor(link.repo)
+    if (!host.reviewCapabilities(link.repo).reply) {
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里回复评审线程，请到托管平台回复。`)
+    }
+    const text = body.trim()
+    if (!text) throw new Rejection('pull-request-review-empty', '回复不能为空。')
+    try {
+      await host.replyToThread(link.repo, link.number, threadId, text)
+    } catch (error) {
+      throw this.rejection(error)
+    }
+  }
+
+  // Resolves or unresolves on the host, only where the host says it can.
+  async resolveThread(taskId: string, repoPath: string, threadId: string, resolved: boolean): Promise<void> {
+    const link = this.requireLink(taskId, repoPath, true)
+    const host = this.hostFor(link.repo)
+    if (!host.reviewCapabilities(link.repo).resolve) {
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里解决评审线程，请到托管平台处理。`)
+    }
+    try {
+      await host.resolveThread(link.repo, link.number, threadId, resolved)
+    } catch (error) {
+      throw this.rejection(error)
+    }
+  }
+
+  // Submits one review: verdict, optional summary and every pending inline comment. The head must
+  // still be the one the drafts were written against; a second submission for the same PR is
+  // refused while the first is in flight, so a double click cannot post twice.
+  async submitReview(
+    taskId: string,
+    repoPath: string,
+    fields: { expectedHeadSha: string; verdict: PullRequestReviewVerdict; body: string; comments: readonly PullRequestReviewCommentDraft[] }
+  ): Promise<PullRequestLink> {
+    const link = this.requireLink(taskId, repoPath, true)
+    const host = this.hostFor(link.repo)
+    const capabilities = host.reviewCapabilities(link.repo)
+    if (!capabilities.submitReview) {
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里提交评审，请到托管平台提交。`)
+    }
+    if (!capabilities.verdicts.includes(fields.verdict)) {
+      throw new Rejection('pull-request-review-verdict-unsupported', `${pullRequestNoun(link.repo.host)} 不支持「${REVIEW_VERDICT_LABEL[fields.verdict]}」，请到托管平台提交。`)
+    }
+    if (fields.comments.length > 0 && !capabilities.inlineComment) {
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里写行内评论。`)
+    }
+    if (fields.verdict !== 'approve' && fields.body.trim().length === 0 && fields.comments.length === 0) {
+      throw new Rejection('pull-request-review-empty', '评论或要求修改至少要写一段说明，或带一条行内评论。')
+    }
+    if (link.status && link.status.headSha !== fields.expectedHeadSha) {
+      throw new Rejection('pull-request-head-moved', 'PR 有了新的提交，待提交的评论还基于旧 head；请刷新后再提交。')
+    }
+    const key = this.keyOf(link)
+    if (this.submittingReviews.has(key)) throw new Rejection('pull-request-review-busy', '这个 PR 的评审正在提交，请稍候。')
+    this.submittingReviews.add(key)
+    try {
+      await host.submitReview(link.repo, link.number, fields)
+      return await this.refreshLink(link, true)
+    } catch (error) {
+      throw this.rejection(error)
+    } finally {
+      this.submittingReviews.delete(key)
+    }
+  }
+
+  // A link with a known status, and open when the action only makes sense on an open PR.
+  private requireLink(taskId: string, repoPath: string, open: boolean): PullRequestLink {
+    const task = this.tasks.get(taskId)
+    const link = this.store.get(task.id, repoPath)
+    if (!link?.status) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR，或还没读到它的状态。')
+    if (open && link.status.state !== 'open') throw new Rejection('pull-request-not-open', 'PR 已经合并或关闭了。')
+    return link
+  }
+
+  // The automation settings and audit of every pull request the task has.
+  automationStates(taskId: string): PullRequestAutomation[] {
+    return this.automationStatesFor(this.tasks.get(taskId).id)
+  }
+
+  // Turns auto-merge or automatic failed-check handoff on or off. Both are off by default; core
+  // never decides to merge or message an agent on its own without this having been enabled.
+  setAutomation(taskId: string, repoPath: string, patch: PullRequestAutomationPatch): PullRequestAutomation {
+    const automation = this.automation
+    if (!automation) throw new Rejection('pull-requests-unavailable', '这个 core 不保存 PR 自动化设置。')
+    const task = this.tasks.get(taskId)
+    const link = this.store.get(task.id, repoPath)
+    if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+    if (patch.mergeMethod !== undefined && !mergeMethodsFor(link.repo.host).includes(patch.mergeMethod)) {
+      throw new Rejection('pull-request-merge-method', `${pullRequestNoun(link.repo.host)} 不能用 ${patch.mergeMethod} 方式合并。`)
+    }
+    const state = automation.save(task.id, repoPath, patch)
+    this.automationChanged(task.id, this.automationStatesFor(task.id))
+    return state
+  }
+
+  private automationStatesFor(taskId: string): PullRequestAutomation[] {
+    const automation = this.automation
+    if (!automation) return []
+    return this.store.list(taskId).map((link) => automation.state(link.taskId, link.repoPath))
+  }
+
   // Core accepts the task for the user once every repo's pull request is merged, if they asked
   // for that; a task that cannot be moved just then is left for them.
   private acceptIfMerged(taskId: string): void {
@@ -156,6 +358,95 @@ export class PullRequestService {
     try { task = this.tasks.get(taskId) } catch { return }
     if (checkAcceptOnMerge(task, this.store.list(task.id)) !== null) return
     try { this.accepting.accept(task.id) } catch { /* busy or already moved: the user's to do */ }
+  }
+
+  // What core does without being asked, after a refresh: merge once every check passed, or hand
+  // failed checks to the agent. It never overlaps itself for one pull request, and it runs after
+  // the refresh has left the in-flight map, so the merge's own refresh does not wait on itself.
+  private async automate(link: PullRequestLink): Promise<PullRequestLink> {
+    const automation = this.automation
+    const status = link.status
+    if (!automation || !status || link.problem || status.state !== 'open') return link
+    const key = this.keyOf(link)
+    if (this.automating.has(key)) return this.store.get(link.taskId, link.repoPath) ?? link
+    const settings = automation.settings(link.taskId, link.repoPath)
+    if (!settings.mergeEnabled && !settings.handoffChecks) return link
+    this.automating.add(key)
+    try {
+      const failed = status.checks.filter((check) => check.state === 'failure')
+      if (failed.length > 0) {
+        if (settings.handoffChecks) await this.handoffFailedChecks(link, settings, failed)
+      } else if (settings.mergeEnabled) {
+        await this.mergeWhenGreen(link, settings)
+      }
+      return this.store.get(link.taskId, link.repoPath) ?? link
+    } finally {
+      this.automating.delete(key)
+    }
+  }
+
+  private async mergeWhenGreen(link: PullRequestLink, settings: PullRequestAutomationSettings): Promise<void> {
+    const automation = this.automation
+    const status = link.status
+    if (!automation || !status) return
+    const headSha = status.headSha
+    // A draft, checks still running, or a host that has not computed mergeability all wait.
+    if (status.draft || !allChecksPassed(status.checks) || status.mergeable !== 'mergeable') return
+    const noun = pullRequestNoun(link.repo.host)
+    if (!mergeMethodsFor(link.repo.host).includes(settings.mergeMethod)) {
+      this.recordAutomation(link, {
+        at: this.now(), kind: 'merge', outcome: 'failed', headSha,
+        message: `自动合并失败：${noun} 不能用 ${settings.mergeMethod} 方式合并。`
+      })
+      return
+    }
+    // One attempt per head: a refusal is recorded once instead of being retried by every poll.
+    if (!automation.claimMerge(link.taskId, link.repoPath, headSha)) return
+    try {
+      // merge checks the head against what core holds and lets the host refuse one that moved.
+      await this.merge(link.taskId, link.repoPath, settings.mergeMethod, headSha)
+      this.recordAutomation(link, {
+        at: this.now(), kind: 'merge', outcome: 'done', headSha,
+        message: `检查全部通过，已自动合并 ${noun} #${link.number}（${shortSha(headSha)}）。`
+      })
+    } catch (error) {
+      this.recordAutomation(link, {
+        at: this.now(), kind: 'merge', outcome: 'failed', headSha,
+        message: `自动合并失败：${reasonOf(error)}`
+      })
+    }
+  }
+
+  private async handoffFailedChecks(link: PullRequestLink, settings: PullRequestAutomationSettings, failed: readonly PullRequestCheck[]): Promise<void> {
+    const automation = this.automation
+    const status = link.status
+    if (!automation || !status) return
+    const headSha = status.headSha
+    const ids = failed.map((check) => check.id)
+    const ref = checksRef(link.taskId, link.repoPath, headSha, failed)
+    if (settings.lastHandoffKey === ref) return
+    try {
+      await this.handoff(link.taskId, link.repoPath, 'checks', ids, { ref })
+      automation.markHandoff(link.taskId, link.repoPath, ref)
+      this.recordAutomation(link, {
+        at: this.now(), kind: 'handoff', outcome: 'done', headSha,
+        message: `已把 ${failed.length} 项失败的检查交给 Agent（${shortSha(headSha)}）。`
+      })
+    } catch (error) {
+      // chat-busy and the other handoff rules hold here too: nothing was sent, so a later poll
+      // tries again once the agent is free. The failure is kept for the user.
+      this.recordAutomation(link, {
+        at: this.now(), kind: 'handoff', outcome: 'failed', headSha,
+        message: `自动回传失败：${reasonOf(error)}`
+      })
+    }
+  }
+
+  private recordAutomation(link: PullRequestLink, event: PullRequestAutomationEvent): void {
+    const automation = this.automation
+    if (!automation) return
+    automation.record(link.taskId, link.repoPath, event)
+    this.automationChanged(link.taskId, this.automationStatesFor(link.taskId))
   }
 
   // Sends the failed checks or review comments named into the task's chat. A task handed in or
@@ -226,6 +517,11 @@ export class PullRequestService {
 
   list(taskId: string): PullRequestLink[] {
     return this.store.list(this.tasks.get(taskId).id)
+  }
+
+  // One PR of the task, for callers that already know the repo, without copying the list.
+  link(taskId: string, repoPath: string): PullRequestLink | null {
+    return this.store.get(this.tasks.get(taskId).id, repoPath)
   }
 
   listAll(): PullRequestLink[] {
@@ -376,8 +672,10 @@ export class PullRequestService {
   unlink(taskId: string, repoPath: string): void {
     const task = this.tasks.get(taskId)
     this.store.unlink(task.id, repoPath)
+    this.automation?.forget(task.id, repoPath)
     this.cadence.delete(`${task.id}\0${repoPath}`)
     this.changed(task.id, this.store.list(task.id))
+    this.automationChanged(task.id, this.automationStatesFor(task.id))
     this.schedule()
   }
 
@@ -511,7 +809,14 @@ export class PullRequestService {
     const running = this.refreshing.get(key)
     if (running) return running
     if (!force && link.fetchedAt !== null && this.now() - link.fetchedAt < MIN_REFRESH_MS) return Promise.resolve(link)
-    const work = this.fetchLink(link).finally(() => this.refreshing.delete(key))
+    // Drop the in-flight entry before automation runs: an automatic merge refreshes the link, and
+    // would otherwise await the very fetch that asked for it.
+    const work = this.fetchLink(link)
+      .then((fresh) => {
+        this.refreshing.delete(key)
+        return this.automate(fresh)
+      })
+      .finally(() => this.refreshing.delete(key))
     this.refreshing.set(key, work)
     return work
   }

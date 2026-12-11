@@ -5,15 +5,20 @@ import { CcSwitchImport } from './cc-switch-import'
 import type { SquadCallService } from './squad-call-service'
 import { homedir } from 'node:os'
 import type { AgentProfileService } from './agent-profile-service'
+import type { WorkflowService } from './workflow-service'
 import type { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryReviews } from './agent-memory-review'
 import type { AgentCliMaintenance } from './agent-cli-maintenance'
 import { suggestForProject } from './project-config-suggest'
 import { describeProjects } from './project-choices'
+import { ProjectGroupService, expandProjectGroup } from './project-group'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
+import type { TfsService } from './tfs-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatItem, type ChatPermissionMode, type PullRequestAutomation, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { antumiPaths } from '@antumi/protocol/node'
+import { AttributionService } from './attribution-service'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -21,7 +26,7 @@ import type { AttachmentStore } from './attachment-store'
 import type { AttachmentUploads } from './attachment-uploads'
 import type { BrowserService } from './browser-service'
 import type { SessionHost } from './daemon-client'
-import { findFiles, searchFiles } from './file-search'
+import { findFiles, searchContent, searchFiles } from './file-search'
 import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
@@ -54,6 +59,9 @@ import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
 import type { WorktreeService } from './worktree-service'
 import type { ComputerAwakeService } from './computer-awake-service'
+import { assertComputerUseEnabled } from './computer-use-access'
+import { ComputerUseAudit, computerAuditOutcome, type ComputerAuditInput } from './computer-use-audit'
+import type { ComputerUseSettings } from './computer-use-settings'
 import type { ChatSettingsStore } from './chat-settings'
 import type { EnvironmentService } from './environment-check'
 import type { AppEnvironmentService } from './app-environment-service'
@@ -91,6 +99,8 @@ import { eligibilityFor, hostsRead, linkFor, linksFor } from './pull-request-rea
 import { AgentPullRequests } from './agent-pull-requests'
 import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
 import { PullRequestService } from './pull-request-service'
+import { MAX_GUIDE_ANSWER_TOKENS, PullRequestReviewGuideService } from './pull-request-review-guide-service'
+import type { PullRequestAutomationStore } from './pull-request-automation'
 import type { PullRequestStore } from './pull-request-store'
 import { SWEEP_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 import { stopTurn } from './turn-stop'
@@ -147,7 +157,13 @@ export function createRpcHandlers(
   bookmarks?: BookmarkStore,
   browserHistory?: BrowserHistoryStore,
   sourceUpdates?: SourceUpdates,
-  pullRequestStore?: { store: PullRequestStore; changed: (taskId: string, links: PullRequestLink[]) => void; ready?: (service: PullRequestService) => void },
+  pullRequestStore?: {
+    store: PullRequestStore
+    automation?: PullRequestAutomationStore
+    changed: (taskId: string, links: PullRequestLink[]) => void
+    automationChanged?: (taskId: string, states: PullRequestAutomation[]) => void
+    ready?: (service: PullRequestService) => void
+  },
   browserSites?: BrowserSiteStore,
   channels?: ChannelService,
   squadCalls?: SquadCallService,
@@ -157,7 +173,11 @@ export function createRpcHandlers(
   memories?: AgentMemoryService,
   danmakuCorpus?: DanmakuCorpusStore,
   workbuddyPlugins?: WorkbuddyPlugins,
-  appEnvironments?: AppEnvironmentService
+  appEnvironments?: AppEnvironmentService,
+  workflows?: WorkflowService,
+  computerAudit?: ComputerUseAudit,
+  computerUseSettings?: ComputerUseSettings,
+  tfs?: TfsService
 ): RpcHandlers {
   const envService = (): AppEnvironmentService => {
     if (!appEnvironments) throw new Rejection('environment-unavailable')
@@ -171,7 +191,8 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const instanceId = randomUUID()
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -182,13 +203,80 @@ export function createRpcHandlers(
     if (conversations.get(id).channel) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
   }
   const teamCalls = () => { if (!squadCalls) throw new Rejection('squad-calls-unavailable'); return squadCalls }
+  // 桌面控制默认关闭：关闭期间连观察其他应用也拒绝，避免已启动的 Agent 在设置变更后继续读取。
+  const requireComputerUse = (): void => assertComputerUseEnabled(chatSettings.current())
+  const computerAuditLog = computerAudit ?? new ComputerUseAudit()
+  const auditReason = (error: unknown): string | null => {
+    if (error instanceof Rejection) return error.reason
+    if (typeof error === 'object' && error !== null && 'reason' in error && typeof error.reason === 'string') {
+      return error.reason
+    }
+    return null
+  }
+  // 每个 computer.* 调用都留一条记录；不记录输入文字、按键名或截图。
+  const auditComputer = async <T>(
+    method: string,
+    target: { app?: string | null; windowId?: number | null; action?: string | null },
+    run: () => Promise<T>,
+    extra?: (result: T) => Pick<ComputerAuditInput, 'path' | 'delivery' | 'detail'>
+  ): Promise<T> => {
+    try {
+      const result = await run()
+      const detail = extra?.(result)
+      computerAuditLog.record({
+        method,
+        app: target.app ?? null,
+        windowId: target.windowId ?? null,
+        action: target.action ?? null,
+        outcome: 'ok',
+        code: null,
+        detail: detail?.detail ?? null,
+        path: detail?.path ?? null,
+        delivery: detail?.delivery ?? null
+      })
+      return result
+    } catch (error) {
+      const reason = auditReason(error)
+      computerAuditLog.record({
+        method,
+        app: target.app ?? null,
+        windowId: target.windowId ?? null,
+        action: target.action ?? null,
+        outcome: computerAuditOutcome(reason),
+        code: reason,
+        detail: error instanceof Error ? error.message : String(error),
+        path: null,
+        delivery: null
+      })
+      throw error
+    }
+  }
+  // 用户在设置里选定的显示器范围；空列表表示所有显示器，不下发空数组给宿主。
+  const monitorScope = async (): Promise<string[] | undefined> => {
+    if (!computerUseSettings) return undefined
+    const monitors = await computerUseSettings.monitorScope()
+    return monitors.length > 0 ? monitors : undefined
+  }
   const profileService = () => {
     if (!profiles) throw new Rejection('profile-unavailable')
     return profiles
   }
+  // 多阶段工作流由 main 构造并注入，以便共享同一个 antumi.db 连接、广播
+  // workflows.changed，并在关闭时一起释放。没有注入的旧 core 保持能力不可用。
+  const workflowService = (): WorkflowService => {
+    if (!workflows) throw new Rejection('workflow-unavailable', '这个 core 不支持工作流')
+    return workflows
+  }
   const memoryService = () => {
     if (!memories) throw new Rejection('agent-memory-unavailable')
     return memories
+  }
+  // 行级归属与核心共用同一个 antumi.db。首次调用时才打开，测试或旧客户端不触发归属 RPC 时
+  // 不会额外碰这个库；core 与 main 在同一个进程里，antumiPaths 解析出的路径一致。
+  let attributionService: AttributionService | null = null
+  const attribution = (): AttributionService => {
+    attributionService ??= new AttributionService(antumiPaths().database)
+    return attributionService
   }
   const bookmarkStore = (): BookmarkStore => {
     if (!bookmarks) throw new Rejection('bookmarks-unavailable')
@@ -211,9 +299,15 @@ export function createRpcHandlers(
     return cliMaintenance
   }
   const git = new GitService(service, conversations, gitFavorites, gitChanged)
+  const requireTfs = (): TfsService => {
+    if (!tfs) throw new Rejection('tfs-unavailable')
+    return tfs
+  }
   const pullRequests = pullRequestStore ? new PullRequestService(service, git, pullRequestStore.store, new GitHubClient(sources), {
     gitlab: new GitLabClient(sources),
     changed: pullRequestStore.changed,
+    automation: pullRequestStore.automation,
+    automationChanged: pullRequestStore.automationChanged,
     chat: {
       turnOver: (id) => conversations.turnOver(id),
       resumeChat: (taskId) => service.resumeChat(taskId).then(() => {}),
@@ -240,6 +334,22 @@ export function createRpcHandlers(
   const requireProjectConfigs = (): ProjectConfigStore => {
     if (!projectConfigs) throw new Rejection('project-config-unavailable')
     return projectConfigs
+  }
+  // Project groups scan on demand and keep their membership in antumi.db beside core's other
+  // records. Created on first use, so a core that never asks for a group pays nothing.
+  let projectGroups: ProjectGroupService | null = null
+  const projectGroupService = (): ProjectGroupService => {
+    projectGroups ??= new ProjectGroupService(antumiPaths().database)
+    return projectGroups
+  }
+  // A group is an enhancement: an unreadable folder or a failed scan leaves the picked path alone,
+  // and a chat or task still opens in it.
+  const expandPickedGroup = async (paths: readonly string[]): Promise<{ root: string; repos: string[] } | null> => {
+    try {
+      return await expandProjectGroup(paths)
+    } catch {
+      return null
+    }
   }
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
   service.setGitGuard((dirs) => git.guardAgent(dirs))
@@ -273,6 +383,29 @@ export function createRpcHandlers(
     },
     observe: (facts) => analytics?.quick(facts)
   })
+  // The guide runs as one of the conversation's small jobs: the same provider/account route as its
+  // titles and commit messages. A missing agent or provider is a real failure, never a fake guide.
+  const reviewGuides = pullRequests ? new PullRequestReviewGuideService({
+    tasks: service,
+    link: (taskId, repoPath) => pullRequests.link(taskId, repoPath),
+    refresh: async (taskId, repoPath) => {
+      const links = await pullRequests.refresh(taskId, repoPath, true)
+      return links.find((link) => link.repoPath === repoPath) ?? null
+    },
+    ask: async (task, prompt) => {
+      if (!task.agent) throw new Rejection('missing-agent')
+      const conversationId = task.conversationId
+      return quick.ask(task.agent, prompt, chatSettings.current().titleModels[task.agent], {
+        kind: 'pullRequest',
+        conversationId,
+        baseline: () => conversationId ? conversations.costBaseline(conversationId) : EMPTY_BASELINE
+      }, conversationId ? conversations.quickProvider(conversationId) : undefined, { maxTokens: MAX_GUIDE_ANSWER_TOKENS })
+    }
+  }) : undefined
+  const requireReviewGuides = (): PullRequestReviewGuideService => {
+    if (!reviewGuides) throw new Rejection('pull-requests-unavailable')
+    return reviewGuides
+  }
   const translations = new TranslationService(quick)
   // Asked as the conversation's own small jobs are: its agent, its pick, its provider.
   const reviews = memories && profiles ? new AgentMemoryReviews({
@@ -335,6 +468,22 @@ export function createRpcHandlers(
     const result = conversations.chatPage(id, before, limit)
     return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
   }
+  // The same for an item-cursor page (chat-item-cursor).
+  const itemPage = (id: string, cursor: string | undefined, limit: number | undefined) => {
+    const result = conversations.chatPageItems(id, cursor, limit)
+    return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
+  }
+  // The items ending at one chat item, for a find jump (chat-search).
+  const aroundPage = (id: string, itemId: string, limit: number | undefined) => {
+    const result = conversations.chatPageAround(id, itemId, limit)
+    return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
+  }
+  // Replayed items are older than the tail snapshot; the newer item wins on the same id.
+  const mergeChatItems = (older: ChatItem[], newer: ChatItem[]): ChatItem[] => {
+    const byId = new Map(older.map((item) => [item.id, item]))
+    for (const item of newer) byId.set(item.id, item)
+    return [...byId.values()]
+  }
   // The user going on with a conversation themselves: core no longer continues it after a limit.
   const userTask = <T>(id: string, act: () => T): T => {
     sources.automatic?.takeover(id)
@@ -387,6 +536,8 @@ export function createRpcHandlers(
         const messageRef = ref ?? randomUUID()
         repair = sources.automatic?.beforeUserReply(id, text, messageRef, !queue && !steer)
         try {
+          // 队列里的消息不会立刻开始回合；插入正在运行的回合也不开始新回合。
+          if (!queue && !steer) service.turnStarting(conversations.get(id))
           await conversations.send(id, text, images, queue, steer, messageRef, references, true, beforeSend, deliveryAttempt)
         } catch (error) {
           repair?.(false)
@@ -580,6 +731,42 @@ export function createRpcHandlers(
     'pullRequests.unlink': ({ taskId, repoPath }) => { requirePullRequests().unlink(taskId, repoPath); return OK },
     'pullRequests.watch': ({ taskId, open }, connection) => { requirePullRequests().watch(taskId, open, connection); return OK },
     'pullRequests.merge': async ({ taskId, repoPath, method, expectedHeadSha }, connection) => linkFor(connection, await requirePullRequests().merge(taskId, repoPath, method, expectedHeadSha)),
+    'pullRequests.rerunChecks': async ({ taskId, repoPath, ids }, connection) => linkFor(connection, await requirePullRequests().rerunChecks(taskId, repoPath, ids)),
+    'pullRequests.reviewGuide': ({ taskId, repoPath }) => requireReviewGuides().get(taskId, repoPath),
+    'pullRequests.generateReviewGuide': ({ taskId, repoPath, force }) => requireReviewGuides().generate(taskId, repoPath, force),
+    // A client that does not read links on this host is refused before any review action reaches it.
+    'pullRequests.reviewThreads': ({ taskId, repoPath }, connection) => {
+      const link = requirePullRequests().link(taskId, repoPath)
+      if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+      linkFor(connection, link)
+      return requirePullRequests().reviewThreads(taskId, repoPath)
+    },
+    'pullRequests.reviewFiles': ({ taskId, repoPath }, connection) => {
+      const link = requirePullRequests().link(taskId, repoPath)
+      if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+      linkFor(connection, link)
+      return requirePullRequests().reviewFiles(taskId, repoPath)
+    },
+    'pullRequests.replyToThread': ({ taskId, repoPath, threadId, body }, connection) => {
+      const link = requirePullRequests().link(taskId, repoPath)
+      if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+      linkFor(connection, link)
+      return requirePullRequests().replyToThread(taskId, repoPath, threadId, body).then(() => OK)
+    },
+    'pullRequests.resolveThread': ({ taskId, repoPath, threadId, resolved }, connection) => {
+      const link = requirePullRequests().link(taskId, repoPath)
+      if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+      linkFor(connection, link)
+      return requirePullRequests().resolveThread(taskId, repoPath, threadId, resolved).then(() => OK)
+    },
+    'pullRequests.submitReview': ({ taskId, repoPath, expectedHeadSha, verdict, body, comments }, connection) => {
+      const link = requirePullRequests().link(taskId, repoPath)
+      if (!link) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+      linkFor(connection, link)
+      return requirePullRequests().submitReview(taskId, repoPath, { expectedHeadSha, verdict, body, comments })
+    },
+    'pullRequests.automation': ({ taskId }) => requirePullRequests().automationStates(taskId),
+    'pullRequests.setAutomation': ({ taskId, repoPath, ...patch }) => requirePullRequests().setAutomation(taskId, repoPath, patch),
     'pullRequests.agentCreate': ({ conversationId, ...fields }) => requireAgentPullRequests().run(conversationId, fields),
     'pullRequests.handoff': ({ taskId, repoPath, kind, ids }) => {
       const { conversationId } = service.get(taskId)
@@ -669,6 +856,20 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
+    // TFVC（仅 Windows）。同一项目同一时间只允许一个任务，由 core 的守卫在启动时拦截。
+    'tfs.detect': ({ path }) => requireTfs().detect(path),
+    'tfs.status': ({ project }) => requireTfs().status(project),
+    'tfs.setIgnore': ({ project, rules }) => requireTfs().setIgnore(project, rules),
+    'tfs.add': ({ project, files }) => requireTfs().add(project, files),
+    'tfs.checkin': ({ project, files, message }) => requireTfs().checkin(project, files, message),
+    'tfs.watch': async ({ project }) => { await requireTfs().watch(project); return OK },
+    'tfs.get': ({ project }) => requireTfs().get(project),
+    'tfs.resolve': ({ project, files, mode }) => requireTfs().resolve(project, files, mode),
+    'tfs.diff': ({ project, file, directory }) => requireTfs().diff(project, file, directory),
+    'tfs.undo': async ({ project, path: target, directory }) => { await requireTfs().undo(project, target, directory); return OK },
+    'tfs.ignoreFile': ({ project }) => requireTfs().ignoreFile(project),
+    'tfs.writeIgnoreFile': ({ project, text }) => requireTfs().writeIgnoreFile(project, text),
+    'tfs.addIgnore': ({ project, path: target, directory }) => requireTfs().addIgnore(project, target, directory),
     'pets.list': ({ refresh }) => petLibrary().list(refresh),
     'pets.install': ({ id }) => petLibrary().install(id),
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
@@ -722,6 +923,9 @@ export function createRpcHandlers(
     'wechatRemote.remove': () => wechatService().remove(),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
+    'files.stat': ({ conversationId, roots, path }) => files.stat(fileScope(conversationId, roots), path),
+    'files.preview': ({ conversationId, roots, path }) => files.preview(fileScope(conversationId, roots), path),
+    'files.attach': ({ conversationId, path }) => files.attach(conversationId, path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
       const roots = previewProjects(conversationId)
       const stage = conversations.stages(conversationId).find((each) => each.id === stageId)
@@ -835,7 +1039,17 @@ export function createRpcHandlers(
     'system.installAgentCli': ({ agent }) => cliInstaller.install(agent),
     'tasks.list': ({ status }) => service.list(status),
     'tasks.get': ({ id }) => service.get(id),
-    'tasks.create': (params) => service.createTask(params),
+    // A task opened from a multi-repo folder runs in every repository inside it. The nested
+    // repositories are not projects of their own afterwards: recents keep the group root, so the
+    // sidebar draws one group rather than the root plus each member.
+    'tasks.create': async (params) => {
+      const group = params.repos ? await expandPickedGroup(params.repos) : null
+      if (!group) return service.createTask(params)
+      const task = await service.createTask({ ...params, repos: group.repos })
+      for (const repo of group.repos) projects.forget(repo)
+      projects.remember([group.root])
+      return task
+    },
     'tasks.update': (params) => userTask(params.id, () => service.update(params)),
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
@@ -862,6 +1076,14 @@ export function createRpcHandlers(
     'tasks.branches': ({ id }) => service.branches(id),
     'tasks.changes': ({ id }) => service.changes(id),
     'tasks.checks': ({ id }) => service.checks(id),
+    'tasks.turnEvidence': ({ id }) => service.turnEvidence(id),
+    'tasks.runCheck': ({ id }) => userTask(id, () => service.runCheck(id)),
+    'tasks.checkRunning': ({ id }) => ({ running: service.checkRunning(id) }),
+    'tasks.handoffChecks': ({ id, checkIds }) => {
+      const { conversationId } = service.get(id)
+      const run = () => service.handoffChecks(id, checkIds)
+      return conversationId ? userSent(conversationId, run) : run()
+    },
     'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates }) => conversations.list(includeTasks, includeSquads, includeDelegates),
     'conversations.get': ({ id }) => conversations.get(id),
@@ -875,9 +1097,12 @@ export function createRpcHandlers(
     'conversations.create': async ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account, surface }) => {
       const profile = profileId ? profileService().get(profileId) : undefined
       if (profile && (profile.agent !== agent || helperOf)) throw new Rejection('invalid-params', '智能体配置与会话不匹配')
-      const created = await conversations.create(agent, projectPaths, allowBypass, { permissionMode: profile?.capability === 'readOnly' ? agentDescriptor(agent).readOnlyMode : permissionMode,
+      // One picked folder that holds several repositories becomes a chat over all of them; its
+      // projectGroupPath keeps it under the folder rather than under any one member.
+      const group = await expandPickedGroup(projectPaths)
+      const created = await conversations.create(agent, group ? group.repos : projectPaths, allowBypass, { permissionMode: profile?.capability === 'readOnly' ? agentDescriptor(agent).readOnlyMode : permissionMode,
         model: model ?? profile?.model ?? undefined, effort: effort ?? (model && model !== profile?.model ? undefined : profile?.effort ?? undefined), worktree, branch, deferStart, deferWorkspace, helperOf,
-        modelProvider: profile?.modelProvider ?? modelProvider, profile, ...(account ? { account } : {}), ...(surface ? { surface } : {}) })
+        modelProvider: profile?.modelProvider ?? modelProvider, profile, ...(account ? { account } : {}), ...(surface ? { surface } : {}), ...(group ? { projectGroupPath: group.root } : {}) })
       if (created.surface === 'terminal') {
         await terminals.run(created.id, created.workspacePath, agentDescriptor(agent).cli, { title: agentDescriptor(agent).label }).catch((error: unknown) => {
           console.error('[antumi-core] terminal start failed:', error instanceof Error ? error.message : error)
@@ -915,7 +1140,25 @@ export function createRpcHandlers(
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),
     'conversations.setArchived': ({ id, archived }) => { notChannel(id); return conversations.setArchived(id, archived) },
-    'conversations.continue': ({ id, allowBypass, skipProjectSetup }) => continueAsUser(id, allowBypass, skipProjectSetup),
+    // Settling also drops a usage-limit resume core had planned for it: a settled thread must not
+    // wake itself and continue out of nowhere. A refused settle cancels nothing.
+    'conversations.settle': ({ id }) => {
+      notChannel(id)
+      const settled = conversations.settle(id)
+      limits.cancelFor(id, limits.mark())
+      return settled
+    },
+    'conversations.unsettle': ({ id }) => { notChannel(id); return conversations.unsettle(id) },
+    'conversations.snooze': ({ id, until }) => { notChannel(id); return conversations.snooze(id, until) },
+    'conversations.wake': ({ id }) => { notChannel(id); return conversations.wake(id) },
+    'conversations.setAutoSettle': ({ id, disabled }) => { notChannel(id); return conversations.setAutoSettleDisabled(id, disabled) },
+    'conversations.continue': async ({ id, allowBypass, skipProjectSetup }) => {
+      const conversation = await continueAsUser(id, allowBypass, skipProjectSetup)
+      // A message or a continue brings a settled or snoozed conversation back to the working list;
+      // a refused one changes nothing.
+      conversations.wakeOnActivity(id)
+      return conversation
+    },
     'conversations.handoff': ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => { sources.automatic?.takeover(id); return conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references, images, modelProvider }) },
     'conversations.fork': ({ id, stageId, itemId }) => conversations.fork(id, stageId, itemId),
     'conversations.rewindCheck': ({ id, stageId, itemId }) => conversations.rewindCheck(id, stageId, itemId),
@@ -941,13 +1184,27 @@ export function createRpcHandlers(
         }
       }
       check()
-      return sendUserMessage(params, check)
+      // A message brings a settled or snoozed conversation back to the working list; a refused
+      // send leaves its lifecycle as it was.
+      return sendUserMessage(params, check).then((result) => {
+        conversations.wakeOnActivity(params.id)
+        return result
+      })
     },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
     'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
+    'conversations.pauseQueue': ({ id, reason }) => { notChannel(id); conversations.pauseQueue(id, reason); return OK },
+    'conversations.resumeQueue': ({ id }) => { notChannel(id); conversations.resumeQueue(id); return OK },
+    'conversations.clearQueue': ({ id }) => { notChannel(id); conversations.clearQueue(id); return OK },
     'conversations.sendQueued': ({ id, ref, now }) => {
       notChannel(id)
-      return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK })
+      return userSent(id, async () => {
+        // 排队的消息被发出时会开始下一回合；在写入前读取 before 版本。
+        service.turnStarting(conversations.get(id))
+        await conversations.sendQueued(id, ref, now)
+        conversations.wakeOnActivity(id)
+        return OK
+      })
     },
     'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => { notChannel(id);
       if (autoContinue) sources.automatic?.takeover(id)
@@ -963,6 +1220,7 @@ export function createRpcHandlers(
         return OK
       }
       if (taskId) service.checkResumeChat(taskId, id)
+      service.turnStarting(conversations.get(id))
       await userActed(id, () => conversations.retryTurn(id, stageId, itemId, taskId ? {
         resume: () => {
           service.checkResumeChat(taskId, id)
@@ -989,13 +1247,38 @@ export function createRpcHandlers(
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
     'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.
-    'conversations.watchChat': ({ id, limit, delivery }, connection) => {
+    'conversations.watchChat': ({ id, limit, cursorMode, afterSequence, delivery }, connection) => {
       connection.watching.add(id)
-      const result = page(id, undefined, limit)
+      let result
+      if (cursorMode) {
+        const tail = itemPage(id, undefined, limit)
+        // The client's cursor can be from before a restart or older than the retained batches:
+        // itemsSince returns null and the tail snapshot below stands in.
+        let missed: ChatItem[] | null = null
+        if (afterSequence !== undefined) {
+          try {
+            missed = conversations.chatItemsSince(id, afterSequence)
+          } catch {
+            missed = null
+          }
+        }
+        result = missed === null ? tail : { ...tail, items: mergeChatItems(missed, tail.items) }
+      } else {
+        result = page(id, undefined, limit)
+      }
       return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
-    'conversations.chatItems': ({ id, before, limit }) => page(id, before, limit),
+    'conversations.chatItems': ({ id, before, cursor, limit }) => {
+      if (cursor !== undefined) return itemPage(id, cursor, limit)
+      if (before === undefined) throw new Rejection('invalid-params', 'a chat page needs before or cursor')
+      return page(id, before, limit)
+    },
+    'conversations.userChatItems': ({ id }) => conversations.chatUserItems(id),
+    'conversations.searchChatItems': ({ id, query, limit }) => conversations.searchChatItems(id, query, limit),
+    'conversations.chatItemsAround': ({ id, itemId, limit }) => aroundPage(id, itemId, limit),
+    'conversations.searchHistory': ({ query, includeTasks, includeDelegates, before, limit }) =>
+      conversations.searchHistory(query, { includeTasks, includeDelegates, before, limit }),
     // Any idle time will do: Infinity is past every agent's last activity.
     'conversations.releaseIdle': async () => ({ released: await conversations.releaseIdle(Infinity) }),
     'conversations.stop': async ({ id }) => {
@@ -1041,6 +1324,8 @@ export function createRpcHandlers(
     'browser.scroll': ({ conversationId, tabId, ...params }) => browser.scroll(conversationId, tabId, params),
     'browser.select': ({ conversationId, tabId, ...params }) => browser.select(conversationId, tabId, params),
     'browser.wait': ({ conversationId, tabId, ...params }) => browser.wait(conversationId, tabId, params),
+    'browser.drag': ({ conversationId, tabId, ...params }) => browser.drag(conversationId, tabId, params),
+    'browser.evaluate': ({ conversationId, tabId, script }) => browser.evaluate(conversationId, tabId, script),
     'browser.console': ({ conversationId, tabId, sinceNavigation, requestId }) => browser.console(conversationId, tabId, sinceNavigation ?? false, requestId),
     'browser.upload': ({ conversationId, tabId, ref, files }) => browser.upload(conversationId, tabId, ref, files),
     'browser.downloads': ({ conversationId, tabId }, connection) => browser.downloads(connection, conversationId, tabId),
@@ -1091,12 +1376,78 @@ export function createRpcHandlers(
     'browser.cancelCapture': async ({ tabId }, connection) => { await browser.cancelCapture(connection, tabId); return OK },
     'browser.devtools': async ({ tabId }, connection) => { await browser.devtools(connection, tabId); return OK },
     'browser.userConsole': ({ tabId, requestId }, connection) => browser.userConsole(connection, tabId, requestId),
+    // 面板的网络 mock：规则由宿主执行，这里只按标签页转发增删和开关。
+    'browser.mockRules': ({ tabId }, connection) => browser.mockRules(connection, tabId),
+    'browser.mockRule.add': ({ tabId, pattern, status, contentType, body }, connection) => browser.addMockRule(connection, tabId, { pattern, status, contentType, body }),
+    'browser.mockRule.set': ({ tabId, ruleId, enabled }, connection) => browser.setMockRule(connection, tabId, ruleId, enabled),
+    'browser.mockRule.clear': ({ tabId, ruleId }, connection) => browser.clearMockRules(connection, tabId, ruleId),
+    // The app's own window, for an agent driving its UI; no conversation or tab is involved.
+    'desktop.snapshot': () => browser.snapshotApp(),
+    'desktop.screenshot': () => browser.screenshotApp(),
+    'desktop.click': ({ x, y, button }) => browser.clickApp(x, y, button),
+    'desktop.drag': ({ fromX, fromY, toX, toY }) => browser.dragApp({ x: fromX, y: fromY }, { x: toX, y: toY }),
+    'desktop.type': ({ text }) => browser.typeApp(text),
+    'desktop.key': ({ key }) => browser.keyApp(key),
+    'desktop.command': (command) => browser.commandApp(command),
+    // Other applications (feature `computer-use`). capabilities and permissions stay readable while
+    // the setting is off so the settings page can report availability; every call that could read or
+    // change another app is refused until the user turns 桌面控制 on.
+    'computer.capabilities': () => browser.computerCapabilities(),
+    'computer.permissions': ({ open }) => browser.computerPermissions(open === true),
+    'computer.apps': () =>
+      auditComputer('apps', {}, async () => {
+        requireComputerUse()
+        return browser.computerApps(await monitorScope())
+      }),
+    'computer.windows': ({ app }) =>
+      auditComputer('windows', { app }, async () => {
+        requireComputerUse()
+        return browser.computerWindows(app, await monitorScope())
+      }),
+    'computer.launch': ({ app, activate }) =>
+      auditComputer('launch', { app }, async () => {
+        requireComputerUse()
+        return browser.computerLaunch(app, activate === true)
+      }, (result) => ({ detail: result.launched ? '已启动应用' : '应用已在运行', delivery: result.delivery })),
+    'computer.snapshot': (params) =>
+      auditComputer('snapshot', { app: params.app, windowId: params.windowId ?? null }, async () => {
+        requireComputerUse()
+        return browser.computerSnapshot({ ...params, allowedMonitors: await monitorScope() })
+      }),
+    'computer.action': (params) =>
+      auditComputer('action', { app: params.app, windowId: params.windowId ?? null, action: params.action.kind }, async () => {
+        requireComputerUse()
+        return browser.computerAction({ ...params, allowedMonitors: await monitorScope() })
+      }, (result) => ({ path: result.action?.path ?? null, delivery: result.action?.delivery ?? null })),
+    // 范围与审计不依赖 computerUse：关闭后仍可查看历史、调整下次开启时的范围。
+    'computer.monitorScope': async () => ({ monitors: computerUseSettings ? await computerUseSettings.monitorScope() : [] }),
+    'computer.setMonitorScope': async ({ monitors }) => {
+      if (!computerUseSettings) throw new Rejection('computer-unavailable', '这个 core 不支持桌面控制的显示器范围')
+      const saved = await computerUseSettings.setMonitorScope(monitors)
+      computerAuditLog.record({
+        method: 'settings',
+        action: 'monitorScope',
+        outcome: 'ok',
+        detail: saved.length > 0 ? `允许的显示器：${saved.join('、')}` : '允许的显示器：全部'
+      })
+      return { monitors: saved }
+    },
+    'computer.audit': async ({ limit }) => ({ entries: await computerAuditLog.recent(limit ?? 50) }),
+    'computer.clearAudit': async () => {
+      await computerAuditLog.clear()
+      return { ok: true }
+    },
     'attachments.begin': ({ size }, connection) => ({ uploadId: attachments.uploads.begin(connection, size) }),
     'attachments.append': ({ uploadId, offset, data }, connection) => {
       attachments.uploads.append(connection, uploadId, offset, data)
       return OK
     },
     'attachments.commit': ({ uploadId }, connection) => attachments.uploads.commit(connection, uploadId),
+    'attachments.commitFile': async ({ uploadId, conversationId, name }, connection) => {
+      conversations.get(conversationId)
+      return attachments.uploads.commitFile(connection, uploadId, (bytes) =>
+        files.attachBytes(conversationId, bytes, name))
+    },
     'attachments.commitText': async ({ uploadId, conversationId }, connection) => {
       conversations.get(conversationId)
       return { path: await attachments.uploads.commitText(connection, uploadId, conversationId) }
@@ -1141,6 +1492,7 @@ export function createRpcHandlers(
       await terminals.kill(id)
       return OK
     },
+    'terminals.rename': ({ id, title }) => terminals.rename(id, title),
     'terminalCommands.list': () => terminalCommands.list(),
     'terminalCommands.save': (params) => terminalCommands.save(params),
     'terminalCommands.delete': ({ id }) => {
@@ -1218,6 +1570,12 @@ export function createRpcHandlers(
       const conversation = conversations.get(id)
       return searchFiles(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath], query)
     },
+    'conversations.searchContent': ({ id, query }) => {
+      const conversation = conversations.get(id)
+      return searchContent(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath], query)
+    },
+    'projectGroups.describe': ({ path, options, refresh }) => projectGroupService().describe(path, options, refresh ?? false),
+    'projectGroups.list': ({ paths, refresh }) => projectGroupService().list(paths, refresh ?? false),
     'projects.forget': ({ path }) => {
       projects.forget(path)
       return OK
@@ -1266,6 +1624,17 @@ export function createRpcHandlers(
     'routines.runs': ({ routineId, before, limit }) => routines.runs(routineId, before ?? null, limit),
     'routines.markSeen': ({ runId }) => { routines.markSeen(runId); return OK },
     'routines.markAllSeen': ({ routineId }) => { routines.markAllSeen(routineId); return OK },
+    // 工作流：定义可跨重启保存；运行绑定父会话，阶段通过 agentCalls 执行。
+    'workflows.list': () => workflowService().list(),
+    'workflows.save': ({ id, ...fields }) => workflowService().save(fields, id),
+    'workflows.remove': ({ id }) => { workflowService().remove(id); return OK },
+    'workflows.runs': ({ workflowId, conversationId, limit }) => workflowService().runs({ workflowId: workflowId ?? null, conversationId: conversationId ?? null, limit }),
+    'workflows.start': ({ workflowId, conversationId, inputs }) => workflowService().start(workflowId, conversationId, inputs),
+    'workflows.approve': ({ runId, stageId, decision, note }) => workflowService().approve(runId, stageId, decision, note),
+    'workflows.retry': ({ runId, stageId }) => workflowService().retry(runId, stageId),
+    'workflows.resume': ({ runId }) => workflowService().resume(runId),
+    'workflows.cancelStage': ({ runId, stageId }) => workflowService().cancelStage(runId, stageId),
+    'workflows.cancel': ({ runId }) => workflowService().cancel(runId),
     'discussions.list': () => discussions.list(),
     'discussions.get': ({ id }) => discussions.get(id),
     'discussions.create': (fields) => discussions.create(fields),
@@ -1369,6 +1738,10 @@ export function createRpcHandlers(
     'danmaku.generate': (params) => danmakuService().generate(params),
     'danmaku.status': (params) => danmakuService().status(params),
     'danmaku.corpus': (params) => danmakuService().corpus(params),
-    'danmaku.clearCorpus': ({ tone }) => danmakuService().clearCorpus(tone)
+    'danmaku.clearCorpus': ({ tone }) => danmakuService().clearCorpus(tone),
+    // 行级归属：读取只返回持久记录，内容是否被人工改过由客户端拿当前行哈希判断；
+    // 记录时来源 Agent 取自会话本身，客户端不必也不能伪造。
+    'attribution.read': ({ conversationId, path }) => ({ lines: attribution().read(conversationId, path) }),
+    'attribution.record': ({ conversationId, path, stageId, lines }) => attribution().record(conversationId, path, stageId, conversations.get(conversationId).agent, lines)
   }
 }

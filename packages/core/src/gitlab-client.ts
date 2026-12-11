@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import type { PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview } from '@antumi/protocol'
+import type { PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview, PullRequestReviewCapabilities, PullRequestReviewFile, PullRequestReviewThread, PullRequestReviewThreadComment } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
-import { HostError, isoTime as at, readTail, type CreatePullFields, type HostPull, type PullRequestHost } from './pull-request-host'
+import { HostError, isoTime as at, readTail, type CreatePullFields, type HostPull, type HostReviewFiles, type HostReviewSubmission, type HostReviewThreads, type PullRequestHost } from './pull-request-host'
+import { capReviewFiles, MAX_REVIEW_LINES, reviewHunksFromPatch } from './pull-request-review-files'
 import type { GitLabRemotes, RemoteLocation } from './pull-request-remote'
 import type { SourceService } from './source-service'
 
@@ -63,7 +64,9 @@ const MergeRequest = z.object({
   merge_status: z.string().nullable().optional(),
   merged_at: z.string().nullable().optional(),
   updated_at: z.string(),
-  head_pipeline: z.object({ id: z.number() }).nullable().optional().catch(null)
+  head_pipeline: z.object({ id: z.number() }).nullable().optional().catch(null),
+  // The commits a diff position is placed against. Absent before GitLab computes the diff.
+  diff_refs: z.object({ base_sha: z.string(), head_sha: z.string(), start_sha: z.string() }).nullable().optional().catch(null)
 })
 const Job = z.object({
   id: z.number(),
@@ -88,6 +91,14 @@ const Note = z.object({
   position: z.object({ new_path: z.string().nullable().optional(), old_path: z.string().nullable().optional(), new_line: z.number().nullable().optional(), old_line: z.number().nullable().optional() }).nullable().optional().catch(null)
 })
 const Discussion = z.object({ id: z.string(), notes: z.array(Note.nullable().catch(null)).catch([]) })
+const DiffFile = z.object({
+  old_path: z.string(),
+  new_path: z.string(),
+  new_file: z.boolean().optional(),
+  deleted_file: z.boolean().optional(),
+  renamed_file: z.boolean().optional(),
+  diff: z.string()
+})
 type DiscussionNote = z.infer<typeof Note>
 
 // GitLab's error body: `message` as a sentence, a list, or fields with their lists; or `error`.
@@ -338,6 +349,116 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
     return (await this.discussions(repo, number)).flatMap((discussion) => discussion.notes.flatMap((note) => (note && !note.system ? [commentOf(note, page)] : [])))
   }
 
+  reviewCapabilities(): PullRequestReviewCapabilities {
+    // GitLab has comment and approve here. Asking for changes needs a newer GraphQL flow (a
+    // reviewer state change) that this client does not implement, so it is deliberately absent.
+    return { reply: true, resolve: true, inlineComment: true, submitReview: true, verdicts: ['comment', 'approve'], rangeComment: false }
+  }
+
+  // Every discussion as a thread, with the discussion id reply and resolve take. A thread anchors
+  // on its first positioned note; GitLab marks only diff threads resolvable.
+  async reviewThreads(repo: PullRequestRepo, number: number): Promise<HostReviewThreads> {
+    const page = `${originOf(repo)}/${repo.owner}/${repo.name}/-/merge_requests/${number}`
+    const threads: PullRequestReviewThread[] = (await this.discussions(repo, number)).flatMap((discussion) => {
+      const notes = discussion.notes.filter((note): note is DiscussionNote => note !== null && !note.system)
+      if (notes.length === 0) return []
+      const anchored = notes.find((note) => note.position)
+      const position = anchored?.position ?? null
+      const path = position ? position.new_path ?? position.old_path ?? null : null
+      const side = position?.new_line !== null && position?.new_line !== undefined ? 'new' : 'old'
+      const line = side === 'new' ? position?.new_line ?? position?.old_line ?? null : position?.old_line ?? position?.new_line ?? null
+      const resolvable = notes.filter((note) => note.resolvable)
+      const comments: PullRequestReviewThreadComment[] = notes.map((note) => ({
+        id: `note:${note.id}`,
+        author: note.author?.username ?? '',
+        body: (note.body ?? '').slice(0, 20_000),
+        url: `${page}#note_${note.id}`,
+        createdAt: at(note.created_at) ?? 0
+      }))
+      return [{
+        id: discussion.id,
+        path,
+        line: line ?? null,
+        side,
+        resolved: resolvable.length > 0 ? resolvable.every((note) => note.resolved === true) : null,
+        canResolve: resolvable.length > 0,
+        comments
+      }]
+    })
+    return { threads }
+  }
+
+  // The latest diff's files, with hunks whose line numbers are the ones a position takes.
+  async reviewFiles(repo: PullRequestRepo, number: number): Promise<HostReviewFiles> {
+    const files = await this.pages(repo, `/projects/${projectId(repo)}/merge_requests/${number}/diffs`, DiffFile)
+    const budget = { lines: MAX_REVIEW_LINES }
+    const mapped: PullRequestReviewFile[] = files.map((file) => ({
+      path: file.new_path,
+      oldPath: file.old_path === file.new_path ? null : file.old_path,
+      additions: 0,
+      deletions: 0,
+      hunks: reviewHunksFromPatch(file.diff, budget)
+    }))
+    // GitLab does not count additions and deletions on the diff entry; count what the hunks hold.
+    for (const file of mapped) {
+      file.additions = file.hunks.reduce((total, hunk) => total + hunk.lines.filter((line) => line.kind === 'addition').length, 0)
+      file.deletions = file.hunks.reduce((total, hunk) => total + hunk.lines.filter((line) => line.kind === 'deletion').length, 0)
+    }
+    const capped = capReviewFiles(mapped)
+    return { files: capped.files, ...(capped.truncated ? { truncated: true } : {}) }
+  }
+
+  async replyToThread(repo: PullRequestRepo, number: number, threadId: string, body: string): Promise<void> {
+    await this.call(repo, 'POST', `/projects/${projectId(repo)}/merge_requests/${number}/discussions/${encodeURIComponent(threadId)}/notes`, { body })
+    this.forgetDiscussions(repo, number)
+  }
+
+  async resolveThread(repo: PullRequestRepo, number: number, threadId: string, resolved: boolean): Promise<void> {
+    await this.call(repo, 'PUT', `/projects/${projectId(repo)}/merge_requests/${number}/discussions/${encodeURIComponent(threadId)}`, { resolved })
+    this.forgetDiscussions(repo, number)
+  }
+
+  // GitLab has no pending review: inline comments, the summary note and an approval are separate
+  // requests. Comments and the summary go before the approval so a half-sent review never approves;
+  // a failure part-way leaves the requests already accepted on GitLab, which the client says.
+  async submitReview(repo: PullRequestRepo, number: number, review: HostReviewSubmission): Promise<void> {
+    if (review.verdict === 'request-changes') {
+      throw new HostError('request-failed', 'GitLab 不能在 Antumi 里请求修改，请到 GitLab 的合并请求页面操作。')
+    }
+    const mergeRequest = `/projects/${projectId(repo)}/merge_requests/${number}`
+    const data = MergeRequest.parse(await this.call(repo, 'GET', mergeRequest))
+    if (data.sha && data.sha !== review.expectedHeadSha) {
+      throw new HostError('request-failed', `合并请求当前 head 是 ${data.sha.slice(0, 10)}，不是提交评论时的 ${review.expectedHeadSha.slice(0, 10)}。请刷新后再提交。`)
+    }
+    if (review.comments.length > 0) {
+      const refs = data.diff_refs
+      if (!refs) throw new HostError('request-failed', '读不到 GitLab 的 diff 基准提交，无法放置行内评论；请刷新后再试。')
+      for (const comment of review.comments) {
+        await this.call(repo, 'POST', `${mergeRequest}/discussions`, {
+          body: comment.body,
+          position: {
+            base_sha: refs.base_sha,
+            head_sha: refs.head_sha,
+            start_sha: refs.start_sha,
+            position_type: 'text',
+            old_path: comment.oldPath ?? comment.path,
+            new_path: comment.path,
+            ...(comment.side === 'old'
+              ? { old_line: comment.line }
+              : { new_line: comment.line, ...(comment.oldLine ? { old_line: comment.oldLine } : {}) })
+          }
+        })
+      }
+      // A failure later still leaves these comments on GitLab; a reload must show them.
+      this.forgetDiscussions(repo, number)
+    }
+    if (review.body.trim().length > 0) {
+      await this.call(repo, 'POST', `${mergeRequest}/notes`, { body: review.body })
+      this.forgetDiscussions(repo, number)
+    }
+    if (review.verdict === 'approve') await this.call(repo, 'POST', `${mergeRequest}/approve`, { sha: review.expectedHeadSha })
+  }
+
   // The end of a CI job's log. GitLab may answer with a redirect to where it archived the log: that
   // one is followed by hand, over https or to the instance itself, and without the token.
   async jobLogTail(repo: PullRequestRepo, jobId: string, lines = LOG_LINES): Promise<string | null> {
@@ -363,11 +484,30 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
     }
   }
 
+  // Retries each failed CI job the checks name. A bridge (trigger) or another check kind has no
+  // job core can restart here, and is left on GitLab.
+  async rerunChecks(repo: PullRequestRepo, _number: number, checks: readonly PullRequestCheck[]): Promise<number> {
+    const jobs = new Set<string>()
+    for (const check of checks) {
+      if (check.state !== 'failure') continue
+      const match = /^job:(\d{1,20})$/.exec(check.id)
+      if (match?.[1]) jobs.add(match[1])
+    }
+    if (jobs.size === 0) return 0
+    await Promise.all([...jobs].map((job) =>
+      this.call(repo, 'POST', `/projects/${projectId(repo)}/jobs/${job}/retry`)))
+    return jobs.size
+  }
+
   // Merges only while the head is still `sha` (GitLab refuses with 409 when it moved), squashing or
   // not; the source branch stays, as the worktree holds it.
   async merge(repo: PullRequestRepo, number: number, method: PullRequestMergeMethod, sha: string): Promise<void> {
     if (method === 'rebase') throw new HostError('request-failed', 'GitLab 的合并请求不能单独选择变基合并，请用 Squash 或合并提交。')
     await this.call(repo, 'PUT', `/projects/${projectId(repo)}/merge_requests/${number}/merge`, { sha, squash: method === 'squash', should_remove_source_branch: false })
+  }
+
+  private forgetDiscussions(repo: PullRequestRepo, number: number): void {
+    this.discussionsCache.delete(`${repoKey(repo)}#${number}`)
   }
 
   // Both reviews and comments read the threads; one fetch serves a refresh.

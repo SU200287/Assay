@@ -14,28 +14,50 @@ const UpdateInput = z.looseObject({ taskId: z.union([z.string(), z.number()]).tr
 const Result = z.looseObject({ task: Task.optional().catch(undefined), tasks: z.array(z.unknown()).optional().catch(undefined) })
 const Todos = z.looseObject({ todos: z.array(z.looseObject({ content: z.string(), status: Status, activeForm: Text })).catch([]) })
 
-type Entry = { content: string; status: ChatTodo['status']; activeForm: string | null }
+type Entry = {
+  content: string
+  status: ChatTodo['status']
+  activeForm: string | null
+  // The turn that created or explicitly touched this task. A later turn's TaskList restates old
+  // tasks without making them that turn's steps.
+  turn: string | null
+}
 
 export class ClaudeTasks {
   private readonly entries = new Map<string, Entry>()
   // Calls whose result has not come back, by tool use id, with what they asked for.
-  private readonly calls = new Map<string, { name: string; input: unknown }>()
+  private readonly calls = new Map<string, { name: string; input: unknown; turn: string | null }>()
 
-  call(name: string, toolUseId: string, input: unknown): void {
+  call(name: string, toolUseId: string, input: unknown, turn: string | null): void {
     if (name === 'TodoWrite') {
+      // TodoWrite replaces the whole list. A step the agent restates from an earlier turn is still
+      // that turn's step, not one of this turn's; otherwise a later message would show the previous
+      // message's finished checklist as its own.
+      const carried = new Map<string, Entry[]>()
+      for (const entry of this.entries.values()) {
+        const matches = carried.get(entry.content)
+        if (matches) matches.push(entry)
+        else carried.set(entry.content, [entry])
+      }
       this.entries.clear()
       Todos.parse(input).todos.forEach((todo, index) =>
-        this.entries.set(String(index), { content: todo.content, status: todo.status, activeForm: todo.activeForm ?? null })
+        this.entries.set(String(index), {
+          content: todo.content,
+          status: todo.status,
+          activeForm: todo.activeForm ?? null,
+          turn: carried.get(todo.content)?.shift()?.turn ?? turn
+        })
       )
       return
     }
-    this.calls.set(toolUseId, { name, input })
+    this.calls.set(toolUseId, { name, input, turn })
   }
 
-  result(toolUseId: string, result: unknown): void {
+  result(toolUseId: string, result: unknown, turn: string | null): void {
     const call = this.calls.get(toolUseId)
     if (!call) return
     this.calls.delete(toolUseId)
+    if (call.turn !== turn) turn = call.turn
     const parsed = Result.safeParse(result)
     const data = parsed.success ? parsed.data : {}
     if (data.tasks) {
@@ -49,7 +71,9 @@ export class ClaudeTasks {
         this.entries.set(task.data.id, {
           content: task.data.subject ?? before?.content ?? task.data.id,
           status: task.data.status ?? before?.status ?? 'pending',
-          activeForm: task.data.activeForm ?? before?.activeForm ?? null
+          activeForm: task.data.activeForm ?? before?.activeForm ?? null,
+          // A listing in a new turn does not make old tasks that turn's steps.
+          turn: before?.turn ?? turn
         })
       }
       return
@@ -60,7 +84,8 @@ export class ClaudeTasks {
       this.entries.set(id, {
         content: data.task?.subject ?? input.subject ?? id,
         status: data.task?.status ?? 'pending',
-        activeForm: input.activeForm ?? data.task?.activeForm ?? null
+        activeForm: input.activeForm ?? data.task?.activeForm ?? null,
+        turn
       })
       return
     }
@@ -72,12 +97,15 @@ export class ClaudeTasks {
       this.entries.set(id, {
         content: input.subject ?? before?.content ?? id,
         status: input.status ?? before?.status ?? 'pending',
-        activeForm: input.activeForm ?? before?.activeForm ?? null
+        activeForm: input.activeForm ?? before?.activeForm ?? null,
+        turn
       })
     }
   }
 
-  list(): ChatTodo[] {
-    return [...this.entries.values()].map((entry) => ({ ...entry }))
+  list(turn: string | null = null): ChatTodo[] {
+    return [...this.entries.values()]
+      .filter((entry) => entry.turn === turn)
+      .map(({ turn: _turn, ...entry }) => ({ ...entry }))
   }
 }

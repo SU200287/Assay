@@ -17,7 +17,8 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, surface, w
   managed_workspace AS managedWorkspace, session_id AS sessionId, created_at AS createdAt,
   updated_at AS updatedAt, ${lastEnded('exit_code')} AS lastExitCode, ${lastEnded('ended_at')} AS lastExitAt,
   (SELECT plan_only FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS planOnly,
-  task_id AS taskId, pinned_at AS pinnedAt, archived_at AS archivedAt, routine_id AS routineId, forked_from_id AS forkedFromId,
+  task_id AS taskId, pinned_at AS pinnedAt, archived_at AS archivedAt, settled_at AS settledAt,
+  snoozed_until AS snoozedUntil, auto_settle_disabled AS autoSettleDisabled, routine_id AS routineId, forked_from_id AS forkedFromId,
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, read_only_by_instruction AS readOnlyByInstruction, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
   model_provider AS modelProvider, auto_investigation_id AS autoInvestigationId, channel,
@@ -72,6 +73,7 @@ function conversation(row: Record<string, unknown>): Conversation {
   return Conversation.parse({ ...rest, context: parsedJson(row.context, ChatContextUse), profile: parsedJson(row.profile, AgentProfile), source: source(row.source), channel: parsedJson(row.channel, ConversationChannel), projectPaths: JSON.parse(String(row.projectPaths)),
     projectGroupPath: row.projectGroupPath ?? undefined, referencePaths: Array.isArray(references) && references.length ? references : undefined,
     titleLocked: Boolean(row.titleLocked), managedWorkspace: Boolean(row.managedWorkspace), planOnly: Boolean(row.planOnly), workspaceReadOnly: Boolean(row.workspaceReadOnly), readOnlyByInstruction: Boolean(row.readOnlyByInstruction),
+    autoSettleDisabled: Boolean(row.autoSettleDisabled),
     lastExit: lastExitAt === null ? null : { code: lastExitCode, at: lastExitAt } })
 }
 // An unreadable route is kept as an unknown provider's rather than as the agent's own account, so
@@ -93,13 +95,19 @@ export class ConversationStore {
 
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
-    // Older databases predate the terminal surface; default them to chat.
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+    // Columns added after TaskStore created the table. Each ALTER keeps every existing row: a
+    // missing lifecycle value reads as the default (not settled, awake, auto-settle on).
     try {
       const columns = this.db.prepare('PRAGMA table_info(conversations)').all() as Array<{ name?: unknown }>
-      if (!columns.some((column) => column.name === 'surface')) {
-        this.db.exec("ALTER TABLE conversations ADD COLUMN surface TEXT NOT NULL DEFAULT 'chat'")
+      const present = new Set(columns.map((column) => String(column.name)))
+      const add = (name: string, sql: string) => {
+        if (!present.has(name)) this.db.exec(sql)
       }
+      add('surface', "ALTER TABLE conversations ADD COLUMN surface TEXT NOT NULL DEFAULT 'chat'")
+      add('settled_at', 'ALTER TABLE conversations ADD COLUMN settled_at INTEGER')
+      add('snoozed_until', 'ALTER TABLE conversations ADD COLUMN snoozed_until INTEGER')
+      add('auto_settle_disabled', 'ALTER TABLE conversations ADD COLUMN auto_settle_disabled INTEGER NOT NULL DEFAULT 0')
     } catch {
       // The table is created by TaskStore's migrations; leave a database that lacks it alone.
     }
@@ -317,12 +325,50 @@ export class ConversationStore {
     return this.get(id)!
   }
 
+  // Settling takes it out of the working list and clears the pin and any snooze. updated_at is
+  // left alone: triage is not activity and must not reorder the list.
+  settle(id: string): Conversation {
+    this.db.prepare('UPDATE conversations SET settled_at = ?, pinned_at = NULL, snoozed_until = NULL WHERE id = ?').run(this.now(), id)
+    return this.get(id)!
+  }
+
+  unsettle(id: string): Conversation {
+    this.db.prepare('UPDATE conversations SET settled_at = NULL WHERE id = ?').run(id)
+    return this.get(id)!
+  }
+
+  // Snoozing hides it from the working list until then; it is not settled at the same time.
+  snooze(id: string, until: number): Conversation {
+    this.db.prepare('UPDATE conversations SET snoozed_until = ?, settled_at = NULL WHERE id = ?').run(until, id)
+    return this.get(id)!
+  }
+
+  wake(id: string): Conversation {
+    this.db.prepare('UPDATE conversations SET snoozed_until = NULL WHERE id = ?').run(id)
+    return this.get(id)!
+  }
+
+  // A message or a continue brings it back from either settled or snoozed.
+  activate(id: string): Conversation {
+    this.db.prepare('UPDATE conversations SET settled_at = NULL, snoozed_until = NULL WHERE id = ?').run(id)
+    return this.get(id)!
+  }
+
+  setAutoSettleDisabled(id: string, disabled: boolean): Conversation {
+    this.db.prepare('UPDATE conversations SET auto_settle_disabled = ? WHERE id = ?').run(Number(disabled), id)
+    return this.get(id)!
+  }
+
   // Free conversations nobody has touched since `before`, neither by activity nor by taking them out
   // of the archive: not pinned, and not a task's, a group chat's, a squad's or a helper.
+  // Lifecycle exclusions: an agent still running (a session of its own), a snooze that has not
+  // ended, and one whose user turned auto-settle off. A pull request belongs to a task, and a
+  // task's chat is already out of this sweep.
   idleSince(before: number): string[] {
     return this.db.prepare(`SELECT id FROM conversations WHERE archived_at IS NULL AND pinned_at IS NULL
       AND task_id IS NULL AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND parent_conversation_id IS NULL AND channel IS NULL
-      AND MAX(updated_at, COALESCE(restored_at, 0)) < ? ORDER BY updated_at`).all(before).map((row) => String(row.id))
+      AND session_id IS NULL AND auto_settle_disabled = 0 AND (snoozed_until IS NULL OR snoozed_until <= ?)
+      AND MAX(updated_at, COALESCE(restored_at, 0)) < ? ORDER BY updated_at`).all(this.now(), before).map((row) => String(row.id))
   }
 
   chatOptions(id: string): ChatOptions {
@@ -491,8 +537,52 @@ export class ConversationStore {
   searchMessages(query: string, includeTasks: boolean, includeDelegates: boolean): Array<{ conversationId: string; text: string; stageId: string; eventKey: string }> {
     return this.db.prepare(`SELECT conversation_id AS conversationId, text, stage_id AS stageId, event_key AS eventKey, MAX(sequence) AS sequence
       FROM conversation_messages WHERE instr(lower(text), lower(?)) > 0
-      AND conversation_id IN (SELECT id FROM conversations WHERE (task_id IS NULL OR ?) AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND (parent_conversation_id IS NULL OR ?) AND channel IS NULL) GROUP BY conversation_id`)
+      AND conversation_id IN (SELECT id FROM conversations WHERE (task_id IS NULL OR ?) AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND (parent_conversation_id IS NULL OR ?) AND channel IS NULL) GROUP BY conversation_id ORDER BY MAX(sequence) DESC LIMIT 200`)
       .all(query, includeTasks ? 1 : 0, includeDelegates ? 1 : 0).map((row) => ({ conversationId: String(row.conversationId), text: String(row.text), stageId: String(row.stageId), eventKey: String(row.eventKey) }))
+  }
+
+  // Newest matching messages across visible conversations, a bounded window at a time. Sequence is
+  // the keyset cursor: pass the oldest examined row back as `before` to go on older. This is the
+  // scan-bounded alternative to FTS5, which Node's built-in SQLite does not ship.
+  searchMessagesPage(query: string, options: { includeTasks?: boolean; includeDelegates?: boolean; before?: number; limit?: number }): {
+    rows: Array<{ sequence: number; conversationId: string; stageId: string; role: string; text: string; eventKey: string; createdAt: number }>
+    nextCursor: number | null
+    truncated: boolean
+  } {
+    const needle = query.trim().toLowerCase()
+    if (!needle) return { rows: [], nextCursor: null, truncated: false }
+    const page = Math.max(1, Math.min(options.limit ?? 50, 50))
+    const window = 2000
+    const maxScanned = 20_000
+    let cursor = options.before ?? Number.MAX_SAFE_INTEGER
+    let scanned = 0
+    const rows: Array<{ sequence: number; conversationId: string; stageId: string; role: string; text: string; eventKey: string; createdAt: number }> = []
+    for (;;) {
+      const batch = this.db.prepare(`SELECT sequence, conversation_id AS conversationId, stage_id AS stageId, role, text, event_key AS eventKey, created_at AS createdAt
+        FROM conversation_messages WHERE sequence < ?
+        AND conversation_id IN (SELECT id FROM conversations WHERE (task_id IS NULL OR ?) AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND (parent_conversation_id IS NULL OR ?) AND channel IS NULL)
+        ORDER BY sequence DESC LIMIT ?`)
+        .all(cursor, options.includeTasks ? 1 : 0, options.includeDelegates ? 1 : 0, window)
+      if (!batch.length) return { rows, nextCursor: null, truncated: false }
+      for (const raw of batch) {
+        const row = {
+          sequence: Number(raw.sequence),
+          conversationId: String(raw.conversationId),
+          stageId: String(raw.stageId),
+          role: String(raw.role),
+          text: String(raw.text),
+          eventKey: String(raw.eventKey),
+          createdAt: Number(raw.createdAt)
+        }
+        scanned += 1
+        cursor = row.sequence
+        if (!row.text.toLowerCase().includes(needle)) continue
+        rows.push(row)
+        if (rows.length >= page) return { rows, nextCursor: cursor, truncated: false }
+      }
+      if (batch.length < window) return { rows, nextCursor: null, truncated: false }
+      if (scanned >= maxScanned) return { rows, nextCursor: cursor, truncated: true }
+    }
   }
 
   hasProviderMessages(conversationId: string, providerSessionId: string): boolean {

@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import type { AppEnvironment, ListeningPort, PortList, ProjectConfig, ProjectConfigInfo, Terminal, TerminalOutput } from '@antumi/protocol'
 import { AppEnvironmentService } from './app-environment-service'
@@ -57,12 +58,14 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve }
 }
 
-function harness() {
+function harness(realProbe = false) {
   const emitted: AppEnvironment[] = []
   const runs: { conversationId: string; cwd: string; command: string; title: string | undefined }[] = []
   const stops: { conversationId: string; terminalId: string; close: boolean }[] = []
   const portResults: (PortList | Promise<PortList>)[] = []
   const reads = new Map<string, () => Promise<TerminalOutput>>()
+  const probes: string[] = []
+  let reachable = true
   let config: ProjectConfigInfo | null = configured()
   let listed: Terminal[] = []
   let runTerminal: () => Terminal | Promise<Terminal> = () => terminal()
@@ -87,6 +90,12 @@ function harness() {
       }
     },
     configs: { info: async () => config },
+    ...(realProbe ? {} : {
+      probe: async (url: string) => {
+        probes.push(url)
+        return reachable
+      }
+    }),
     now: () => (clock += 1000),
     emit: (environment) => emitted.push(environment)
   })
@@ -96,6 +105,8 @@ function harness() {
     emitted,
     runs,
     stops,
+    probes,
+    setReachable: (value: boolean) => { reachable = value },
     setConfig: (info: ProjectConfigInfo | null) => { config = info },
     setTerminals: (terminals: Terminal[]) => { listed = terminals },
     setRead: (id: string, read: () => Promise<TerminalOutput>) => { reads.set(id, read) },
@@ -142,6 +153,8 @@ describe('AppEnvironmentService start', () => {
     missing.setConfig(null)
     await expect(missing.service.start(CONVERSATION, PROJECT)).rejects.toMatchObject({ reason: 'project-run-not-configured' })
     expect(missing.runs).toHaveLength(0)
+    // 失败也要让界面收到环境，才有「编辑配置」入口。
+    expect(missing.emitted.at(-1)).toMatchObject({ status: 'failed', lastError: expect.stringContaining('project.json') })
 
     const noDev = harness()
     noDev.setConfig(configured({}))
@@ -152,6 +165,75 @@ describe('AppEnvironmentService start', () => {
     untrusted.setConfig(configured({ dev: DEV }, false))
     await expect(untrusted.service.start(CONVERSATION, PROJECT)).rejects.toMatchObject({ reason: 'project-config-untrusted' })
     expect(untrusted.runs).toHaveLength(0)
+  })
+
+  it('takes an already running external page without starting a terminal', async () => {
+    const env = harness()
+    env.setConfig(configured({ url: 'http://mes.local/Report' }))
+
+    const started = await env.service.start(CONVERSATION, PROJECT)
+
+    expect(started).toMatchObject({ status: 'running', url: 'http://mes.local/Report', external: true, command: '', terminalId: null })
+    expect(env.runs).toHaveLength(0)
+    expect(env.probes).toEqual(['http://mes.local/Report'])
+    expect(env.emitted.at(-1)).toMatchObject({ status: 'running', external: true })
+  })
+
+  it('probes an external page with a real request, taking any HTTP answer as running', async () => {
+    const server = createServer((_request, response) => {
+      response.statusCode = 401
+      response.end('login required')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('no port')
+    try {
+      const env = harness(true)
+      env.setConfig(configured({ url: `http://127.0.0.1:${address.port}/Report` }))
+
+      const started = await env.service.start(CONVERSATION, PROJECT)
+
+      expect(started).toMatchObject({ status: 'running', external: true, port: address.port })
+      expect(env.runs).toHaveLength(0)
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+    }
+  })
+
+  it('reports an external page that does not answer, keeping the config entry visible', async () => {
+    const env = harness()
+    env.setConfig(configured({ url: URL }))
+    env.setReachable(false)
+
+    const started = await env.service.start(CONVERSATION, PROJECT)
+
+    expect(started.status).toBe('failed')
+    expect(started.external).toBe(true)
+    expect(started.lastError).toContain(URL)
+    expect(env.runs).toHaveLength(0)
+    expect(env.service.get(CONVERSATION)?.status).toBe('failed')
+  })
+
+  it('refuses an external url template that needs a dev command, and leaves a failed environment', async () => {
+    const env = harness()
+    env.setConfig(configured({ url: TEMPLATE }))
+
+    await expect(env.service.start(CONVERSATION, PROJECT)).rejects.toMatchObject({ reason: 'project-run-not-configured' })
+
+    expect(env.runs).toHaveLength(0)
+    expect(env.service.get(CONVERSATION)).toMatchObject({ status: 'failed' })
+  })
+
+  it('stopping an external page closes only the record', async () => {
+    const env = harness()
+    env.setConfig(configured({ url: URL }))
+    await env.service.start(CONVERSATION, PROJECT)
+
+    const stopped = await env.service.stop(CONVERSATION)
+
+    expect(stopped.status).toBe('stopped')
+    expect(stopped.url).toBeNull()
+    expect(env.stops).toHaveLength(0)
   })
 
   it('returns the same pending environment and starts only one terminal for concurrent starts', async () => {

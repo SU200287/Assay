@@ -30,6 +30,8 @@ import { ChannelTaskReports } from './channel-task-reports'
 import { ChannelTaskCards, reworkMessage } from './channel-task-cards'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentProfileService, readyAgents } from './agent-profile-service'
+import { WorkflowService } from './workflow-service'
+import { fakeWorkflowAgents } from './workflow-fake-agents'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryNotes } from './agent-memory-note'
@@ -55,6 +57,7 @@ import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
 import { ProjectStar } from './project-star'
 import { PullRequestStore } from './pull-request-store'
+import { PullRequestAutomationStore } from './pull-request-automation'
 import type { PullRequestService } from './pull-request-service'
 import { PetLibrary } from './pet-library'
 import { DanmakuCorpusStore } from './danmaku-corpus'
@@ -68,6 +71,8 @@ import { startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
+import { TfsService } from './tfs-service'
+import { TfsSettingsStore } from './tfs-settings'
 import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
@@ -101,6 +106,8 @@ import { WorktreeService } from './worktree-service'
 import { WorktreeRoots } from './worktree-roots'
 import { AwakeConfigStore } from './awake-config'
 import { ComputerAwakeService } from './computer-awake-service'
+import { ComputerUseAudit } from './computer-use-audit'
+import { ComputerUseSettings } from './computer-use-settings'
 import { ChatSettingsStore } from './chat-settings'
 import { WorktreeAutoClean } from './worktree-auto-clean'
 import { ConversationAutoArchive } from './conversation-auto-archive'
@@ -142,6 +149,8 @@ const store = new TaskStore(paths.database)
 const projects = new ProjectRegistry(paths.database)
 const gitFavorites = new GitFavoriteStore(paths.database)
 const pullRequestStore = new PullRequestStore(paths.database)
+// The switches and audit of automatic merges and failed-check handoffs; off until the user sets them.
+const pullRequestAutomation = new PullRequestAutomationStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
 const conversationsStore = new ConversationStore(paths.database)
 const runs = new AgentRunStore(paths.database)
@@ -183,10 +192,10 @@ let awake: ComputerAwakeService | null = null
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
-const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) => {
+const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string, sequence?: number) => {
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
-    connection.notify('conversations.chatItems', { conversationId, items, ...(replaceStage ? { replaceStage } : {}) })
+    connection.notify('conversations.chatItems', { conversationId, items, ...(replaceStage ? { replaceStage } : {}), ...(sequence !== undefined ? { sequence } : {}) })
   }
 }
 
@@ -282,7 +291,7 @@ const conversations = new ConversationService(
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && agentResultCallIds(item).length > 0)) delegationDelivery?.tick()
-      notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
+      notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)), undefined, event.sequence)
     } else if (event.type === 'importedItems') {
       // Historical turns update open views without counting as new work or triggering automation.
       notifyChatItems(event.conversationId, event.items, event.replaceStage)
@@ -301,7 +310,7 @@ const conversations = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history or to-dos off holds from the next start.
-  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos }),
+  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos, computer: chatSettings.current().computerUse }),
   worktreeRoots,
   wire
 )
@@ -385,6 +394,18 @@ const attachmentSweeper = new AttachmentSweeper({
 })
 conversations.useAttachmentSweeper(attachmentSweeper)
 service.useAttachmentSweeper(attachmentSweeper)
+
+// TFVC：任务在现有映射目录里就地运行，同一项目同一时间只允许一个任务或会话；不同项目并行。
+// tf.exe 默认从 PATH / vswhere 找，ANTUMI_TF_PATH 可覆盖。TFS 只在 Windows 上提供。
+const tfs = process.platform === 'win32'
+  ? new TfsService(new TfsSettingsStore(paths.database), service, conversations, (project) => server?.broadcast('tfs.changed', { project }), {
+      tfPath: process.env.ANTUMI_TF_PATH
+    })
+  : undefined
+if (tfs) {
+  service.setTfsGuard((taskId, dirs) => tfs.guardTask(taskId, dirs))
+  conversations.setTfsGuard((id, dirs) => tfs.guardConversation(id, dirs))
+}
 
 const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
@@ -721,6 +742,18 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   disabled: () => chatSettings.current().disabledAgents,
   usage: () => standingUsage.list()
 })
+// 多阶段工作流：定义与运行都在 antumi.db；执行复用 profiles 的 dispatch/cancel，
+// 因此权限与队列规则不变。每次运行落库都广播，客户端无需轮询即可更新阶段状态。
+// ANTUMI_WORKFLOW_FAKE_AGENTS=1 只用于端到端验收，让本地 core 不产生真实 Agent 调用。
+const workflowAgents = process.env.ANTUMI_WORKFLOW_FAKE_AGENTS === '1'
+  ? fakeWorkflowAgents({ completeAfterMs: Number(process.env.ANTUMI_WORKFLOW_FAKE_AGENT_DELAY_MS ?? 1500) })
+  : profiles
+const workflows = new WorkflowService({
+  file: paths.database,
+  agents: workflowAgents,
+  conversation: (id) => { conversations.get(id) },
+  emit: (run) => server?.broadcast('workflows.changed', { run })
+})
 // What each saved agent remembers. A write waits for the user where nobody watched, the work came
 // from outside, or a page of the built-in browser reached the agent: served to it, to whoever it
 // answers to, or to whoever reports back to it, as the browser says the moment it serves one.
@@ -921,6 +954,11 @@ const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broa
 awake = new ComputerAwakeService(daemon, new AwakeConfigStore(paths.awakeConfig), (status) =>
   server?.broadcast('system.awakeChanged', { status })
 )
+// 桌面控制的操作审计与显示器范围；都是本机私有文件，重启后保留。
+const computerAudit = new ComputerUseAudit(path.join(paths.home, 'computer-use-audit.json'))
+await computerAudit.load()
+const computerUseSettings = new ComputerUseSettings(path.join(paths.home, 'computer-use-settings.json'))
+await computerUseSettings.load()
 const announcements = new ResetAnnouncements(
   () => chatSettings.current().resetAnnouncements,
   (agent, resets) => usage.setGlobalResets(agent, resets)
@@ -1322,7 +1360,18 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments)
+    {
+      store: pullRequestStore,
+      automation: pullRequestAutomation,
+      changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })),
+      // Automation for a link on a host a client does not read is kept out of what it is sent.
+      automationChanged: (taskId, states) => server?.connections.forEach((connection) => {
+        const readable = new Set(linksFor(connection, pullRequestStore.list(taskId)).map((link) => link.repoPath))
+        const visible = states.filter((state) => readable.has(state.repoPath))
+        if (visible.length > 0) connection.notify('pullRequests.automationChanged', { taskId, states: visible })
+      }),
+      ready: (service) => { pullRequests.current = service }
+    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 channels.start()
@@ -1388,6 +1437,8 @@ async function shutdown(): Promise<void> {
   worktreeAutoClean.stop()
   await delegationDelivery?.close()
   await squadCalls?.close()
+  // 先停工作流执行器，避免关闭数据库后仍有轮询写入。
+  workflows.close()
   await profiles.close()
   await squads.close()
   discussions.close()
@@ -1421,6 +1472,7 @@ async function shutdown(): Promise<void> {
   projects.close()
   gitFavorites.close()
   pullRequestStore.close()
+  pullRequestAutomation.close()
   bookmarks.close()
   browserHistory.close()
   memoryStore.close()

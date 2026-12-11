@@ -55,6 +55,12 @@ export class AttachmentUploads {
     return this.store.put(this.take(owner, uploadId))
   }
 
+  // A file with no path on core's machine: the caller writes the committed bytes where the
+  // conversation's agent can read them.
+  async commitFile<T>(owner: UploadOwner, uploadId: string, save: (bytes: Buffer) => Promise<T>): Promise<T> {
+    return save(this.take(owner, uploadId))
+  }
+
   // The upload as a long paste for the conversation's agent: the path it reads it at.
   async commitText(owner: UploadOwner, uploadId: string, conversationId: string): Promise<string> {
     return this.store.putText(conversationId, this.take(owner, uploadId))

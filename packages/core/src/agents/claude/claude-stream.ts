@@ -32,6 +32,8 @@ const REWIND_PREFIX = 'antumi-rewind-'
 const MAX_PATCH = 50_000
 // The API's limit for one image; the store takes twice that.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+// Sent with each normal user turn, not shown in the chat: one step at a time, never a full plan.
+const STEP_NOTE = '［Antumi 执行提示］这个任务如果需要两次以上工具调用，必须用 TaskCreate 记录步骤：开始第一步前先创建第一个步骤并标为 in_progress；完成它之后再创建下一个步骤并标为 in_progress。不要提前一次列完所有步骤；简单问答或只需一次工具调用时可以跳过。'
 // Calls that are Claude Code's own machinery, or that another item already shows: no tool card.
 // A plan kept for later: the tasks it builds on are unfinished, so it is not to be carried out now.
 const PLAN_SAVED = 'The plan is saved to the task for later: the tasks it builds on are not done yet. Do not implement it or revise it now. Reply with one short line and end your turn.'
@@ -465,6 +467,8 @@ export class ClaudeStream implements ChatDriver {
   private optionsSent = 0
   private suggestionPauses = 0
   private suggested: string | null = null
+  // The last turn's outcome, so a CLI exit caused only by its own auxiliary query is not a notice.
+  private lastResultState: 'completed' | 'failed' | 'interrupted' | null = null
 
   constructor(stageId: string, private readonly options: ChatStageOptions) {
     this.items = new ChatItems(stageId)
@@ -572,7 +576,7 @@ export class ClaudeStream implements ChatDriver {
   send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
-    return this.userMessage(text, images)
+    return this.userMessage(text, images, this.options.checklistNudge ?? process.env.ANTUMI_STEP_NUDGE !== '0')
   }
 
   // The CLI takes a user message while a turn runs and works it in after the step under way.
@@ -588,15 +592,18 @@ export class ClaudeStream implements ChatDriver {
 
   // Each message goes with an id of its own, which names the checkpoint Claude takes of the files
   // as it goes; never a ref, which a retry sends again and Claude would drop as a repeat.
-  private userMessage(text: string, images: readonly ChatImageFile[]): ChatOutgoing {
+  private userMessage(text: string, images: readonly ChatImageFile[], nudge = false): ChatOutgoing {
     const logged = { type: 'user', message: { role: 'user', content: text }, uuid: randomUUID() }
-    if (images.length === 0) return { wire: logged, logged }
+    const wireText = nudge ? `${STEP_NOTE}
+
+${text}` : text
+    if (images.length === 0) return { wire: { type: 'user', message: { role: 'user', content: wireText }, uuid: logged.uuid }, logged }
     const blocks = images.map((image) => {
       const bytes = image.read()
       if (bytes.byteLength > MAX_IMAGE_BYTES) throw new Rejection('chat-image-too-large', `Claude takes an image up to ${MAX_IMAGE_BYTES} bytes`)
       return { type: 'image', source: { type: 'base64', media_type: image.mime, data: Buffer.from(bytes).toString('base64') } }
     })
-    const content = text ? [...blocks, { type: 'text', text }] : blocks
+    const content = wireText ? [...blocks, { type: 'text', text: wireText }] : blocks
     return { wire: { type: 'user', message: { role: 'user', content }, uuid: logged.uuid }, logged }
   }
 
@@ -826,9 +833,14 @@ export class ClaudeStream implements ChatDriver {
     if (found) return found
     const parsed = parseClaudeModelId(reported)
     if (parsed.oneMillion) {
+      // Only a row that itself keeps the 1M window may stand for it. A plain row that happens to
+      // resolve to the same API model (opus under a provider mapping every alias to one model) does
+      // not: picking it would drop the window after the first turn.
       const sameOneMillion = rows.find((row) => {
         const model = parseClaudeModelId(row.value)
-        return model.oneMillion && (model.id === parsed.id || row.resolvedModel === parsed.id)
+        const resolved = row.resolvedModel ? parseClaudeModelId(row.resolvedModel) : null
+        return (model.oneMillion && (model.id === parsed.id || row.resolvedModel === parsed.id)) ||
+          (resolved?.oneMillion === true && resolved.id === parsed.id)
       })
       if (sameOneMillion) return sameOneMillion
     }
@@ -925,10 +937,26 @@ export class ClaudeStream implements ChatDriver {
     if (subtype === 'init' && session_id) this.sessionId = session_id
     if (subtype === 'init') unreachableMcp(mcp_servers).forEach((server) => this.items.mcpUnreachable(server.name, at))
     if (subtype === 'init' && model) {
-      // A provider can report the same API id for both context windows.
-      const selected = this.reportedModel ?? this.options.preferred?.model ?? this.catalog.find((row) => row.value === 'default')?.defaultValue
-      const selectedId = selected && this.options.providerModels ? parseClaudeModelId(selected) : null
-      this.reportedModel = selectedId?.oneMillion && selectedId.id === model ? model + '[1m]' : model
+      // Init reports only the API id, which cannot tell aliases apart when several resolve to one
+      // model (a provider's, or the env's own `sonnet` → the same model with a 1M window). Keep the
+      // alias the chat was started on as long as it is that same model.
+      const defaultRow = this.catalog.find((row) => row.value === 'default')
+      const selected = this.reportedModel ?? this.options.preferred?.model ?? defaultRow?.defaultValue ?? defaultRow?.resolvedModel
+      const selectedId = selected ? parseClaudeModelId(selected) : null
+      const reportedId = parseClaudeModelId(model)
+      const rows = this.catalog.filter((row) => row.value !== 'default')
+      const selectedRow = selectedId
+        ? rows.find((row) => row.value === selected || row.value === selectedId.id || row.resolvedModel === selectedId.id)
+        : undefined
+      const selectedResolved = selectedRow?.resolvedModel ? parseClaudeModelId(selectedRow.resolvedModel).id : null
+      const sameModel = selectedId !== null && (
+        selectedId.id === reportedId.id ||
+        selectedId.id === model ||
+        selectedResolved === reportedId.id
+      )
+      // A reported 1M suffix is the CLI's own word and outranks a base alias; anything else keeps
+      // the alias the chat was started with.
+      this.reportedModel = sameModel && selected && (!reportedId.oneMillion || selectedId?.oneMillion) ? selected : model
     }
     // After the first turn, an init with no message before it is the CLI starting a turn of its
     // own: a subagent left working in the background has reported back.
@@ -1031,8 +1059,8 @@ export class ClaudeStream implements ChatDriver {
     const name = block.name ?? 'tool'
     if (HIDDEN_TOOLS.has(name)) {
       this.hiddenCalls.add(id)
-      if (CLAUDE_TASK_TOOLS.has(name) && block.id) this.tasks.call(name, block.id, block.input)
-      if (name === 'TodoWrite') this.state.setTodos(this.tasks.list(), this.turn?.ref ?? null, at)
+      if (CLAUDE_TASK_TOOLS.has(name) && block.id) this.tasks.call(name, block.id, block.input, this.turn?.ref ?? null)
+      if (name === 'TodoWrite') this.state.setTodos(this.tasks.list(this.turn?.ref ?? null), this.turn?.ref ?? null, at)
       return
     }
     const input = Input.parse(block.input ?? {})
@@ -1092,8 +1120,8 @@ export class ClaudeStream implements ChatDriver {
       const id = `t:${block.tool_use_id}`
       if (this.planDrafts.has(id)) continue
       if (this.hiddenCalls.has(id)) {
-        this.tasks.result(block.tool_use_id, parsed.data.tool_use_result)
-        this.state.setTodos(this.tasks.list(), this.turn?.ref ?? null, at)
+        this.tasks.result(block.tool_use_id, parsed.data.tool_use_result, this.turn?.ref ?? null)
+        this.state.setTodos(this.tasks.list(this.turn?.ref ?? null), this.turn?.ref ?? null, at)
         continue
       }
       const previous = this.items.get(id)
@@ -1137,6 +1165,7 @@ export class ClaudeStream implements ChatDriver {
         } : {}),
         output: output ? clip(output) : null,
         diffs: status === 'done' ? resultDiffs(tool.diffs, parsed.data.tool_use_result) : tool.diffs,
+        durationMs: 'at' in tool ? Math.max(0, at - tool.at) : undefined,
         ...(metrics ? { metrics } : {}),
         ...(images?.length ? { images } : {}),
         ...('display' in tool && tool.display ? { display: tool.display } : {})
@@ -1178,6 +1207,8 @@ export class ClaudeStream implements ChatDriver {
     const output = known.kind === 'command' && summary ? clip([tool.output, summary].filter(Boolean).join('\n')) : tool.output
     this.items.put({
       ...tool, status: settled, output,
+      // 后台任务从发起到结束的耗时，与前台工具一样以首次出现的时间为起点。
+      durationMs: Math.max(0, at - tool.at),
       ...(known.kind === 'command' && (status === 'completed' || status === 'failed') ? {
         execution: { status, exitCode: null }
       } : {}),
@@ -1217,6 +1248,7 @@ export class ClaudeStream implements ChatDriver {
     const empty = state === 'completed' && this.turn?.resumed === true && !this.turn.assistant && result.num_turns === 0
     const metering = claudeMetering(frame, this.currentModel()?.resolvedModel ?? this.reportedModel, [...this.modelRequests.values()])
     this.turnMetering = metering && this.options.providerModels ? withoutCost(metering) : metering
+    this.lastResultState = state
     this.endTurn(state, error, result.duration_ms ?? null, at, usage, limit, empty)
   }
 
@@ -1244,7 +1276,12 @@ export class ClaudeStream implements ChatDriver {
     for (const item of this.items.list()) {
       if (newly <= 0) break
       if (item.kind !== 'tool' || !SUBAGENT_TOOLS.has(item.name) || item.status !== 'running') continue
-      this.items.put({ ...item, status: 'done', output: item.output ?? this.subagentText.get(item.id) ?? null }, at)
+      this.items.put({
+        ...item,
+        status: 'done',
+        output: item.output ?? this.subagentText.get(item.id) ?? null,
+        durationMs: Math.max(0, at - item.at)
+      }, at)
       newly--
     }
   }
@@ -1515,10 +1552,19 @@ export class ClaudeStream implements ChatDriver {
     const tail = stderr.trim().split('\n').slice(-20).join('\n')
     if (!this.initialized) {
       this.items.notice('error', `Claude Code 没能以聊天模式启动${tail ? `：\n${tail}` : ''}`, at)
-    } else if (code !== null && code !== 0 && code < 128 && tail) {
+    } else if (code !== null && code !== 0 && code < 128 && tail && !(this.lastResultState === 'completed' && onlyAuxiliaryModelQueryError(tail))) {
       this.items.notice('warning', `Claude Code 异常退出（code ${code}）：\n${tail}`, at)
     }
   }
+}
+
+// Claude Code can exit 1 after a successful turn when its own session-title or SDK query uses a
+// model the custom endpoint does not serve. That query is not the user's turn; do not warn about it.
+function onlyAuxiliaryModelQueryError(stderr: string): boolean {
+  const lines = stderr.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  return lines.length > 0 && lines.every((line) =>
+    /^\[claude-code:unrecognized_model\]\s+.*"query_source":"(?:generate_session_title|sdk)".*$/.test(line)
+  )
 }
 
 // The user's own words in a denial Antumi sent, apart from the wording it adds or uses without them.

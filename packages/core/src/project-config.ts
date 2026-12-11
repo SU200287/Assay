@@ -22,9 +22,19 @@ export function projectConfigHash(config: ProjectConfig): string {
   return createHash('sha256').update(JSON.stringify({ setup: config.setup ?? null, check: config.check ?? null, dev: config.dev ?? null, ready: config.ready ?? null, env: config.env ?? null })).digest('hex')
 }
 
-// Reads `.workbench/project.json` from the project's checkout, falling back to the Antumi file
-// still in an older checkout. A missing file is no config; a broken one refuses, since running a
-// start without the setup it asks for would go unnoticed.
+// Where a project's config lives: the git top level when there is one, else the folder itself.
+// A folder outside git still needs a config: its app may be served by IIS or another external
+// process, and the agent must know the address to open it.
+export async function projectConfigRoot(repoPath: string): Promise<string | null> {
+  const topLevel = await gitTopLevel(repoPath)
+  if (topLevel) return topLevel
+  const info = await stat(repoPath).catch(() => null)
+  return info?.isDirectory() ? path.resolve(repoPath) : null
+}
+
+// Reads `.workbench/project.json` from the project root, falling back to the Antumi file still in
+// an older checkout. A missing file is no config; a broken one refuses, since running a start
+// without the setup it asks for would go unnoticed.
 async function configFile(topLevel: string): Promise<string | null> {
   for (const dir of [CONFIG_DIR, LEGACY_CONFIG_DIR]) {
     const file = path.join(topLevel, dir, PROJECT_CONFIG_FILE)
@@ -35,7 +45,7 @@ async function configFile(topLevel: string): Promise<string | null> {
 }
 
 export async function readProjectConfig(repoPath: string): Promise<ProjectSetup | null> {
-  const topLevel = await gitTopLevel(repoPath)
+  const topLevel = await projectConfigRoot(repoPath)
   if (!topLevel) return null
   const file = await configFile(topLevel)
   if (!file) return null
@@ -85,8 +95,8 @@ export class ProjectConfigStore {
   // Writes the config the user filled in, over whatever the file held, broken or not: these are
   // the user's own commands, so they are allowed as written. Nothing left in it removes the file.
   async write(repoPath: string, config: ProjectConfig): Promise<ProjectConfigInfo | null> {
-    const topLevel = await gitTopLevel(repoPath)
-    if (!topLevel) throw new Rejection('worktree-not-git', `${repoPath} 不是 Git 仓库，用不到项目配置`)
+    const topLevel = await projectConfigRoot(repoPath)
+    if (!topLevel) throw new Rejection('repo-not-found', `${repoPath} 不存在或不是文件夹`)
     const file = path.join(topLevel, CONFIG_DIR, PROJECT_CONFIG_FILE)
     const tidy = tidyProjectConfig(config)
     if (Object.keys(tidy).length === 0) {

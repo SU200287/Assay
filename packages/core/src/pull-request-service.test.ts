@@ -356,6 +356,33 @@ describe('PullRequestService', () => {
     await Promise.all([service.refresh(task.id, undefined, true), service.refresh(task.id, undefined, true)])
     expect(calls.filter((call) => call.path.endsWith('/pulls/7'))).toHaveLength(1)
   })
+
+  it('reruns the failed checks named, and refuses a check the host cannot restart', async () => {
+    const link = (checks: NonNullable<PullRequestLink['status']>['checks']): PullRequestLink => ({
+      taskId: task.id, repoPath: repo, repo: { host: 'github', owner: 'flyhero', name: 'antumi' }, number: 7, url: 'https://github.com/flyhero/antumi/pull/7',
+      headBranch: 'antumi/abc', base: 'main', problem: null, fetchedAt: now, refreshing: false,
+      status: {
+        state: 'open', draft: false, title: 'Add PRs', headSha: SHA, base: 'main', mergeable: 'mergeable',
+        checks, reviews: [], comments: [], mergedAt: null, updatedAt: 0
+      }
+    })
+    store.put(link([{ id: 'run:9', name: 'test', state: 'failure', url: 'https://github.com/flyhero/antumi/actions/runs/42/job/9', completedAt: null }]))
+    reply = (call) => {
+      if (call.method === 'POST' && call.path.endsWith('/actions/runs/42/rerun-failed-jobs')) return new Response(null, { status: 201 })
+      if (call.path.endsWith('/pulls/7')) return Response.json(pull({ mergeable: true }))
+      if (call.path.includes('/check-runs')) return Response.json({ check_runs: [{ id: 9, name: 'test', status: 'in_progress', conclusion: null, html_url: 'https://github.com/flyhero/antumi/actions/runs/42/job/9', completed_at: null }] })
+      if (call.path.includes('/status')) return Response.json({ statuses: [] })
+      return Response.json([])
+    }
+    const next = await service.rerunChecks(task.id, repo, ['run:9'])
+    expect(next.status?.checks).toMatchObject([{ state: 'running' }])
+    expect(calls.filter((call) => call.method === 'POST').map((call) => call.path)).toEqual(['/repos/flyhero/antumi/actions/runs/42/rerun-failed-jobs'])
+
+    // A commit status has no run core can restart here.
+    store.put(link([{ id: 'status:9', name: 'external ci', state: 'failure', url: 'https://ci.example.com/1', completedAt: null }]))
+    await expect(service.rerunChecks(task.id, repo, ['status:9'])).rejects.toMatchObject({ reason: 'pull-request-rerun-unsupported' })
+    expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+  })
 })
 
 describe('baseOfStart', () => {

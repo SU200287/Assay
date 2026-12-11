@@ -33,6 +33,10 @@ export function describeBrowserTool(kind: BrowserToolKind, input: Record<string,
       if (typeof input.seconds === 'number') return `${input.seconds} s`
       return str(input.text) ?? str(input.textGone) ?? ''
     }
+    case 'drag':
+      return `${str(input.fromRef) ?? ''} → ${str(input.toRef) ?? ''}`
+    case 'evaluate':
+      return short(str(input.script) ?? '')
     case 'tabs': {
       const action = str(input.action) ?? ''
       return [action, str(input.url) ?? str(input.tabId)].filter(Boolean).join(' · ')

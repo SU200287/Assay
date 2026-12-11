@@ -50,6 +50,8 @@ export const BROWSER_ARGUMENTS: Record<BrowserToolKind, z.ZodType<Record<string,
   hover: browserActions.hover.extend({ tabId: TabId }),
   scroll: browserActions.scroll.extend({ tabId: TabId }),
   select: browserActions.select.extend({ tabId: TabId }),
+  drag: browserActions.drag.extend({ tabId: TabId }),
+  evaluate: browserActions.evaluate.extend({ tabId: TabId }),
   upload: BrowserUploadOptions.extend({ tabId: TabId }),
   downloads: z.object({ tabId: TabId }),
   wait: browserActions.wait
@@ -81,6 +83,8 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: BrowserToolKin
     title: '打开页面',
     description:
       '在 Antumi 托管的浏览器里打开一个 URL，或在当前标签页里后退、前进、刷新；返回页面的无障碍树快照。' +
+      '验证功能时不要用它直达目标页或弹窗：直接地址会丢失父级菜单带入的数据、筛选条件和会话状态；' +
+      '从项目入口用 browser_snapshot + browser_click 逐级进入。' +
       '本地开发地址（localhost、127.0.0.1、*.localhost、*.test）直接打开；第一次访问其他站点时会在对话里请用户确认，' +
       '返回「等待用户确认」时先停下，等用户同意后再调用一次。没有标签页时自动开一个。',
     inputSchema: {
@@ -205,6 +209,32 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: BrowserToolKin
       type: 'object',
       properties: { ...refProperty('下拉框'), values: { type: 'array', items: { type: 'string' }, minItems: 1 }, ...tabIdProperty },
       required: ['ref', 'values'],
+      additionalProperties: false
+    },
+    annotations: acts
+  },
+  {
+    kind: 'drag',
+    name: browserToolName('drag'),
+    title: '拖拽元素',
+    description: '把一个快照元素拖到另一个快照元素上，用于排序、滑块、画布等没有可访问性动作的交互。',
+    inputSchema: {
+      type: 'object',
+      properties: { fromRef: { type: 'string', description: '起点元素 ref' }, toRef: { type: 'string', description: '终点元素 ref' }, ...tabIdProperty },
+      required: ['fromRef', 'toRef'],
+      additionalProperties: false
+    },
+    annotations: acts
+  },
+  {
+    kind: 'evaluate',
+    name: browserToolName('evaluate'),
+    title: '执行页面脚本',
+    description: '在页面里执行一段 JavaScript 并返回 JSON 结果。只用于读取 SPA 状态或验证工具覆盖不到的交互；能点就用 browser_click。',
+    inputSchema: {
+      type: 'object',
+      properties: { script: { type: 'string', description: '在页面上下文执行的表达式或脚本' }, ...tabIdProperty },
+      required: ['script'],
       additionalProperties: false
     },
     annotations: acts
@@ -366,6 +396,10 @@ export function browserToolsOverCore(
         return rpc.call('browser.select', { conversationId, tabId, ...browserActions.select.parse(rest) })
       case 'wait':
         return rpc.call('browser.wait', { conversationId, tabId, ...browserActions.wait.parse(rest) })
+      case 'drag':
+        return rpc.call('browser.drag', { conversationId, tabId, ...browserActions.drag.parse(rest) })
+      case 'evaluate':
+        return rpc.call('browser.evaluate', { conversationId, tabId, ...browserActions.evaluate.parse(rest) })
     }
   }
 
@@ -402,11 +436,24 @@ export function browserToolsOverCore(
       case 'hover':
       case 'scroll':
       case 'select':
+      case 'drag':
       case 'upload':
       case 'wait': {
         const { tabId, ...rest } = args
         const id = await tabFor(rpc, tabId)
         return page(await act(rpc, kind, id, rest))
+      }
+      case 'evaluate': {
+        const { script } = browserActions.evaluate.parse(args)
+        const id = await tabFor(rpc, args.tabId)
+        const result = await rpc.call('browser.evaluate', { conversationId, tabId: id, script })
+        let value: string
+        try {
+          value = JSON.stringify(result.value, null, 2)?.slice(0, 6000) ?? 'undefined'
+        } catch {
+          value = String(result.value)
+        }
+        return { text: `${describePage(result.tab, result.snapshot)}\n\n脚本返回：\n${value}` }
       }
       case 'tabs': {
         const { action, tabId, url } = args

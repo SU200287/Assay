@@ -1,13 +1,16 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import type { PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview } from '@antumi/protocol'
+import type { PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview, PullRequestReviewCapabilities, PullRequestReviewFile, PullRequestReviewThread, PullRequestReviewThreadComment } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
-import { HostError, isoTime as at, pullRequestProblem, readTail, type HostPull, type PullRequestHost } from './pull-request-host'
+import { HostError, isoTime as at, pullRequestProblem, readTail, type HostPull, type HostReviewFiles, type HostReviewSubmission, type HostReviewThreads, type PullRequestHost } from './pull-request-host'
+import { actionsRun } from './pull-request-handoff'
+import { capReviewFiles, MAX_REVIEW_LINES, reviewHunksFromPatch } from './pull-request-review-files'
 import type { SourceService } from './source-service'
 
 const execFileAsync = promisify(execFile)
 const API = 'https://api.github.com'
+const GRAPHQL = 'https://api.github.com/graphql'
 const TIMEOUT_MS = 15_000
 // A credential is looked up again this long on, or at once after it stops working.
 const CREDENTIAL_MS = 5 * 60_000
@@ -20,6 +23,46 @@ const PAGE = 100
 // What of a failed job's log goes to the agent: its end, where the failure is.
 const LOG_LINES = 150
 const MAX_LOG_BYTES = 256 * 1024
+// The review view reads at most this many files' patches in one RPC.
+const REVIEW_FILE_PAGES = 3
+
+const REVIEW_THREADS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      reviewThreads(first: 100) {
+        pageInfo { hasNextPage }
+        nodes {
+          id
+          isResolved
+          comments(first: 100) {
+            pageInfo { hasNextPage }
+            nodes { databaseId body path line originalLine diffSide url createdAt author { login } }
+          }
+        }
+      }
+    }
+  }
+}`
+// Refuses a thread id that belongs to another pull request before a reply or resolution touches it.
+const THREAD_PULL_QUERY = `
+query($threadId: ID!) {
+  node(id: $threadId) {
+    ... on PullRequestReviewThread { pullRequest { number repository { nameWithOwner } } }
+  }
+}`
+const REPLY_TO_THREAD_MUTATION = `
+mutation($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+    comment { id }
+  }
+}`
+const SET_THREAD_RESOLUTION_MUTATION = `
+mutation($threadId: ID!, $resolved: Boolean!) {
+  resolveReviewThread(input: { threadId: $threadId }) @include(if: $resolved) { thread { isResolved } }
+  unresolveReviewThread(input: { threadId: $threadId }) @include(if: $resolved) { thread { isResolved } }
+}`
 
 // Kept under their GitHub names for the callers that have them.
 export { HostError as GitHubError, pullRequestProblem }
@@ -64,8 +107,53 @@ const CombinedStatus = z.object({
 const Review = z.object({ id: z.number(), user: z.object({ login: z.string() }).nullable(), state: z.string(), body: z.string().nullable(), submitted_at: z.string().nullable(), author_association: z.string().max(50).optional().catch(undefined) })
 const ReviewComment = z.object({ id: z.number(), user: z.object({ login: z.string() }).nullable(), path: z.string(), line: z.number().nullable().optional(), body: z.string(), html_url: z.string(), created_at: z.string(), pull_request_review_id: z.number().nullable().optional().catch(undefined) })
 const IssueComment = z.object({ id: z.number(), user: z.object({ login: z.string() }).nullable(), body: z.string().nullable(), html_url: z.string(), created_at: z.string() })
+const PullFile = z.object({
+  filename: z.string(),
+  previous_filename: z.string().optional(),
+  status: z.string().optional(),
+  additions: z.number().optional(),
+  deletions: z.number().optional(),
+  patch: z.string().optional()
+})
+// The review view reads threads through GraphQL: REST has no resolution state and no thread id
+// that reply and resolve take. Only the fields the dock draws are selected.
+const GraphQlAuthor = z.object({ login: z.string() }).nullable()
+const GraphQlThreadComment = z.object({
+  databaseId: z.number().nullable().optional(),
+  body: z.string(),
+  path: z.string().nullable().optional(),
+  line: z.number().nullable().optional(),
+  originalLine: z.number().nullable().optional(),
+  diffSide: z.string().nullable().optional(),
+  url: z.string().nullable().optional(),
+  createdAt: z.string(),
+  author: GraphQlAuthor
+})
+const GraphQlReviewThread = z.object({
+  id: z.string(),
+  isResolved: z.boolean(),
+  comments: z.object({
+    pageInfo: z.object({ hasNextPage: z.boolean() }),
+    nodes: z.array(GraphQlThreadComment)
+  })
+})
+const GraphQlThreads = z.object({
+  repository: z.object({
+    pullRequest: z.object({
+      headRefOid: z.string(),
+      reviewThreads: z.object({
+        pageInfo: z.object({ hasNextPage: z.boolean() }),
+        nodes: z.array(GraphQlReviewThread)
+      })
+    }).nullable()
+  }).nullable()
+})
 // GitHub's error body: a summary (Validation Failed), and for a 422 what failed, one by one.
 const Failure = z.object({ message: z.string().optional(), errors: z.array(z.object({ message: z.string().optional() }).catch({})).optional().catch(undefined) })
+const GraphQlAnswer = z.object({
+  data: z.unknown().optional(),
+  errors: z.array(z.object({ message: z.string().optional() })).optional()
+})
 
 export function failureDetail(text: string): string {
   try {
@@ -233,6 +321,105 @@ export class GitHubClient implements PullRequestHost {
     ]
   }
 
+  reviewCapabilities(): PullRequestReviewCapabilities {
+    // GraphQL gives threads, replies and resolution; REST submits the review with its comments.
+    return { reply: true, resolve: true, inlineComment: true, submitReview: true, verdicts: ['comment', 'approve', 'request-changes'], rangeComment: false }
+  }
+
+  // The resolution state and thread ids REST does not carry. `headRefOid` is the head the threads
+  // were read at, so a client can pin drafts to it.
+  async reviewThreads(repo: PullRequestRepo, number: number): Promise<HostReviewThreads> {
+    const data = GraphQlThreads.parse(await this.graphql(repo, REVIEW_THREADS_QUERY, { owner: repo.owner, name: repo.name, number }))
+    const pull = data.repository?.pullRequest
+    if (!pull) throw new HostError('not-found', 'GitHub 上没有这个 pull request，或凭据看不到它。')
+    let truncated = pull.reviewThreads.pageInfo.hasNextPage
+    const threads: PullRequestReviewThread[] = pull.reviewThreads.nodes.map((thread) => {
+      if (thread.comments.pageInfo.hasNextPage) truncated = true
+      const comments: PullRequestReviewThreadComment[] = thread.comments.nodes.map((comment, index) => ({
+        id: comment.databaseId !== null && comment.databaseId !== undefined ? `diff:${comment.databaseId}` : `${thread.id}:${index}`,
+        author: comment.author?.login ?? '',
+        body: comment.body,
+        url: comment.url ?? '',
+        createdAt: at(comment.createdAt) ?? 0
+      }))
+      // A thread anchors on its first comment that sits on the diff; conversation-only threads
+      // have no path and stay at the conversation level.
+      const anchored = thread.comments.nodes.find((comment) => comment.path)
+      const side = anchored?.diffSide === 'LEFT' ? 'old' : 'new'
+      const line = anchored ? (side === 'old' ? anchored.originalLine ?? anchored.line : anchored.line ?? anchored.originalLine) : null
+      return {
+        id: thread.id,
+        path: anchored?.path ?? null,
+        line: line ?? null,
+        side,
+        resolved: thread.isResolved,
+        canResolve: true,
+        comments
+      }
+    })
+    return { threads, ...(truncated ? { truncated } : {}) }
+  }
+
+  // Changed files with hunks, read from GitHub's own patch, so a draft can only anchor on a line
+  // that exists in the diff.
+  async reviewFiles(repo: PullRequestRepo, number: number): Promise<HostReviewFiles> {
+    const files: PullRequestReviewFile[] = []
+    let truncated = false
+    const budget = { lines: MAX_REVIEW_LINES }
+    for (let page = 1; page <= REVIEW_FILE_PAGES; page++) {
+      const batch = z.array(PullFile).parse(await this.call(repo, 'GET', `/repos/${repo.owner}/${repo.name}/pulls/${number}/files?per_page=${PAGE}&page=${page}`))
+      files.push(...batch.map((file) => ({
+        path: file.filename,
+        oldPath: file.previous_filename ?? null,
+        additions: file.additions ?? 0,
+        deletions: file.deletions ?? 0,
+        hunks: reviewHunksFromPatch(file.patch, budget)
+      })))
+      if (batch.length < PAGE) break
+      if (page === REVIEW_FILE_PAGES) truncated = true
+    }
+    const capped = capReviewFiles(files)
+    return { files: capped.files, ...(truncated || capped.truncated ? { truncated: true } : {}) }
+  }
+
+  async replyToThread(repo: PullRequestRepo, number: number, threadId: string, body: string): Promise<void> {
+    await this.requireThreadOfPull(repo, number, threadId)
+    await this.graphql(repo, REPLY_TO_THREAD_MUTATION, { threadId, body })
+  }
+
+  async resolveThread(repo: PullRequestRepo, number: number, threadId: string, resolved: boolean): Promise<void> {
+    await this.requireThreadOfPull(repo, number, threadId)
+    await this.graphql(repo, SET_THREAD_RESOLUTION_MUTATION, { threadId, resolved })
+  }
+
+  // One review, one request: GitHub posts its inline comments together with the verdict. A moved
+  // head makes GitHub refuse the commit_id, so nothing lands against another head.
+  async submitReview(repo: PullRequestRepo, number: number, review: HostReviewSubmission): Promise<void> {
+    const event = review.verdict === 'approve' ? 'APPROVE' : review.verdict === 'request-changes' ? 'REQUEST_CHANGES' : 'COMMENT'
+    await this.call(repo, 'POST', `/repos/${repo.owner}/${repo.name}/pulls/${number}/reviews`, {
+      commit_id: review.expectedHeadSha,
+      event,
+      body: review.body,
+      ...(review.comments.length > 0
+        ? { comments: review.comments.map((comment) => ({ path: comment.path, line: comment.line, side: comment.side === 'old' ? 'LEFT' : 'RIGHT', body: comment.body })) }
+        : {})
+    })
+  }
+
+  // A thread id from the client must name a thread of this very pull request; otherwise a stale or
+  // mistaken id could touch someone else's conversation in a repo the token can reach.
+  private async requireThreadOfPull(repo: PullRequestRepo, number: number, threadId: string): Promise<void> {
+    const data = z.object({
+      node: z.object({
+        pullRequest: z.object({ number: z.number(), repository: z.object({ nameWithOwner: z.string() }) })
+      }).nullable()
+    }).parse(await this.graphql(repo, THREAD_PULL_QUERY, { threadId }))
+    const pull = data.node?.pullRequest
+    if (!pull || pull.number !== number || pull.repository.nameWithOwner.toLowerCase() !== `${repo.owner}/${repo.name}`.toLowerCase()) {
+      throw new HostError('not-found', '这个评审线程已经不在这个 PR 上了，请刷新。')
+    }
+  }
+
   // The end of a GitHub Actions job's log, as plain lines, or null when there is none to read.
   // GitHub answers with a redirect to a signed, short-lived URL in its log storage: that one
   // redirect is followed by hand, only to that storage, and without the token.
@@ -261,6 +448,21 @@ export class GitHubClient implements PullRequestHost {
     } catch {
       return null
     }
+  }
+
+  // Restarts the failed jobs of each Actions run named by a failed check. A commit status or a
+  // check from another app has no run core can restart, and is left for the user.
+  async rerunChecks(repo: PullRequestRepo, _number: number, checks: readonly PullRequestCheck[]): Promise<number> {
+    const runs = new Set<string>()
+    for (const check of checks) {
+      if (check.state !== 'failure') continue
+      const run = actionsRun(check.url)
+      if (run) runs.add(run)
+    }
+    if (runs.size === 0) return 0
+    await Promise.all([...runs].map((run) =>
+      this.call(repo, 'POST', `/repos/${repo.owner}/${repo.name}/actions/runs/${run}/rerun-failed-jobs`)))
+    return runs.size
   }
 
   // Merges only while the head is still `sha`; GitHub refuses (409) when it moved.
@@ -338,6 +540,36 @@ export class GitHubClient implements PullRequestHost {
     }
   }
 
+  // GitHub's GraphQL API at the same host and with the same account as the REST calls. Errors may
+  // come with HTTP 200, so the body's `errors` are checked before `data` is used.
+  private async graphql(repo: PullRequestRepo, query: string, variables: Record<string, unknown>): Promise<unknown> {
+    const { credential } = await this.choose(repo)
+    const limited = this.limitedUntil.get(credential.token) ?? 0
+    if (this.now() < limited) throw new HostError('rate-limited', `GitHub 的请求额度用完了，${new Date(limited).toLocaleTimeString()} 后恢复。`)
+    let response: Response
+    try {
+      response = await this.fetch(GRAPHQL, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Antumi', 'content-type': 'application/json' },
+        body: JSON.stringify({ query, variables })
+      })
+    } catch (error) {
+      throw new HostError('request-failed', error instanceof Error ? error.message : String(error))
+    }
+    this.noteRateLimit(credential, response)
+    const text = await response.text()
+    if (!response.ok) throw this.failure(credential, response, failureDetail(text))
+    let parsed: z.infer<typeof GraphQlAnswer>
+    try {
+      parsed = GraphQlAnswer.parse(text ? JSON.parse(text) : null)
+    } catch {
+      throw new HostError('request-failed', 'GitHub GraphQL 返回了无法解析的响应。')
+    }
+    const messages = (parsed.errors ?? []).flatMap((error) => (error.message?.trim() ? [error.message.trim()] : []))
+    if (messages.length > 0) throw new HostError('request-failed', `GitHub GraphQL：${messages.join('；').slice(0, 500)}`)
+    return parsed.data ?? null
+  }
+
   private async json(credential: Credential, method: Method, path: string, body?: unknown): Promise<unknown> {
     const limited = this.limitedUntil.get(credential.token) ?? 0
     if (this.now() < limited) throw new HostError('rate-limited', `GitHub 的请求额度用完了，${new Date(limited).toLocaleTimeString()} 后恢复。`)
@@ -352,7 +584,12 @@ export class GitHubClient implements PullRequestHost {
       throw new HostError('request-failed', error instanceof Error ? error.message : String(error))
     }
     this.noteRateLimit(credential, response)
-    if (response.ok) return response.status === 204 ? null : await response.json()
+    if (response.ok) {
+      // 204 and some 201 answers (a rerun) carry no body.
+      if (response.status === 204) return null
+      const text = await response.text()
+      return text ? JSON.parse(text) : null
+    }
     const text = await response.text().catch(() => '')
     const detail = failureDetail(text)
     throw this.failure(credential, response, detail)

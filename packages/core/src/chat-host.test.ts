@@ -622,6 +622,120 @@ describe('ChatHost', () => {
     expect(stateOf(host)).toMatchObject({ queue: [] })
   })
 
+  it('keeps a paused queue across a restart and drains it in order once resumed', async () => {
+    const first = recordingSink()
+    const { host, sessionId } = await started(first.sink)
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'first')
+    await host.send(STAGE.conversationId, 'second', [], true, false, 'second')
+    await host.send(STAGE.conversationId, 'third', [], true, false, 'third')
+    host.pauseQueue(STAGE.conversationId, 'waiting for review')
+    expect(stateOf(host)).toMatchObject({ queuePaused: true, queuePauseReason: 'waiting for review', queue: [{ ref: 'second' }, { ref: 'third' }] })
+
+    // A new core rebuilds the pause from the stage's log.
+    const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    daemon.deliver = (event) => {
+      if (event.event === 'data') restarted.handleData(event.sessionId, event.offset, event.data)
+    }
+    await restarted.open(STAGE, sessionId, first.offsets.at(-1) ?? 0, false)
+    expect(stateOf(restarted)).toMatchObject({ queuePaused: true, queuePauseReason: 'waiting for review', queue: [{ ref: 'second' }, { ref: 'third' }] })
+
+    // The turn ends, but the paused queue stays put.
+    finish(sessionId, 'completed')
+    await flushMicrotasks()
+    expect(userFrames(sessionId)).toHaveLength(1)
+    // A message queued while paused waits instead of starting a turn.
+    await restarted.send(STAGE.conversationId, 'fourth', [], true, false, 'fourth')
+    expect(userFrames(sessionId)).toHaveLength(1)
+    expect(stateOf(restarted)).toMatchObject({ queue: [{ ref: 'second' }, { ref: 'third' }, { ref: 'fourth' }] })
+
+    restarted.resumeQueue(STAGE.conversationId)
+    await expect.poll(() => userFrames(sessionId).length).toBe(2)
+    expect(JSON.stringify(userFrames(sessionId)[1])).toContain('second')
+    expect(stateOf(restarted)).toMatchObject({ queuePaused: false, queuePauseReason: null, queue: [{ ref: 'third' }, { ref: 'fourth' }] })
+    finish(sessionId, 'completed')
+    await expect.poll(() => userFrames(sessionId).length).toBe(3)
+    expect(JSON.stringify(userFrames(sessionId)[2])).toContain('third')
+    finish(sessionId, 'completed')
+    await expect.poll(() => userFrames(sessionId).length).toBe(4)
+    expect(JSON.stringify(userFrames(sessionId)[3])).toContain('fourth')
+  })
+
+  it('clears the waiting queue at once but keeps a message whose delivery is uncertain', async () => {
+    const { host, sessionId } = await started()
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'first')
+    for (const ref of ['second', 'third', 'fourth']) await host.send(STAGE.conversationId, ref, [], true, false, ref)
+    // The write's reply is lost: the message may have arrived, so it goes back held and uncertain.
+    vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Rejection('daemon-unavailable'))
+    await expect(host.sendQueued(STAGE.conversationId, 'second', true)).rejects.toMatchObject({ reason: 'delivery-uncertain' })
+    expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'second', held: true }, { ref: 'third' }, { ref: 'fourth' }] })
+
+    host.clearQueue(STAGE.conversationId)
+    expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'second', held: true }] })
+    host.forget(sessionId, STAGE.stageId)
+  })
+
+  it('applies the model a queued message kept for its send, then puts the conversation\'s model back', async () => {
+    const { host, sessionId } = await started()
+    await host.setOption(STAGE.conversationId, 'model', 'sonnet')
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'first')
+    await host.send(STAGE.conversationId, 'second', [], true, false, 'second')
+    expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'second', options: { model: 'sonnet' } }] })
+
+    host.pauseQueue(STAGE.conversationId)
+    finish(sessionId, 'completed')
+    await flushMicrotasks()
+    // The user chooses another model while the message waits.
+    await host.setOption(STAGE.conversationId, 'model', 'haiku')
+    host.resumeQueue(STAGE.conversationId)
+    await expect.poll(() => userFrames(sessionId).length).toBe(2)
+
+    // The queued send switched back to sonnet, after the model chosen meanwhile, before its prompt.
+    const frames = daemon.written(sessionId).map((frame) => JSON.stringify(frame))
+    expect(frames.findLast((frame) => frame.includes('"subtype":"set_model"'))).toContain('"model":"sonnet"')
+    expect(JSON.stringify(userFrames(sessionId)[1])).toContain('second')
+
+    finish(sessionId, 'completed')
+    await expect.poll(() => stateOf(host)?.kind === 'state' ? stateOf(host)?.model : null).toBe('haiku')
+    expect(daemon.written(sessionId).map((frame) => JSON.stringify(frame)).findLast((frame) => frame.includes('"subtype":"set_model"'))).toContain('"model":"haiku"')
+  })
+
+  it('applies the effort and permission mode a queued message kept, then puts the conversation\'s back', async () => {
+    const { host, sessionId } = await started()
+    await host.setOption(STAGE.conversationId, 'model', 'sonnet')
+    await host.setOption(STAGE.conversationId, 'effort', 'high')
+    await host.setOption(STAGE.conversationId, 'permissionMode', 'acceptEdits')
+    expect(stateOf(host)).toMatchObject({ model: 'sonnet', effort: 'high', permissionMode: 'acceptEdits' })
+
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'first')
+    await host.send(STAGE.conversationId, 'second', [], true, false, 'second')
+    expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'second', options: { model: 'sonnet', effort: 'high', permissionMode: 'acceptEdits' } }] })
+
+    host.pauseQueue(STAGE.conversationId)
+    finish(sessionId, 'completed')
+    await flushMicrotasks()
+    await host.setOption(STAGE.conversationId, 'effort', 'low')
+    await host.setOption(STAGE.conversationId, 'permissionMode', 'ask')
+    host.resumeQueue(STAGE.conversationId)
+    await expect.poll(() => userFrames(sessionId).length).toBe(2)
+
+    const frames = daemon.written(sessionId).map((frame) => JSON.stringify(frame))
+    expect(frames.findLast((frame) => frame.includes('"subtype":"apply_flag_settings"'))).toContain('"effortLevel":"high"')
+    expect(JSON.stringify(userFrames(sessionId)[1])).toContain('second')
+
+    finish(sessionId, 'completed')
+    await expect.poll(() => {
+      const state = stateOf(host)
+      return state?.kind === 'state' ? [state.effort, state.permissionMode] : null
+    }).toEqual(['low', 'ask'])
+    const restored = daemon.written(sessionId).map((frame) => JSON.stringify(frame))
+    expect(restored.findLast((frame) => frame.includes('"subtype":"apply_flag_settings"'))).toContain('"effortLevel":"low"')
+    expect(restored.findLast((frame) => frame.includes('"subtype":"set_permission_mode"'))).toContain('"mode":"default"')
+  })
+
   it('drops one queued message by its ref and sends another into the running turn at once', async () => {
     const { host, sessionId } = await started()
     daemon.reply = () => {}

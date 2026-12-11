@@ -37,11 +37,21 @@ describe('ProjectConfigStore', () => {
     expect(existsSync(path.join(repo, '.workbench', 'project.json'))).toBe(false)
   })
 
-  it('writes nothing for a folder outside git', async () => {
-    await expect(store.write(dir, { check: 'make test' })).rejects.toMatchObject({ reason: 'worktree-not-git' })
+  it('writes and reads a config for a folder outside git', async () => {
+    const folder = path.join(dir, 'plain')
+    mkdirSync(folder)
+    const info = await store.write(folder, { check: 'make test' })
+    expect(info).toMatchObject({ path: folder, trusted: true, config: { check: 'make test' } })
+    expect(readFileSync(path.join(folder, '.workbench', 'project.json'), 'utf8')).toBe('{\n  "check": "make test"\n}\n')
+    expect(await readProjectConfig(folder)).toMatchObject({ topLevel: folder, config: { check: 'make test' } })
+    expect(await store.requireTrusted([folder])).toMatchObject([{ repoPath: folder, config: { check: 'make test' } }])
   })
 
-  it('has nothing to do for a project without the file, or a folder outside git', async () => {
+  it('refuses a path that is not a folder', async () => {
+    await expect(store.write(path.join(dir, 'missing'), { check: 'make test' })).rejects.toMatchObject({ reason: 'repo-not-found' })
+  })
+
+  it('has nothing to do for a project without the file', async () => {
     expect(await readProjectConfig(repo)).toBeNull()
     expect(await readProjectConfig(dir)).toBeNull()
     expect(await store.requireTrusted([repo, dir])).toEqual([])

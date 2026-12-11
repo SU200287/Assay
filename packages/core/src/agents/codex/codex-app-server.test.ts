@@ -1017,6 +1017,31 @@ describe('CodexAppServer subagents', () => {
     expect(driver.items.get('t:spawn-2')).toMatchObject({ status: 'interrupted' })
   })
 
+  it('does not offer per-subagent stop: app-server has no client close-agent request', () => {
+    const driver = opened()
+    item(driver, 4, collab('spawn-1', 'spawnAgent', 'completed', ['child-1'], { 'child-1': { status: 'running', message: null } }))
+    const agent = agentOf(driver)
+    expect(agent).toMatchObject({ kind: 'tool', name: 'spawnAgent', status: 'running' })
+    // Codex 只有模型可调用的 closeAgent/interruptAgent collab 工具；客户端协议没有
+    // collabAgent/close 之类的方法，所以 core 从不把 spawnAgent 标记为可单独停止。
+    expect(agent?.kind === 'tool' ? agent.stoppable : undefined).toBeUndefined()
+    expect(() => driver.stopBackground('t:spawn-1')).toThrow('not running in the background')
+  })
+
+  it('settles every running subagent when the parent turn is interrupted', () => {
+    const driver = opened()
+    item(driver, 4, collab('spawn-1', 'spawnAgent', 'completed', ['child-1'], { 'child-1': { status: 'running', message: null } }))
+    item(driver, 5, collab('spawn-2', 'spawnAgent', 'completed', ['child-2'], { 'child-2': { status: 'running', message: null } }))
+    driver.apply({
+      dir: 'in',
+      at: 6,
+      frame: { method: 'turn/completed', params: { threadId: thread, turn: { id: 'turn-1', status: 'interrupted' } } }
+    })
+    // 父回合停止后 core 把仍在运行的子 Agent 全部结算为 interrupted；没有单个关闭请求。
+    expect(driver.items.get('t:spawn-1')).toMatchObject({ status: 'interrupted' })
+    expect(driver.items.get('t:spawn-2')).toMatchObject({ status: 'interrupted' })
+  })
+
   it('fails a spawn Codex refused, and interrupts subagents still at work when the agent exits', () => {
     const driver = opened()
     item(driver, 4, collab('spawn-1', 'spawnAgent', 'failed', [], {}))

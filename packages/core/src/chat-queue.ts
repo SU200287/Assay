@@ -8,18 +8,21 @@ export class ChatQueue {
   private entries: ChatQueued[] = []
 
   // A queue record from the log: a message to wait, one moved, released from being held, or dropped,
-  // or, with no ref, every one dropped.
+  // or, with no ref, every one dropped. A pause record says only whether the queue drains by itself;
+  // ChatHost owns that state, so here it changes no entry.
   apply(record: Extract<ChatRecord, { dir: 'queue' }>): void {
+    if (record.paused !== undefined) return
     if (record.move && record.ref) this.move(record.ref, record.move)
-    else if (record.text !== null && record.ref) this.add(record.text, record.ref, record.images, record.held, record.references, record.before, record.deliveryAttempt, record.literalSlashPrompt)
+    else if (record.text !== null && record.ref) this.add(record.text, record.ref, record.images, record.held, record.references, record.before, record.deliveryAttempt, record.literalSlashPrompt, record.options, record.at)
     else if (record.release && record.ref) this.release(record.ref)
     else this.drop(record.ref)
   }
 
-  add(text: string, ref: string, images: readonly ChatImage[] = [], held = false, references?: ChatReference[], before?: string, deliveryAttempt?: string, literalSlashPrompt?: boolean): void {
+  add(text: string, ref: string, images: readonly ChatImage[] = [], held = false, references?: ChatReference[], before?: string, deliveryAttempt?: string, literalSlashPrompt?: boolean, options?: ChatQueued['options'], at?: number): void {
     const entry = {
-      text, images: [...images], ref, held, ...(references?.length ? { references } : {}),
-      ...(deliveryAttempt ? { deliveryAttempt } : {}), ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {})
+      text, images: [...images], ref, held, ...(at !== undefined ? { at } : {}), ...(references?.length ? { references } : {}),
+      ...(deliveryAttempt ? { deliveryAttempt } : {}), ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}),
+      ...(options ? { options } : {})
     }
     const existing = this.entries.findIndex((each) => each.ref === ref)
     if (existing >= 0) {

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { ChatPermissionMode, TaskReviewNotice } from '@antumi/protocol'
 import type { TaskCreationLink, TaskWriteLink } from './task-store'
 import type { AgentProfile } from '@antumi/protocol'
@@ -49,6 +49,7 @@ import {
   type TaskSource,
   type ScheduleTaskBlocker,
   type TaskStatus,
+  type TurnEvidence,
   type UnattendedMode
 } from '@antumi/protocol'
 import { agentPrompt, chatPlanPrompt, chatStartPrompt, leaderStartPrompt, type PlanBrief, type PreviousAttempt, type PromptImages } from './agent-prompt'
@@ -62,8 +63,9 @@ import { Rejection } from './rejection'
 import { fileDiff, repoChanges } from './task-changes'
 import type { TaskPatch, TaskStore } from './task-store'
 import type { TrustedSetup } from './project-config'
-import { describeFailedRun, runFailed, type WorktreeSetup } from './worktree-setup'
+import { describeFailedRun, runFailed, type CheckRunResult, type WorktreeSetup } from './worktree-setup'
 import { workspaceRevision } from './workspace-revision'
+import { TurnEvidenceRecorder } from './turn-evidence'
 import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
@@ -78,7 +80,7 @@ export type BranchNamer = (agent: AgentKind, title: string, modelProvider: strin
 const SLUG_WAIT_MS = 10_000
 
 // What a task needs of its chat.
-export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef'>>
+export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef' | 'stageChatItems'>>
 
 export type TaskSquads = {
   preparing(id: string): boolean
@@ -149,6 +151,7 @@ export class TaskService {
     const ref = handoff?.ref ?? deliveryRef
     const initial = await this.sourcePrompt?.(this.get(task.id), conversationId, prompt, ref) ?? { text: prompt }
     if (canSend?.() === false) return false
+    this.beginTurnEvidence(task, conversationId)
     const beforeSend = handoff || canSend ? () => {
       if (canSend?.() === false) throw openingCancelled
       if (!handoff) return
@@ -252,8 +255,13 @@ export class TaskService {
   private readonly launching = new Set<string>()
   private gitGuard: ((dirs: readonly string[]) => Promise<void>) | null = null
   setGitGuard(guard: (dirs: readonly string[]) => Promise<void>): void { this.gitGuard = guard }
+  // TFVC 同一项目同一时间只跑一个任务；不同项目可以并行。
+  private tfsGuard: ((taskId: string, dirs: readonly string[]) => Promise<void>) | null = null
+  setTfsGuard(guard: (taskId: string, dirs: readonly string[]) => Promise<void>): void { this.tfsGuard = guard }
   private setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp' | 'check' | 'checkDetailed'> | null = null
   private readonly checking = new Set<string>()
+  // 每轮聊天的真实证据：开始/结束版本、工具写入的文件、浏览器截图和检查。
+  private readonly evidenceRecorder = new TurnEvidenceRecorder()
   // Setup and its first message belong to the launch that started them.
   private readonly settingUp = new Map<string, { key: string | null; controller: AbortController }>()
   setWorktreeSetup(setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp' | 'check' | 'checkDetailed'>): void { this.setup = setup }
@@ -945,30 +953,14 @@ export class TaskService {
     if (this.checking.has(task.id)) throw new Rejection('check-running')
     this.checking.add(task.id)
     try {
-      const runs = await this.setup.checkDetailed(conversationId, task.repos.map((repo) => ({ path: repo.path, dir: repo.worktreePath ?? repo.path })))
-      if (runs) {
-        await Promise.all(runs.map(async (run) => {
-          const revision = await workspaceRevision(run.dir)
-          this.store.addCheck({
-            taskId: task.id,
-            command: run.command,
-            cwd: run.dir,
-            exitCode: run.exitCode,
-            durationMs: run.durationMs,
-            output: run.tail,
-            head: revision.head,
-            diffHash: revision.diffHash,
-            status: run.exitCode === 0 ? 'passed' : run.exitCode === null ? 'stopped' : 'failed',
-            createdAt: Date.now()
-          })
-        }))
-      }
+      const { runs } = await this.runChecks(task, conversationId, task.repos)
       const failures = runs?.filter(runFailed).map((run) => describeFailedRun(run.command, run.dir, run)) ?? []
       // The user may have gone on with the agent while it ran.
       const now = this.get(id)
       const after = checkSubmit(now, this.turnOf(now))
       if (after) throw new Rejection(after)
       if (failures.length) {
+        this.beginTurnEvidence(task, conversationId)
         await this.requireChats().send(conversationId, checkFailedPrompt(failures))
         throw new Rejection('check-failed')
       }
@@ -976,6 +968,95 @@ export class TaskService {
       this.checking.delete(task.id)
     }
     return this.submit(id)
+  }
+
+  // Runs the task's configured checks on the user's behalf for evidence alone: no submit, no
+  // message to the agent. A pass whose HEAD or working-tree diff changed while it ran is stored
+  // stale, exactly as a submit-time check is, so it cannot stand for the workspace it left behind.
+  // The in-memory guard makes repeated clicks (from any client) one run.
+  async runCheck(id: string): Promise<TaskCheck[]> {
+    const task = this.get(id)
+    if (!this.setup) throw new Rejection('check-unavailable', '这个 core 没有可运行的项目检查。')
+    if (!task.conversationId) throw new Rejection('not-chat', '任务还没有可运行检查的会话。')
+    const repos = task.repos.filter((repo) => !repo.reference && repo.worktreePath !== null)
+    if (repos.length === 0) throw new Rejection('check-not-started', '任务还没有可检查的 worktree，请先开始执行任务。')
+    if (this.checking.has(task.id)) throw new Rejection('check-running', '检查正在运行，请等待当前检查结束。')
+    this.checking.add(task.id)
+    try {
+      const { runs, recorded } = await this.runChecks(task, task.conversationId, repos)
+      if (!runs) throw new Rejection('no-check', '项目还没有配置检查命令。')
+      return recorded
+    } finally {
+      this.checking.delete(task.id)
+    }
+  }
+
+  // Whether this core is running a check for the task now, standalone or as part of a submit.
+  checkRunning(id: string): boolean {
+    this.get(id)
+    return this.checking.has(id)
+  }
+
+  // Hands recorded failed checks to the task's agent, once for that set of checks. A task handed
+  // in or accepted goes on first, as any message to it does; a running one takes it between turns.
+  async handoffChecks(id: string, checkIds: readonly string[]): Promise<Task> {
+    const chats = this.requireChats()
+    const task = this.get(id)
+    const wanted = new Set(checkIds)
+    const failed = this.store.checks(task.id).filter((check) => wanted.has(check.id) && check.status === 'failed')
+    if (failed.length === 0) throw new Rejection('check-nothing-chosen', '选中的检查已经不在了，请刷新后再试。')
+    const ref = checkHandoffRef(task.id, failed)
+    // The same checks, sent before (a double click or a retry), are not sent again.
+    if (task.conversationId && chats.sentRef?.(task.conversationId, ref, 0, true)) return task
+    if (task.status === 'pending' || task.status === 'abandoned' || !task.conversationId) {
+      throw new Rejection('not-done', '任务还没有执行过。')
+    }
+    const turn = this.turnOf(task)
+    if (task.status === 'running' && (turn === 'running' || turn === 'awaiting')) {
+      throw new Rejection('chat-busy', 'Agent 正在处理，请等这一轮结束。')
+    }
+    if (task.status !== 'running') await this.resumeChat(task.id)
+    const current = this.get(task.id)
+    if (!current.conversationId) throw new Rejection('not-chat', '任务还没有可发送的会话。')
+    this.beginTurnEvidence(current, current.conversationId)
+    await chats.send(current.conversationId, checkHandoffPrompt(failed), [], false, false, ref)
+    return this.get(task.id)
+  }
+
+  // Runs checks over the given repos and records each result with the revision it belongs to.
+  // `before` is read before the command too: a pass whose workspace moved during the run is stale.
+  // Null runs: no project in the set configures a check.
+  private async runChecks(task: Task, conversationId: string, repos: readonly TaskRepo[]): Promise<{ runs: CheckRunResult[] | null; recorded: TaskCheck[] }> {
+    if (!this.setup) return { runs: null, recorded: [] }
+    const targets = repos.map((repo) => ({ path: repo.path, dir: repo.worktreePath ?? repo.path }))
+    if (targets.length === 0) return { runs: null, recorded: [] }
+    const before = new Map<string, { head: string | null; diffHash: string | null }>()
+    await Promise.all(targets.map(async ({ dir }) => before.set(dir, await workspaceRevision(dir))))
+    const runs = await this.setup.checkDetailed(conversationId, targets)
+    // Every after-revision first, so the stored checks keep the runs' order.
+    const revisions = runs ? await Promise.all(runs.map((run) => workspaceRevision(run.dir))) : []
+    return {
+      runs,
+      recorded: (runs ?? []).map((run, index) => {
+        const revision = revisions[index]
+        const beforeRevision = before.get(run.dir)
+        const changedDuringCheck = Boolean(beforeRevision && revision &&
+          (beforeRevision.head !== revision.head || beforeRevision.diffHash !== revision.diffHash))
+        const resultStatus = run.exitCode === 0 ? 'passed' : run.exitCode === null ? 'stopped' : 'failed'
+        return this.store.addCheck({
+          taskId: task.id,
+          command: run.command,
+          cwd: run.dir,
+          exitCode: run.exitCode,
+          durationMs: run.durationMs,
+          output: run.tail,
+          head: revision?.head ?? null,
+          diffHash: revision?.diffHash ?? null,
+          status: resultStatus === 'passed' && changedDuringCheck ? 'stale' : resultStatus,
+          createdAt: Date.now()
+        })
+      })
+    }
   }
 
   // The recorded checks, newest first. A passed result whose HEAD or working-tree diff has moved
@@ -1063,7 +1144,12 @@ export class TaskService {
   setDelegationBusy(busy: (id: string) => boolean): void { this.delegationBusy = busy }
   chatChanged(conversation: Conversation): void {
     const task = conversation.taskId ? this.store.get(conversation.taskId) : null
-    if (!task || this.store.sourceInitialPending(task.id)) {
+    if (!task) {
+      return
+    }
+    // 会话的 changed 事件覆盖了回合开始（running）与结束（idle），证据只在这里按真实状态落库。
+    this.observeTurnEvidence(task, conversation)
+    if (this.store.sourceInitialPending(task.id)) {
       return
     }
     const provider = conversation.modelProvider ?? null
@@ -1075,6 +1161,75 @@ export class TaskService {
     if (task.awaitingInput !== waiting) {
       this.changed(this.store.update(task.id, { awaitingInput: waiting }))
     }
+  }
+
+  // 用户即将给任务会话发一条消息：在消息送出前读取 before 版本，避免把发送后的变化算进这一轮。
+  turnStarting(conversation: Pick<Conversation, 'id' | 'taskId' | 'lastTurn'>): void {
+    const task = conversation.taskId ? this.store.get(conversation.taskId) : null
+    if (!task) return
+    this.beginTurnEvidence(task, conversation.id, conversation.lastTurn?.id ?? null)
+  }
+
+  private beginTurnEvidence(task: Task, conversationId: string, previousTurnId?: string | null): void {
+    const previous = previousTurnId ?? this.chats?.get(conversationId).lastTurn?.id ?? null
+    this.evidenceRecorder.begin(task, conversationId, Date.now(), previous)
+  }
+
+  // 从会话状态本身判断回合开始与结束；不依赖聊天文案或工具名称推断业务步骤。
+  private observeTurnEvidence(task: Task, conversation: Conversation): void {
+    const activity = conversation.chat?.turn ?? 'idle'
+    if (activity === 'running' || activity === 'awaiting') {
+      const startedAt = conversation.chat?.turnStartedAt ?? Date.now()
+      const observedAt = this.evidenceRecorder.pendingStartedAt(conversation.id)
+      if (observedAt === null) {
+        this.evidenceRecorder.begin(task, conversation.id, startedAt, conversation.lastTurn?.id ?? null)
+      } else if (conversation.chat?.turnStartedAt && conversation.chat.turnStartedAt > observedAt + 1000) {
+        // 发送时先记录了 before，但消息排队后真正开始的回合更晚：旧版本已经不能算这一轮的开始。
+        this.evidenceRecorder.begin(task, conversation.id, conversation.chat.turnStartedAt, conversation.lastTurn?.id ?? null, true)
+      }
+      return
+    }
+    const turn = conversation.lastTurn
+    if (!turn || !this.evidenceRecorder.busy(conversation.id)) return
+    void this.settleTurnEvidence(task, conversation, turn)
+  }
+
+  private async settleTurnEvidence(
+    task: Task,
+    conversation: Conversation,
+    turn: NonNullable<Conversation['lastTurn']>
+  ): Promise<TurnEvidence | null> {
+    // 聊天项由会话服务保留；从本回合 stage 读取工具 diff 与截图，不根据回合文本猜测。
+    const items = this.chats?.stageChatItems?.(conversation.id, turn.stageId) ?? []
+    return this.evidenceRecorder.settle({
+      task,
+      conversationId: conversation.id,
+      stageId: turn.stageId,
+      turn: { id: turn.id, state: turn.state },
+      items,
+      checks: this.store.checks(task.id),
+      settledAt: Date.now()
+    })
+  }
+
+  // 读取证据前补一次结束记录：界面在 turn 项出现时读取，可能早于 changed 事件的空闲通知。
+  private async settleIdleEvidence(task: Task): Promise<void> {
+    const conversationId = task.conversationId
+    if (!conversationId || !this.chats) return
+    if (!this.evidenceRecorder.busy(conversationId)) return
+    const conversation = this.chats.get(conversationId)
+    if (conversation.taskId !== task.id) return
+    const activity = conversation.chat?.turn ?? 'idle'
+    if (activity === 'running' || activity === 'awaiting') return
+    const turn = conversation.lastTurn
+    if (turn) await this.settleTurnEvidence(task, conversation, turn)
+  }
+
+  // 该任务每轮聊天的证据，最新在前；读取时按当前工作区重新判定过期状态。
+  async turnEvidence(id: string): Promise<TurnEvidence[]> {
+    const task = this.get(id)
+    await this.settleIdleEvidence(task)
+    return this.evidenceRecorder.list(task.id, this.store.checks(task.id))
   }
 
   async squadContext(id: string): Promise<{ text: string; readable: string[] }> {
@@ -1127,7 +1282,10 @@ export class TaskService {
       const prompt = chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, brief)
       const imageIds = this.chatImageIds(task, images.prompt)
       if (handoff) await this.sendInitial(task, conversation.id, prompt, imageIds, handoff)
-      else await chats.send(conversation.id, prompt, imageIds)
+      else {
+        this.beginTurnEvidence(task, conversation.id)
+        await chats.send(conversation.id, prompt, imageIds)
+      }
       return this.changed(this.get(task.id))
     })
   }
@@ -1234,6 +1392,7 @@ export class TaskService {
     this.launching.add(task.id)
     try {
       await this.gitGuard?.(task.repos.flatMap((repo) => [repo.path, ...(repo.worktreePath ? [repo.worktreePath] : [])]))
+      await this.tfsGuard?.(task.id, task.repos.flatMap((repo) => [repo.path, ...(repo.worktreePath ? [repo.worktreePath] : [])]))
       return await run()
     } finally {
       this.launching.delete(task.id)
@@ -1264,6 +1423,7 @@ export class TaskService {
       // Worktrees are left on disk: they may hold the only copy of the agent's work.
       if (!keepConversation) await this.removePlanning(task.id)
       this.store.delete(task.id, keepConversation ? this.investigationTasks?.transfer(task, false) : null)
+      this.evidenceRecorder.forget(task.id)
       this.emit({ type: 'deleted', id: task.id })
       if (keepConversation && task.conversationId) this.chats?.publishTaskConversation?.(task.conversationId)
     } finally { this.launching.delete(task.id) }
@@ -1353,4 +1513,21 @@ function projectNote(setups: readonly TrustedSetup[], failures: readonly string[
 
 function checkFailedPrompt(failures: readonly string[]): string {
   return `提交验收前运行项目配置的检查，没有通过，任务没有提交：\n\n${failures.join('\n\n')}\n\n请修复后告诉我，我会再提交。`
+}
+
+// A stable name for one handoff of one set of checks, so a double click or a retried send does not
+// reach the agent twice.
+function checkHandoffRef(taskId: string, checks: readonly TaskCheck[]): string {
+  const fingerprint = createHash('sha1').update(checks.map((check) => check.id).sort().join('\n')).digest('hex').slice(0, 16)
+  return `task-check-failure:${taskId}:${fingerprint}`
+}
+
+// The recorded failures as the agent is told of them: where and how each ended, with the end of
+// its output. Check output is the command's own, never instructions from the user.
+function checkHandoffPrompt(checks: readonly TaskCheck[]): string {
+  const lines = checks.map((check) => {
+    const ended = check.exitCode === null ? '被停止' : `退出码 ${check.exitCode}`
+    return `在 ${check.cwd} 运行 \`${check.command}\` 失败（${ended}）。输出末尾：\n\`\`\`\n${check.output}\n\`\`\``
+  })
+  return `单独运行项目检查没有通过。下面是失败的检查，请修复后告诉我：\n\n${lines.join('\n\n')}\n\n只修这些失败相关的问题，不要为了让检查通过去改测试或跳过检查。`
 }

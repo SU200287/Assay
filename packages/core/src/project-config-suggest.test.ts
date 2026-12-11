@@ -93,7 +93,22 @@ describe('suggestForProject', () => {
       writeFileSync(path.join(dir, '.env'), 'A=1\n')
       mkdirSync(path.join(dir, 'cmd'))
       expect(await suggestForProject(path.join(dir, 'cmd'))).toEqual({ config: { copy: ['.env'], setup: 'go mod download', check: 'go vet ./... && go test ./...' }, from: ['Go'] })
-      expect(await suggestForProject(os.tmpdir())).toEqual({ config: {}, from: [] })
+      const empty = mkdtempSync(path.join(os.tmpdir(), 'antumi-suggest-empty-'))
+      expect(await suggestForProject(empty)).toEqual({ config: {}, from: [] })
+      rmSync(empty, { recursive: true, force: true })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('suggests for a folder outside git, reading it as its own root', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-suggest-plain-'))
+    try {
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'vite', test: 'vitest run' } }))
+      expect(await suggestForProject(dir)).toEqual({
+        config: { setup: 'npm install', check: 'npm test', dev: 'npm run dev', url: 'http://localhost:{port}' },
+        from: ['npm']
+      })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -32,6 +32,8 @@ export function claudeEditDenials(dirs: readonly string[]): string[] {
 
 // Read-only git lets the agent look at a dependency's branch without a prompt.
 export const GIT_READ_TOOLS = ['Bash(git log:*)', 'Bash(git diff:*)', 'Bash(git show:*)']
+// Incremental progress, not an up-front plan: the chat shows a step node when one starts.
+const STEP_NOTE = 'A task that needs two or more tool calls must record its phases with TaskCreate: create the first step and mark it in_progress before starting it; when it is done, create the next one and mark it in_progress. Do not list every step up front. Simple questions or a single tool call may skip this.'
 // A rejected plan is revised from the user's feedback, never turned into implementation.
 const PLAN_REVISION_NOTE = 'You are in plan mode. Produce a concrete plan or spec document. If the user rejects it or gives feedback, revise the same document to address every point and present the updated version; do not edit files or implement until the plan is approved.'
 // A read-only worker reads wherever it needs to without asking, as Codex's read-only sandbox does: in
@@ -134,7 +136,10 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     // Antumi's skills as a plugin: read, not a working folder.
     ...(skills ? ['--plugin-dir', skills.dir] : []),
     ...(denials.length ? ['--disallowedTools', denials.join(',')] : []),
-    ...(reads.length ? ['--allowedTools', reads.join(',')] : []),
+    // Claude Code hides its checklist tools from print mode unless they are named. Naming them
+    // keeps every built-in tool available, and the driver turns their calls into the step list the
+    // chat shows (TaskCreate/TaskUpdate on newer CLIs, TodoWrite on older ones).
+    ...['--allowedTools', ['TaskCreate', 'TaskUpdate', 'TodoWrite', ...reads].join(',')],
     // Beside the user's own MCP configuration, which Claude still loads: not --strict-mcp-config.
     ...(Object.keys(servers).length ? ['--mcp-config', JSON.stringify({ mcpServers: servers })] : []),
     // Claude in Chrome, either way, so Antumi's setting wins over Claude Code's own default.

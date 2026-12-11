@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { tidyProjectConfig, type ProjectConfig } from '@antumi/protocol'
-import { gitTopLevel } from './workspace'
+import { projectConfigRoot } from './project-config'
 
 // What a project's own files at its top level say about it: whether one is there, and its text.
 export type ProjectFiles = { has(name: string): boolean; read(name: string): string | null }
@@ -132,9 +132,10 @@ export function suggestProjectConfig(files: ProjectFiles): ProjectConfigSuggesti
   return { config, from: [...(fromTool ? [fromTool.from] : []), ...parts.map((part) => part.from)] }
 }
 
-// The suggestion for a project as its checkout stands; nothing for a folder outside git.
+// The suggestion for a project as its checkout stands; a folder outside git is its own root too,
+// since an already running page still needs a config the agent can open.
 export async function suggestForProject(repoPath: string): Promise<ProjectConfigSuggestion> {
-  const topLevel = await gitTopLevel(repoPath)
+  const topLevel = await projectConfigRoot(repoPath)
   if (!topLevel) return { config: {}, from: [] }
   const names = [
     'package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb', 'package-lock.json', 'go.mod', 'main.go', 'Cargo.toml', 'src/main.rs', 'manage.py', 'Program.cs', 'bin/rails', 'uv.lock',

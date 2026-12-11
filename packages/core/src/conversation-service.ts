@@ -1,7 +1,8 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
 import type { ChatCommand, ChatReference, AgentProfile, FileRewind, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
-import { limitChatPage } from './chat-page-limit'
+import { decodeChatItemCursor, takeChatItemPage, type ChatStageItems } from './chat-item-page'
+import { searchMessage, searchSnippet } from './conversation-search'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
@@ -9,6 +10,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
+import { chatItemSearchTexts, textMatches } from '@antumi/protocol'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
@@ -28,7 +30,6 @@ import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agent
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
-import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
@@ -43,7 +44,7 @@ import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './wo
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
-import { ConversationTitles, type TitleGenerator } from './conversation-titles'
+import { ConversationTitles, deriveConversationTitle, type TitleGenerator } from './conversation-titles'
 import { conversationRoute, decideRoute, providerLaunch, sameRoute, type RouteDecision } from './conversation-route'
 import type { ModelProviderStore } from './model-providers'
 import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
@@ -57,7 +58,7 @@ export type ConversationEvent =
   | { type: 'deleted'; id: string }
   // A conversation made from another's chat, told before its agent starts.
   | { type: 'forked'; id: string; sourceId: string }
-  | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
+  | { type: 'chatItems'; conversationId: string; items: ChatItem[]; sequence?: number }
   | { type: 'importedItems'; conversationId: string; items: ChatItem[]; replaceStage?: string }
   | { type: 'prompt'; conversationId: string; stageId: string; ref: string }
   | { type: 'chatDelta'; conversationId: string; stageId: string; itemId: string; append: string }
@@ -235,6 +236,9 @@ export class ConversationService {
   private gitPreparation: GitPreparation | null = null
   setGitPreparation(prepare: GitPreparation): void { this.gitPreparation = prepare }
   private gitGuard: ((dirs: readonly string[]) => Promise<void>) | null = null
+  // TFVC 同一项目同一时间只跑一个任务或会话；任务会话由 TaskService 守卫。
+  private tfsGuard: ((conversationId: string, dirs: readonly string[]) => Promise<void>) | null = null
+  setTfsGuard(guard: (conversationId: string, dirs: readonly string[]) => Promise<void>): void { this.tfsGuard = guard }
 
   isGitPending(id: string): boolean { return this.launching.has(id) || this.gitSending.has(id) }
 
@@ -341,7 +345,7 @@ export class ConversationService {
         this.rememberCatalog(conversationId, items)
         this.rememberContext(conversationId, items)
         this.settleAsks(items)
-        this.emit({ type: 'chatItems', conversationId, items })
+        this.emit({ type: 'chatItems', conversationId, items, sequence: this.chats.sequenceOf(conversationId) })
         this.answerUnattended(conversationId, items)
         this.refuseForChannel(conversationId, items)
       },
@@ -1118,6 +1122,62 @@ export class ConversationService {
     return this.changed(this.store.setPinned(id, pinned))
   }
 
+  // Thread lifecycle: settled and snoozed conversations stay in the store but leave the working
+  // list. Putting one away is refused while its agent may still need the user: starting, a
+  // running or waiting turn, a pending request, a queued message, or background work.
+  private lifecycleSafe(id: string): Conversation {
+    const conversation = this.get(id)
+    if (conversation.archivedAt != null) throw new Rejection('conversation-archived', 'take the conversation out of the archive first')
+    if (conversation.starting || this.launching.has(id)) throw new Rejection('conversation-running', 'the agent is still starting')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy', 'a change to its agent is under way')
+    const activity = this.chats.activity(id)
+    if (activity === 'running' || activity === 'awaiting') throw new Rejection('chat-busy', 'the agent is still working')
+    if (activity !== null && !this.chats.idle(id)) throw new Rejection('chat-busy', 'a message is still queued')
+    if (this.chats.betweenTurns(id)) throw new Rejection('chat-busy', 'background work is still running')
+    if (conversation.chat?.request) throw new Rejection('chat-busy', 'the agent waits on the user')
+    return conversation
+  }
+
+  // Settling clears the pin and any snooze, and puts it out of the working list; the usage-limit
+  // resume the caller may have waiting for it is cancelled by the handler.
+  settle(id: string): Conversation {
+    const current = this.lifecycleSafe(id)
+    if (current.settledAt != null) return current
+    return this.changed(this.store.settle(id))
+  }
+
+  unsettle(id: string): Conversation {
+    const current = this.get(id)
+    if (current.settledAt == null) return current
+    return this.changed(this.store.unsettle(id))
+  }
+
+  snooze(id: string, until: number): Conversation {
+    if (!Number.isFinite(until) || until <= Date.now()) throw new Rejection('invalid-params', 'a snooze has to end in the future')
+    const current = this.lifecycleSafe(id)
+    if (current.snoozedUntil === until) return current
+    return this.changed(this.store.snooze(id, until))
+  }
+
+  wake(id: string): Conversation {
+    const current = this.get(id)
+    if (current.snoozedUntil == null) return current
+    return this.changed(this.store.wake(id))
+  }
+
+  setAutoSettleDisabled(id: string, disabled: boolean): Conversation {
+    const current = this.get(id)
+    if ((current.autoSettleDisabled ?? false) === disabled) return current
+    return this.changed(this.store.setAutoSettleDisabled(id, disabled))
+  }
+
+  // The user sent a message or continued the conversation: it is theirs again, in the working list.
+  wakeOnActivity(id: string): void {
+    const current = this.store.get(id)
+    if (!current || (current.settledAt == null && current.snoozedUntil == null)) return
+    this.changed(this.store.activate(id))
+  }
+
   // Puts a free conversation away, or takes it out again. An archived one is read-only, so its
   // agent, which must be idle, is let go; the next message after taking it out resumes it.
   async setArchived(id: string, archived: boolean): Promise<Conversation> {
@@ -1724,6 +1784,9 @@ export class ConversationService {
     // Its agent waits for the issue, which only beginInvestigation hands over.
     if (!launch.brief && this.preparingOf(this.store.get(id)!)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
+    // 任务会话由 TaskService 的守卫负责；自由会话在这里拦住同一 TFVC 项目的并发写入。
+    const startingConversation = this.get(id)
+    if (!startingConversation.taskId) await this.tfsGuard?.(id, startingConversation.projectPaths)
     let finish = () => {}
     const finished = new Promise<void>((resolve) => { finish = resolve })
     this.launching.set(id, { agent, opening: null, finished })
@@ -1959,7 +2022,10 @@ export class ConversationService {
     this.preparing.add(stage.id)
     try {
       if (!locked && this.mcp) await this.previewDirectory(id)
-      let env = command.env ?? {}
+      // The daemon can have been started with a narrower PATH than core. Agent CLIs are discovered
+      // with core's PATH, so launch them with the same one: an npm shim such as codex.cmd may sit
+      // only on a path the app, not the daemon, inherited.
+      let env = { ...(command.env ?? {}), ...(process.env.PATH ? { PATH: process.env.PATH } : {}) }
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
         const prepared = recovery && recoveryFailure
@@ -2925,6 +2991,22 @@ export class ConversationService {
     this.chats.cancelQueued(id, ref, requireQueued)
   }
 
+  // The queue waits until resumed; it lives in the stage's log, so it survives a restart.
+  pauseQueue(id: string, reason?: string): void {
+    this.get(id)
+    this.chats.pauseQueue(id, reason)
+  }
+
+  resumeQueue(id: string): void {
+    this.get(id)
+    this.chats.resumeQueue(id)
+  }
+
+  clearQueue(id: string): void {
+    this.get(id)
+    this.chats.clearQueue(id)
+  }
+
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
@@ -3267,8 +3349,9 @@ export class ConversationService {
   }
 
   // The newest chat stages' items, oldest first; `before` pages further back. With a limit, only
-  // the newest that many (limitChatPage).
-  chatPage(id: string, before?: string, limit?: number): { items: ChatItem[]; before: string | null; truncated?: boolean } {
+  // whole stages are taken: a stage is never cut short, so paging back cannot lose messages. New
+  // clients use chatPageItems instead, which pages by item.
+  chatPage(id: string, before?: string, limit?: number): { items: ChatItem[]; before: string | null; sequence: number } {
     const conversation = this.get(id)
     const stages = this.store.stages(id)
     const until = before === undefined ? stages.length : stages.findIndex((stage) => stage.id === before)
@@ -3277,16 +3360,179 @@ export class ConversationService {
     const most = Math.min(limit ?? CHAT_PAGE_ITEMS, CHAT_PAGE_ITEMS)
     let count = 0
     let index = until
-    while (index > 0 && (pages.length === 0 || count < most)) {
+    while (index > 0) {
       index--
       const items = this.chats.items(this.chatStage(conversation, stages[index]!))
       this.rememberContext(id, items)
       pages.unshift(items)
       count += items.length
+      if (count >= most) break
     }
-    if (limit === undefined || count <= limit) return { items: pages.flat(), before: index > 0 ? stages[index]!.id : null }
-    const cut = limitChatPage(pages, index, limit, (item) => item.kind === 'state')
-    return { items: cut.items, before: cut.first > 0 ? stages[cut.first]!.id : null, ...(cut.truncated ? { truncated: true } : {}) }
+    return { items: pages.flat(), before: index > 0 ? stages[index]!.id : null, sequence: this.chats.sequenceOf(id) }
+  }
+
+  // One page of chat items by item cursor (chat-item-cursor), oldest first. The cursor is the
+  // oldest item of the previous page, so a cut inside a long stage resumes at exactly that item.
+  chatPageItems(id: string, cursor?: string, limit?: number): { items: ChatItem[]; before: string | null; cursor: string | null; sequence: number } {
+    const conversation = this.get(id)
+    const stages = this.store.stages(id)
+    if (stages.length === 0) return { items: [], before: null, cursor: null, sequence: this.chats.sequenceOf(id) }
+    const loaded = new Map<number, ChatItem[]>()
+    const readStage = (index: number): ChatStageItems => {
+      let items = loaded.get(index)
+      if (!items) {
+        items = this.chats.items(this.chatStage(conversation, stages[index]!))
+        this.rememberContext(id, items)
+        loaded.set(index, items)
+      }
+      return { id: stages[index]!.id, items }
+    }
+    let end: { stageIndex: number; itemIndex: number } | undefined
+    if (cursor !== undefined) {
+      const decoded = decodeChatItemCursor(cursor)
+      if (!decoded) throw new Rejection('invalid-params', 'invalid chat cursor')
+      const stageIndex = stages.findIndex((stage) => stage.id === decoded.stageId)
+      if (stageIndex < 0) throw new Rejection('stage-not-found', `no chat stage ${decoded.stageId}`)
+      const itemIndex = readStage(stageIndex).items.findIndex((item) => item.id === decoded.itemId)
+      if (itemIndex < 0) throw new Rejection('chat-item-not-found', `no chat item ${decoded.itemId}`)
+      end = { stageIndex, itemIndex }
+    }
+    const page = takeChatItemPage(stages.length, readStage, { limit, end, tail: cursor === undefined })
+    // 最新 stage 的 state（权限、模型、队列）通常写在开头，尾页从用户消息开始时会把它切在
+    // 上一页。它不占对话流，但客户端靠它显示可选项，所以首屏补上最新一条，放在最前；
+    // 客户端按 at 选最新 state，不会因为前后位置误用旧 stage 的设置。
+    if (cursor === undefined && page.items.length > 0) {
+      const newest = readStage(stages.length - 1).items
+      const state = [...newest].reverse().find((item) => item.kind === 'state')
+      if (state && !page.items.some((item) => item.id === state.id)) {
+        return { items: [state, ...page.items], before: page.before, cursor: page.cursor, sequence: this.chats.sequenceOf(id) }
+      }
+    }
+    return { items: page.items, before: page.before, cursor: page.cursor, sequence: this.chats.sequenceOf(id) }
+  }
+
+  // Every prompt the conversation keeps, oldest first, bounded to the newest `limit`. The rail
+  // needs prompts only; returning them here keeps tool output out of its RPC (chat-user-outline).
+  chatUserItems(id: string, limit = 1000): { items: ChatItem[]; truncated: boolean } {
+    const conversation = this.get(id)
+    const stages = this.store.stages(id)
+    const most = Math.max(1, Math.min(limit, 2000))
+    const users: ChatItem[] = []
+    for (let index = stages.length - 1; index >= 0; index--) {
+      const items = this.chats.items(this.chatStage(conversation, stages[index]!))
+      this.rememberContext(id, items)
+      for (let at = items.length - 1; at >= 0; at--) {
+        const item = items[at]!
+        if (item.kind !== 'user') continue
+        if (users.length === most) return { items: users.reverse(), truncated: true }
+        users.push(item)
+      }
+    }
+    return { items: users.reverse(), truncated: false }
+  }
+
+  // The chat items ending at one item; used to jump straight to a find match without paging back
+  // through every block. The target is the newest item of the page.
+  chatPageAround(id: string, itemId: string, limit?: number): { items: ChatItem[]; before: string | null; cursor: string | null; sequence: number } {
+    const conversation = this.get(id)
+    const stages = this.store.stages(id)
+    const loaded = new Map<number, ChatItem[]>()
+    const readStage = (index: number): ChatStageItems => {
+      let items = loaded.get(index)
+      if (!items) {
+        items = this.chats.items(this.chatStage(conversation, stages[index]!))
+        this.rememberContext(id, items)
+        loaded.set(index, items)
+      }
+      return { id: stages[index]!.id, items }
+    }
+    for (let stageIndex = 0; stageIndex < stages.length; stageIndex++) {
+      const itemIndex = readStage(stageIndex).items.findIndex((item) => item.id === itemId)
+      if (itemIndex < 0) continue
+      const page = takeChatItemPage(stages.length, readStage, {
+        limit,
+        end: { stageIndex, itemIndex: itemIndex + 1 },
+        tail: false
+      })
+      return { items: page.items, before: page.before, cursor: page.cursor, sequence: this.chats.sequenceOf(id) }
+    }
+    throw new Rejection('chat-item-not-found', `no chat item ${itemId}`)
+  }
+
+  // A reconnecting client's cursor: the sequence it last saw, and the item batches after it.
+  chatSequence(id: string): number {
+    this.get(id)
+    return this.chats.sequenceOf(id)
+  }
+
+  chatItemsSince(id: string, after: number): ChatItem[] | null {
+    this.get(id)
+    return this.chats.itemsSince(id, after)
+  }
+
+  // Text across every stage's chat items; oldest first, bounded by hits and scanned items.
+  searchChatItems(id: string, query: string, limit = 500): { hits: Array<{ itemId: string; stageId: string; at: number; occurrence: number; snippet: string }>; truncated: boolean } {
+    const conversation = this.get(id)
+    const stages = this.store.stages(id)
+    const needle = query.trim()
+    const hits: Array<{ itemId: string; stageId: string; at: number; occurrence: number; snippet: string }> = []
+    if (!needle) return { hits, truncated: false }
+    // A malformed or enormous log must not freeze core for an unbounded time.
+    const maxScanned = 100_000
+    let scanned = 0
+    for (const stage of stages) {
+      const items = this.chats.items(this.chatStage(conversation, stage))
+      this.rememberContext(id, items)
+      for (const item of items) {
+        scanned += 1
+        if (scanned > maxScanned) return { hits, truncated: true }
+        let occurrence = 0
+        for (const text of chatItemSearchTexts(item)) {
+          for (const _match of textMatches(text, needle)) {
+            if (hits.length >= Math.max(1, Math.min(limit, 500))) return { hits, truncated: true }
+            hits.push({
+              itemId: item.id,
+              stageId: item.stageId,
+              at: item.at,
+              occurrence,
+              snippet: searchSnippet(text, needle)
+            })
+            occurrence += 1
+          }
+        }
+      }
+    }
+    return { hits, truncated: false }
+  }
+
+  // Global history search over conversation_messages, newest first and bounded by a scan budget.
+  searchHistory(query: string, options: { includeTasks?: boolean; includeDelegates?: boolean; before?: number; limit?: number } = {}): { hits: Array<{ conversationId: string; stageId: string; messageId: string; itemId: string | null; role: 'user' | 'assistant'; snippet: string; at: number }>; nextCursor: number | null; truncated: boolean } {
+    const needle = query.trim()
+    if (!needle) return { hits: [], nextCursor: null, truncated: false }
+    const page = this.store.searchMessagesPage(needle, {
+      includeTasks: options.includeTasks === true,
+      includeDelegates: options.includeDelegates === true,
+      before: options.before,
+      limit: options.limit
+    })
+    return {
+      hits: page.rows.flatMap((row) => {
+        const message = searchMessage(row.stageId, row.eventKey)
+        if (!message) return []
+        return [{
+          conversationId: row.conversationId,
+          stageId: row.stageId,
+          messageId: String(row.sequence),
+          // The turn's user message; an assistant hit lands on the prompt that opened its turn.
+          itemId: `u:${message.ref}`,
+          role: message.role,
+          snippet: searchSnippet(row.text, needle),
+          at: row.createdAt
+        }]
+      }),
+      nextCursor: page.nextCursor,
+      truncated: page.truncated
+    }
   }
 
   async stop(id: string): Promise<Conversation> {
@@ -3437,11 +3683,13 @@ export class ConversationService {
     if (!saved) return
     if (message.role === 'assistant' && message.complete) this.store.completePendingUsers(stage.id)
     if (message.role === 'user' && !conversation.titleLocked && conversation.title === '新会话') {
-      // The user's own words name it, not Antumi's note of a branch switch before them.
-      const titleText = plainTeamMentions(withoutBranchSwitchNote(withoutDelegationWritingNote(text)))
-      const first = titleText.split(/\r?\n/).map((line) => line.trim().replace(/\s+/g, ' ')).find(Boolean)
-      if (first) {
-        this.changed(this.store.update(conversation.id, { title: [...first].slice(0, 40).join('') }))
+      // The user's own words name it, not Antumi's note of a branch switch before them. The
+      // first clause is enough; a request's greeting or trailing conditions do not make a title.
+      const title = deriveConversationTitle(
+        plainTeamMentions(withoutBranchSwitchNote(withoutDelegationWritingNote(text)))
+      )
+      if (title) {
+        this.changed(this.store.update(conversation.id, { title }))
         return
       }
     }

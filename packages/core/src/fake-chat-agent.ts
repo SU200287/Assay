@@ -106,13 +106,18 @@ export function fakeChatDaemon() {
         if (text.includes('"method":"skills/list"')) {
           queueMicrotask(() => fake.emit(sessionId, { id: 'antumi-skills', result: { data: [] } }))
         }
-        // A mode switch is taken as Claude takes it: acknowledged, then reported.
-        const switched = /"request_id":"(antumi-option-\d+)","request":\{"subtype":"set_permission_mode","mode":"(\w+)"/.exec(text)
-        if (switched) {
-          const [, requestId, mode] = switched
+        // An option switch is taken as Claude takes it: acknowledged, and a mode also reported.
+        const request = typeof frame === 'object' && frame !== null ? Reflect.get(frame, 'request') : null
+        const requestId = typeof frame === 'object' && frame !== null ? Reflect.get(frame, 'request_id') : null
+        const body = typeof request === 'object' && request !== null ? request : null
+        const subtype = body ? Reflect.get(body, 'subtype') : null
+        if (typeof requestId === 'string' && requestId.startsWith('antumi-option-') && typeof subtype === 'string') {
+          const mode = body ? Reflect.get(body, 'mode') : undefined
+          const effort = body ? Reflect.get(Reflect.get(body, 'settings') ?? {}, 'effortLevel') : undefined
           queueMicrotask(() => {
-            fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { mode } } })
-            fake.emit(sessionId, { type: 'system', subtype: 'status', status: null, permissionMode: mode })
+            fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: mode !== undefined ? { mode } : {} } })
+            if (subtype === 'set_permission_mode') fake.emit(sessionId, { type: 'system', subtype: 'status', status: null, permissionMode: mode })
+            if (subtype === 'apply_flag_settings' && effort !== undefined) fake.emit(sessionId, { type: 'system', subtype: 'status', status: null, effortLevel: effort })
           })
         }
         // Its checkpoints of the files: put back, or what would be, as Claude answers rewind_files.

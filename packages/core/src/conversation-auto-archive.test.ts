@@ -45,6 +45,18 @@ describe('ConversationStore.idleSince', () => {
     expect(store.idleSince(11 * DAY)).toContain(active)
   })
 
+  it('leaves out what is running, snoozed, or excluded by the user', () => {
+    const idle = store.create('claude', root, []).id
+    const snoozed = store.create('claude', root, []).id
+    store.snooze(snoozed, 20 * DAY)
+    const off = store.create('claude', root, []).id
+    store.setAutoSettleDisabled(off, true)
+    const running = store.create('claude', root, []).id
+    store.update(running, { sessionId: 'still-running' })
+    clock = 10 * DAY
+    expect(store.idleSince(5 * DAY)).toEqual([idle])
+  })
+
   it('counts taking a conversation out of the archive as activity', () => {
     const id = store.create('claude', root, []).id
     store.setArchived(id, true)

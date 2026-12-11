@@ -34,7 +34,8 @@ const DEFAULTS = {
   worktreeRoot: null,
   resetAnnouncements: true,
   disabledAgents: [],
-  pullRequestAutoAccept: false
+  pullRequestAutoAccept: false,
+  computerUse: false
 } satisfies Required<ChatSettings>
 // A run nobody watches is meant to go on without them: a new install lets it. Written at once, so
 // it is what that install keeps; one from before keeps what it had, even with no file yet.
@@ -59,7 +60,8 @@ const Saved = z.object({
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
-  pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept)
+  pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
+  computerUse: z.boolean().catch(DEFAULTS.computerUse)
 }).catch(DEFAULTS)
 
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
@@ -130,7 +132,8 @@ export class ChatSettingsStore {
       worktreeRoot,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
-      pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept
+      pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
+      computerUse: patch.computerUse ?? this.settings.computerUse
     }
     await writePrivateJson(this.file, { version: 1, ...next })
     this.settings = next

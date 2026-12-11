@@ -1508,5 +1508,60 @@ describe('TaskService', () => {
       writeFileSync(path.join(worktree, 'after-check.txt'), 'changed')
       expect((await service.checks(task.id))[0]?.status).toBe('stale')
     })
+
+    it('runs a standalone check, refuses a repeated click, and records a moved workspace as stale', async () => {
+      const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))
+      const terminals = projectTerminals()
+      service.setWorktreeSetup(new WorktreeSetup(configs, terminals))
+      const repo = configured('standalone')
+      await configs.trust(repo, (await configs.info(repo))?.hash ?? '')
+      const task = readyTask('Standalone check', [repo])
+      await service.start(task.id)
+      await settle()
+
+      terminals.codes['pnpm test'] = 0
+      terminals.hold()
+      const running = service.runCheck(task.id)
+      await expect(service.runCheck(task.id)).rejects.toMatchObject({ reason: 'check-running' })
+      expect(service.checkRunning(task.id)).toBe(true)
+      // Wait until the command started (the before snapshot is already taken), then move the
+      // workspace under it.
+      await expect.poll(() => terminals.ran.some((run) => run.purpose === 'check')).toBe(true)
+
+      // The workspace moves while the check runs: the pass no longer describes what is there.
+      const worktree = service.get(task.id).repos[0]?.worktreePath ?? ''
+      writeFileSync(path.join(worktree, 'moved-during-check.txt'), 'changed')
+      terminals.release()
+
+      const [check] = await running
+      expect(check).toMatchObject({ command: 'pnpm test', exitCode: 0, status: 'stale' })
+      expect(service.checkRunning(task.id)).toBe(false)
+      // Evidence only: the task is still running, not handed in for review.
+      expect(service.get(task.id).status).toBe('running')
+      expect((await service.checks(task.id))[0]?.status).toBe('stale')
+    })
+
+    it('hands one failed standalone check to the agent at most once', async () => {
+      const configs = new ProjectConfigStore(path.join(dir, 'project-trust.json'))
+      const terminals = projectTerminals()
+      service.setWorktreeSetup(new WorktreeSetup(configs, terminals))
+      const repo = configured('handoff')
+      await configs.trust(repo, (await configs.info(repo))?.hash ?? '')
+      const task = readyTask('Hand a check back', [repo])
+      await service.start(task.id)
+      await settle()
+
+      terminals.codes['pnpm test'] = 1
+      const [check] = await service.runCheck(task.id)
+      expect(check).toMatchObject({ command: 'pnpm test', exitCode: 1, status: 'failed' })
+
+      const send = vi.spyOn(conversations, 'send')
+      await service.handoffChecks(task.id, [check!.id])
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(told(task.id)).toContain('test failed: login.spec')
+      // The same recorded check is not handed over again, even after a retry or a double click.
+      await service.handoffChecks(task.id, [check!.id])
+      expect(send).toHaveBeenCalledTimes(1)
+    })
   })
 })

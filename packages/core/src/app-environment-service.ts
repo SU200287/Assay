@@ -8,15 +8,30 @@ type Deps = {
   terminals: Pick<TerminalService, 'list' | 'run' | 'read' | 'stop'>
   ports: Pick<PortService, 'list'>
   configs: Pick<ProjectConfigStore, 'info'>
+  // Whether an already running page answers; injected so tests need no real server.
+  probe?: (url: string) => Promise<boolean>
   now?: () => number
   emit: (environment: AppEnvironment) => void
 }
 
 const START_TIMEOUT_MS = 45_000
+const PROBE_TIMEOUT_MS = 5_000
 const POLL_MS = 500
 const DEV_TITLE = 'Dev Server'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Any HTTP answer means the page is served: a login redirect or a 500 still comes from the app.
+async function probeExternal(url: string): Promise<boolean> {
+  if (!/^https?:\/\//i.test(url)) return false
+  try {
+    const response = await fetch(url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+    await response.body?.cancel().catch(() => {})
+    return true
+  } catch {
+    return false
+  }
+}
 
 // A project's dev server, held in a terminal owned by the conversation. The agent and the user
 // share it: the agent gets the URL and logs, the shell shows the same terminal and browser tab.
@@ -24,9 +39,11 @@ export class AppEnvironmentService {
   private readonly environments = new Map<string, AppEnvironment>()
   private readonly starting = new Map<string, Promise<AppEnvironment>>()
   private readonly now: () => number
+  private readonly probe: (url: string) => Promise<boolean>
 
   constructor(private readonly deps: Deps) {
     this.now = deps.now ?? Date.now
+    this.probe = deps.probe ?? probeExternal
   }
 
   get(conversationId: string): AppEnvironment | null {
@@ -80,6 +97,24 @@ export class AppEnvironmentService {
     return environment
   }
 
+  // 启动前就缺配置或未信任时，也让界面收到一个失败环境：否则 Agent 调用 env_start 失败后，
+  // 用户看不到「配置运行」入口，只能干等一条错误。
+  private refuse(conversationId: string, projectPath: string, reason: string, message: string): Rejection {
+    this.set({
+      conversationId,
+      projectPath,
+      status: 'failed',
+      command: '',
+      cwd: projectPath,
+      port: null,
+      url: null,
+      terminalId: null,
+      startedAt: this.now(),
+      lastError: message
+    })
+    return new Rejection(reason, message)
+  }
+
   private async startNow(conversationId: string, projectPath?: string): Promise<AppEnvironment> {
     const existing = this.environments.get(conversationId)
     if (existing?.status === 'running') return existing
@@ -94,9 +129,34 @@ export class AppEnvironmentService {
     const path = projectPath ?? existing?.projectPath
     if (!path) throw new Rejection('environment-no-project', '这个会话没有项目路径')
     const info = await this.deps.configs.info(path)
-    if (!info) throw new Rejection('project-run-not-configured', '项目没有 project.json')
-    if (!info.config.dev) throw new Rejection('project-run-not-configured', 'project.json 还没有 dev 命令')
-    if (!info.trusted) throw new Rejection('project-config-untrusted', '先信任这个项目的运行配置')
+    if (!info) throw this.refuse(conversationId, path, 'project-run-not-configured', '项目没有 project.json；在环境栏的「编辑配置」里填写启动命令或页面地址，保存启动后会自动继续验证')
+    // 没有 dev 命令时，url 指向一个已经运行的外部页面（IIS、已部署站点）。core 不启动
+    // 进程，只确认地址可达，之后浏览器工具照常打开和验证。
+    if (!info.config.dev) {
+      if (!info.config.url) throw this.refuse(conversationId, path, 'project-run-not-configured', 'project.json 没有 dev 命令；页面已由 IIS 等外部服务运行时请在「编辑配置」里填写 url，保存启动后会自动继续验证')
+      if (info.config.url.includes('{port}')) throw this.refuse(conversationId, path, 'project-run-not-configured', 'url 里的 {port} 需要 dev 命令启动的端口')
+      const external: AppEnvironment = {
+        conversationId,
+        projectPath: path,
+        status: 'starting',
+        command: '',
+        cwd: path,
+        port: requestedPort(info.config.url),
+        url: info.config.url,
+        terminalId: null,
+        external: true,
+        startedAt: this.now(),
+        lastError: null
+      }
+      this.set(external)
+      if (await this.probe(info.config.url)) return this.set({ ...external, status: 'running' })
+      return this.set({
+        ...external,
+        status: 'failed',
+        lastError: `外部地址无法访问：${info.config.url}；确认服务已启动，或修改配置里的 url`
+      })
+    }
+    if (!info.trusted) throw this.refuse(conversationId, path, 'project-config-untrusted', '先信任这个项目的运行配置')
 
     const env: AppEnvironment = {
       conversationId,
@@ -173,6 +233,7 @@ export class AppEnvironmentService {
   async stop(conversationId: string): Promise<AppEnvironment> {
     const env = this.environments.get(conversationId)
     if (!env) throw new Rejection('environment-not-found', '这个会话没有运行中的项目')
+    // 外部服务没有 terminalId：只关闭这里的记录，不结束 IIS 等外部进程。
     if (env.terminalId) await this.deps.terminals.stop(conversationId, env.terminalId, true).catch(() => {})
     env.status = 'stopped'
     env.terminalId = null

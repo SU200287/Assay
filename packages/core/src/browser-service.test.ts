@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALLOW_SITE_ALWAYS, type ChatDecision } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { BrowserService, type BrowserEvent } from './browser-service'
@@ -212,6 +212,45 @@ describe('BrowserService', () => {
     expect(asks).toEqual([])
     now += 6_000
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
+  it('tells the panel when the user stops driving a tab', async () => {
+    const connection = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(connection, CONV_A)
+    // 到期那一刻 isDriving 已经是 false；界面必须仍能收到一条 userDriving=false 的标签页状态。
+    vi.useFakeTimers()
+    try {
+      host.emit({ event: 'userInput', tabId: opened.tab.id })
+      expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+      now += 5_000
+      vi.advanceTimersByTime(5_000)
+      expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+      const lastTabs = events.findLast((event): event is Extract<BrowserEvent, { type: 'tabs' }> => event.type === 'tabs')
+      expect(lastTabs?.tabs.find((tab) => tab.id === opened.tab.id)?.userDriving).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells the panel when an explicitly held tab is handed back', async () => {
+    const connection = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(connection, CONV_A)
+    vi.useFakeTimers()
+    try {
+      service.takeControl(connection, opened.tab.id)
+      // 5 秒窗口过去后仍由 held 保持接管；交还必须补发一次状态。
+      now += 6_000
+      vi.advanceTimersByTime(6_000)
+      expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+      service.handBack(connection, opened.tab.id)
+      expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+      const lastTabs = events.findLast((event): event is Extract<BrowserEvent, { type: 'tabs' }> => event.type === 'tabs')
+      expect(lastTabs?.tabs.find((tab) => tab.id === opened.tab.id)?.userDriving).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says when a conversation\'s agent is given something of a page, and not before', async () => {

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node ../../scripts/build-plugins.mjs && tsx watch src/main.ts",
     "start": "node ../../scripts/build-plugins.mjs && tsx src/main.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "assay": "node bin/assay.mjs",
+    "assay-mcp": "node bin/assay-mcp.mjs"
   },
   "dependencies": {
     "@antumi/protocol": "workspace:*",
@@ -26,5 +28,9 @@
     "@types/yauzl": "^3.4.0",
     "tsx": "catalog:",
     "typescript": "catalog:"
+  },
+  "bin": {
+    "assay": "./bin/assay.mjs",
+    "assay-mcp": "./bin/assay-mcp.mjs"
   }
 }

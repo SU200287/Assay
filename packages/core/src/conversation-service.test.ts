@@ -1927,6 +1927,45 @@ describe('ConversationService', () => {
     expect(service.setPinned(task.id, true).pinnedAt).toEqual(expect.any(Number))
   })
 
+  it('settles a conversation out of the working list, clearing its pin and snooze', () => {
+    const created = store.create('claude', root, [root])
+    service.setPinned(created.id, true)
+    service.snooze(created.id, Date.now() + 60_000)
+
+    const settled = service.settle(created.id)
+    expect(settled).toMatchObject({ settledAt: expect.any(Number), pinnedAt: null, snoozedUntil: null })
+    expect(settled.updatedAt).toBe(created.updatedAt)
+    expect(service.settle(created.id).settledAt).toBe(settled.settledAt)
+
+    expect(service.unsettle(created.id).settledAt).toBeNull()
+    service.snooze(created.id, Date.now() + 60_000)
+    expect(service.wake(created.id).snoozedUntil).toBeNull()
+    expect(service.setAutoSettleDisabled(created.id, true).autoSettleDisabled).toBe(true)
+    service.wakeOnActivity(created.id)
+    expect(service.get(created.id)).toMatchObject({ settledAt: null, snoozedUntil: null })
+  })
+
+  it('refuses to settle or snooze while the agent works, or once archived', async () => {
+    const chat = await codexOpens(service.create('codex', []))
+    await service.send(chat.id, 'work')
+    daemon.emit(chat.sessionId!, { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } })
+    expect(service.get(chat.id).chat?.turn).toBe('running')
+    const reasonOf = (run: () => unknown): string | undefined => {
+      try {
+        run()
+        return undefined
+      } catch (error) {
+        return (error as { reason?: string }).reason
+      }
+    }
+    expect(reasonOf(() => service.settle(chat.id))).toBe('chat-busy')
+    expect(reasonOf(() => service.snooze(chat.id, Date.now() + 60_000))).toBe('chat-busy')
+
+    const idle = store.create('claude', root, [])
+    await service.setArchived(idle.id, true)
+    expect(reasonOf(() => service.settle(idle.id))).toBe('conversation-archived')
+  })
+
   it('archives an idle conversation read-only, letting its agent go, and takes it out to go on', async () => {
     const echo = daemon.reply
     daemon.reply = () => {}
@@ -2130,7 +2169,8 @@ describe('ConversationService', () => {
     await service.send(created.id, 'Refactor the parser')
     await settle()
     expect(prompts[0]).toContain('Refactor the parser')
-    expect(prompts[0]).toContain('echo: Refactor the parser')
+    // 标题只看用户自己说的话，助手回复不参与，避免标题被回答内容带偏。
+    expect(prompts[0]).not.toContain('echo: Refactor the parser')
     expect(service.get(created.id)).toMatchObject({ title: '主题 1', titleLocked: false })
     await service.send(created.id, 'Check the API')
     await settle()
@@ -4068,6 +4108,80 @@ describe('ConversationService', () => {
     expect(leading.squadRunId ?? null).toBeNull()
     expect(memoryOff(9)).toEqual(off)
     expect(daemon.spawns).toHaveLength(10)
+  })
+
+  it('pages a stage by item cursor without losing the tail of the stage', () => {
+    const recorded = store.create('claude', root, [root], randomUUID(), {})
+    const stage = store.startStage(recorded.id, 'claude', 'recorded', 0)
+    const at = (index: number) => index + 1
+    const items: ChatItem[] = [
+      { stageId: stage.id, revision: 1, at: at(0), kind: 'user', id: 'u:1', text: 'first', images: [] },
+      { stageId: stage.id, revision: 1, at: at(1), kind: 'assistant', id: 'a:1', text: 'one', streaming: false },
+      { stageId: stage.id, revision: 1, at: at(2), kind: 'user', id: 'u:2', text: 'second', images: [] },
+      { stageId: stage.id, revision: 1, at: at(3), kind: 'assistant', id: 'a:2', text: 'two', streaming: false },
+      { stageId: stage.id, revision: 1, at: at(4), kind: 'tool', id: 't:1', name: 'Bash', title: 'pnpm test', input: null, status: 'done', output: 'ok', diffs: [] },
+      { stageId: stage.id, revision: 1, at: at(5), kind: 'tool', id: 't:2', name: 'Bash', title: 'pnpm build', input: null, status: 'done', output: 'ok', diffs: [] }
+    ]
+    ChatLog.of(path.join(root, 'sessions'), recorded.id, stage.id).append(
+      items.map((item, index) => ({ dir: 'item', at: at(index), item }))
+    )
+
+    // 首屏从最新往回取，但会补到最近一条用户消息，并带上最新 stage 的 state。
+    const tail = service.chatPageItems(recorded.id, undefined, 2)
+    expect(tail.items.map((item) => item.id)).toEqual(['state', 'u:2', 'a:2', 't:1', 't:2'])
+    expect(tail.cursor).not.toBeNull()
+
+    // item 游标精确接在 u:2 之前，旧页不会跳过同 stage 的前半段。
+    const older = service.chatPageItems(recorded.id, tail.cursor!, 2)
+    expect(older.items.map((item) => item.id)).toEqual(['state', 'a:1'])
+    expect(older.cursor).not.toBeNull()
+    const oldest = service.chatPageItems(recorded.id, older.cursor!, 2)
+    expect(oldest.items.map((item) => item.id)).toEqual(['u:1'])
+    expect(oldest.cursor).toBeNull()
+
+    // 旧 stage 分页不截断 stage，仍然能读到完整历史。
+    expect(service.chatPage(recorded.id).items.map((item) => item.id)).toEqual([
+      'u:1', 'state', 'a:1', 'u:2', 'a:2', 't:1', 't:2'
+    ])
+
+    // 刻度要的是全部用户消息；工具输出不应出现在这个轻量结果里。
+    expect(service.chatUserItems(recorded.id).items.map((item) => item.id)).toEqual(['u:1', 'u:2'])
+    expect(service.chatUserItems(recorded.id, 1)).toMatchObject({
+      items: [{ id: 'u:2' }],
+      truncated: true
+    })
+
+    // 全量查找与跳转：目标之前的页以目标结尾，客户端不需要从尾部逐页翻。
+    expect(service.searchChatItems(recorded.id, 'two')).toMatchObject({
+      hits: [{ itemId: 'a:2', occurrence: 0 }],
+      truncated: false
+    })
+    expect(service.chatPageAround(recorded.id, 'a:1', 2).items.map((item) => item.id)).toEqual(['state', 'a:1'])
+
+    // 全局搜索按 conversation_messages 的序列翻页，并给出可定位的回合。
+    store.addMessage({
+      conversationId: recorded.id,
+      stageId: stage.id,
+      role: 'user',
+      agent: 'claude',
+      text: 'global older',
+      eventKey: 'chat:ref-1:user',
+      complete: true
+    })
+    store.addMessage({
+      conversationId: recorded.id,
+      stageId: stage.id,
+      role: 'user',
+      agent: 'claude',
+      text: 'global newer',
+      eventKey: 'chat:ref-2:user',
+      complete: true
+    })
+    const newest = service.searchHistory('global', { limit: 1 })
+    expect(newest.hits).toMatchObject([{ conversationId: recorded.id, itemId: 'u:ref-2', role: 'user' }])
+    expect(newest.nextCursor).not.toBeNull()
+    const earlier = service.searchHistory('global', { limit: 1, before: newest.nextCursor! })
+    expect(earlier.hits).toMatchObject([{ conversationId: recorded.id, itemId: 'u:ref-1', role: 'user' }])
   })
 
 })

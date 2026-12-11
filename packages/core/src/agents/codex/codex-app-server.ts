@@ -1342,6 +1342,7 @@ export class CodexAppServer implements ChatDriver {
             execution: { status: item.status, exitCode: item.exitCode ?? null }
           } : {}),
           output: item.aggregatedOutput ? clip(item.aggregatedOutput) : null,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
           diffs: [],
           ...(background ? { background: true, ...(earlier.stoppable ? { stoppable: true } : {}) } : {}),
           ...(stopped ? { stopReason: 'user' as const } : {})
@@ -1351,6 +1352,7 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'fileChange': {
         const changes = item.changes ?? []
+        const earlier = this.items.get(toolId)
         this.items.put({
           id: toolId,
           kind: 'tool',
@@ -1359,6 +1361,7 @@ export class CodexAppServer implements ChatDriver {
           input: null,
           status: completed ? this.settled(toolStatus(item.status, null)) : 'running',
           output: null,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
           diffs: changes.map(diffOf)
         }, at)
         return
@@ -1383,6 +1386,7 @@ export class CodexAppServer implements ChatDriver {
           input: Object.keys(args).length && (!browser || showBrowserInput(browser)) ? clip(JSON.stringify(args, null, 2), 4000) : null,
           status: completed ? this.settled(item.error ? 'failed' : toolStatus(item.status, null)) : 'running',
           output: result.text,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
           diffs: [],
           ...(images?.length ? { images } : {})
         }, at)
@@ -1408,13 +1412,25 @@ export class CodexAppServer implements ChatDriver {
       case CODEX_IMAGE_VIEW: {
         // The picture is on disk; the chat shows it from there (toolImagePath).
         if (!item.path) return
-        this.items.put({ id: toolId, kind: 'tool', name: CODEX_IMAGE_VIEW, title: item.path, input: null, status: completed ? 'done' : 'running', output: null, diffs: [] }, at)
+        const earlier = this.items.get(toolId)
+        this.items.put({
+          id: toolId,
+          kind: 'tool',
+          name: CODEX_IMAGE_VIEW,
+          title: item.path,
+          input: null,
+          status: completed ? 'done' : 'running',
+          output: null,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
+          diffs: []
+        }, at)
         return
       }
       case CODEX_IMAGE_GENERATION: {
         // Shown from the file it saved, like an imageView; the bytes it also sends are left out.
         const failure = typeof item.failure === 'string' ? item.failure : item.failure?.message ?? null
         const failed = item.status === 'failed' || failure !== null
+        const earlier = this.items.get(toolId)
         this.items.put({
           id: toolId,
           kind: 'tool',
@@ -1423,12 +1439,24 @@ export class CodexAppServer implements ChatDriver {
           input: item.revisedPrompt ? clip(item.revisedPrompt, 4000) : null,
           status: completed ? this.settled(failed ? 'failed' : 'done') : 'running',
           output: failure,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
           diffs: []
         }, at)
         return
       }
       case 'webSearch': {
-        this.items.put({ id: toolId, kind: 'tool', name: 'webSearch', title: item.query ?? '', input: null, status: completed ? 'done' : 'running', output: null, diffs: [] }, at)
+        const earlier = this.items.get(toolId)
+        this.items.put({
+          id: toolId,
+          kind: 'tool',
+          name: 'webSearch',
+          title: item.query ?? '',
+          input: null,
+          status: completed ? 'done' : 'running',
+          output: null,
+          durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
+          diffs: []
+        }, at)
         return
       }
       case 'collabAgentToolCall': {
@@ -1453,6 +1481,7 @@ export class CodexAppServer implements ChatDriver {
     if (receiver) this.agents.set(receiver, id)
     const state = receiver ? item.agentsStates?.[receiver] : undefined
     const spawnFailed = completed && item.status !== 'completed'
+    const earlier = this.items.get(id)
     this.items.put({
       id,
       kind: 'tool',
@@ -1461,6 +1490,7 @@ export class CodexAppServer implements ChatDriver {
       input: prompt ? clip(JSON.stringify({ prompt }), 4000) : null,
       status: spawnFailed ? this.settled(item.status === 'interrupted' ? 'interrupted' : 'failed') : (AGENT_STATUS[state?.status ?? ''] ?? 'running'),
       output: state?.message ?? null,
+      durationMs: completed && earlier?.kind === 'tool' ? Math.max(0, at - earlier.at) : undefined,
       diffs: []
     }, at)
   }
@@ -1472,7 +1502,10 @@ export class CodexAppServer implements ChatDriver {
     if (tool?.kind !== 'tool' || !next) return
     // Closing a subagent that had finished says it was shut down, which is no news of how it did.
     if (status === 'shutdown' && tool.status !== 'running') return
-    this.items.put({ ...tool, status: this.settled(next), output: message ?? tool.output }, at)
+    const settled = this.settled(next)
+    // 子 Agent 结束时的总耗时，起点是它的启动调用首次出现的时间。
+    const duration = settled !== 'running' && tool.status === 'running' ? { durationMs: Math.max(0, at - tool.at) } : {}
+    this.items.put({ ...tool, status: settled, output: message ?? tool.output, ...duration }, at)
   }
 
   private serverRequest(method: string, rawId: string | number, params: unknown, at: number): void {
@@ -1727,7 +1760,9 @@ export class CodexAppServer implements ChatDriver {
     for (const item of this.items.list()) {
       if (item.kind === 'assistant' && item.streaming) this.items.put({ ...item, streaming: false }, at)
       // Unlike a command, a picture never outlives its turn: one still drawing was given up on.
-      if (item.kind === 'tool' && item.name === CODEX_IMAGE_GENERATION && item.status === 'running') this.items.put({ ...item, status: 'failed' }, at)
+      if (item.kind === 'tool' && item.name === CODEX_IMAGE_GENERATION && item.status === 'running') {
+        this.items.put({ ...item, status: 'failed', durationMs: Math.max(0, at - item.at) }, at)
+      }
     }
     for (const [requestId, pending] of [...this.pending]) {
       if (pending.kind !== 'plan') this.resolve(requestId, 'cancelled', null, at)

@@ -1,4 +1,4 @@
-import type { PullRequestCheck, PullRequestComment, PullRequestFailure, PullRequestMergeMethod, PullRequestProblem, PullRequestRepo, PullRequestReview } from '@antumi/protocol'
+import type { PullRequestCheck, PullRequestComment, PullRequestFailure, PullRequestMergeMethod, PullRequestProblem, PullRequestRepo, PullRequestReview, PullRequestReviewCapabilities, PullRequestReviewCommentDraft, PullRequestReviewFile, PullRequestReviewThread, PullRequestReviewVerdict } from '@antumi/protocol'
 
 // What PullRequestService needs of a host (GitHub, GitLab): each client keeps its own credentials,
 // talks only to its own API, and answers in these terms.
@@ -40,6 +40,18 @@ export type HostPull = {
 
 export type CreatePullFields = { title: string; body: string; head: string; base: string; draft: boolean }
 
+// One review to submit: the head the drafts were written against, the verdict, the summary, and
+// the inline comments. A host that cannot ask for changes leaves that verdict out of capabilities.
+export type HostReviewSubmission = {
+  expectedHeadSha: string
+  verdict: PullRequestReviewVerdict
+  body: string
+  comments: readonly PullRequestReviewCommentDraft[]
+}
+
+export type HostReviewThreads = { threads: PullRequestReviewThread[]; truncated?: boolean }
+export type HostReviewFiles = { files: PullRequestReviewFile[]; truncated?: boolean }
+
 export interface PullRequestHost {
   // Whether any credential for the repo's host is at hand, without asking it; the `auth` blocker.
   available(repo?: PullRequestRepo): Promise<boolean>
@@ -55,8 +67,23 @@ export interface PullRequestHost {
   comments(repo: PullRequestRepo, number: number): Promise<PullRequestComment[]>
   // The end of a failed job's log, or null when there is none to read.
   jobLogTail(repo: PullRequestRepo, jobId: string): Promise<string | null>
+  // Restarts the failed checks among `checks` where the host can, and says how many it did. A
+  // check kind the host cannot restart in place is skipped, never guessed at.
+  rerunChecks(repo: PullRequestRepo, number: number, checks: readonly PullRequestCheck[]): Promise<number>
   // Merges only while the head is still `sha`; the host refuses when it moved.
   merge(repo: PullRequestRepo, number: number, method: PullRequestMergeMethod, sha: string): Promise<void>
+  // What this host, with the account it uses for the repo, lets the review view do. A false entry
+  // is a real unsupported case; it is never a silently dead action.
+  reviewCapabilities(repo: PullRequestRepo): PullRequestReviewCapabilities
+  // Review threads as the host has them, with the ids reply and resolve take.
+  reviewThreads(repo: PullRequestRepo, number: number): Promise<HostReviewThreads>
+  // The changed files and hunks a draft comment can anchor on.
+  reviewFiles(repo: PullRequestRepo, number: number): Promise<HostReviewFiles>
+  replyToThread(repo: PullRequestRepo, number: number, threadId: string, body: string): Promise<void>
+  // Resolve or unresolve; the host refuses a thread it cannot resolve.
+  resolveThread(repo: PullRequestRepo, number: number, threadId: string, resolved: boolean): Promise<void>
+  // Posts the review on the host. Nothing is kept locally as if it had been posted.
+  submitReview(repo: PullRequestRepo, number: number, review: HostReviewSubmission): Promise<void>
 }
 
 // The last `max` bytes of a stream, so a huge log is never held whole.
