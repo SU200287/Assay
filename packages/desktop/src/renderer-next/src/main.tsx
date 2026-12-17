@@ -15,12 +15,15 @@ import { TaskBoard } from './app/TaskBoard'
 import { ToastHost } from './app/ToastHost'
 import { ConfirmHost } from './ui/ConfirmDialog'
 import { PromptHost } from './ui/PromptDialog'
+import { useBrowserOcclusionObserver } from './dock/browser-occlusion'
 // 壳层 P0 样式放在组件样式之后，900px 收口规则才能覆盖更早的响应式声明。
 import './ui/shell-chrome.css'
 // Loaded after the component styles so its keyboard and contrast rules win.
 import './ui/accessibility.css'
 
 function AssayRoot() {
+  // 原生浏览器页面盖在 renderer 之上；任何对话框出现时都要先把页面收下去。
+  useBrowserOcclusionObserver()
   useEffect(() => {
     // 跳过链接需要一个可聚焦的主区域；App 已经渲染 <main>，这里只补 id 和程序化焦点，
     // 不改动 App 的组件逻辑。

@@ -14,8 +14,22 @@ describe('queue edit', () => {
     expect(call).toHaveBeenCalledWith('conversations.cancelQueued', {
       id: 'chat-1',
       ref: 'ref-1',
-      requireQueued: true
+      requireQueued: true,
+      editLease: expect.any(String)
     })
+  })
+
+  it('reuses the same edit lease after an uncertain failure and drops it once withdrawn', async () => {
+    const call = vi.fn().mockRejectedValueOnce(new Error('core is restarting')).mockResolvedValue({})
+    await expect(takeQueuedForEdit(rpcOf(call), 'chat-lease', 'ref-lease')).resolves.toMatchObject({
+      ok: false,
+      kind: 'failed'
+    })
+    const firstLease = call.mock.calls[0]?.[1] as { editLease?: string }
+    await expect(takeQueuedForEdit(rpcOf(call), 'chat-lease', 'ref-lease')).resolves.toEqual({ ok: true })
+    const secondLease = call.mock.calls[1]?.[1] as { editLease?: string }
+    expect(firstLease.editLease).toBeTruthy()
+    expect(secondLease.editLease).toBe(firstLease.editLease)
   })
 
   it('reports a message that already left the queue instead of pretending it was withdrawn', async () => {

@@ -43,3 +43,25 @@ export type FolderChanges = z.infer<typeof FolderChanges>
 
 export const FileDiff = z.object({ diff: z.string(), truncated: z.boolean() })
 export type FileDiff = z.infer<typeof FileDiff>
+
+// 本轮开始到结束时工作区实际变化的文件（对比 Git 工作区改动或 TFVC 挂起更改）。
+// path 相对 root，统一用 / 分隔；root 是实际读取的工作区根目录（任务 worktree 或会话项目目录）。
+export const TurnWorkspaceFile = z.object({
+  path: z.string(),
+  root: z.string(),
+  change: z.enum(['add', 'update', 'delete']),
+  // 0 表示没有统计到（例如 TFVC 修改文件或二进制文件）。
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative()
+})
+export type TurnWorkspaceFile = z.infer<typeof TurnWorkspaceFile>
+
+// core 按轮记录的整个工作区改动；测试文件由界面过滤，不在记录层丢弃。
+export const TurnWorkspaceChange = z.object({
+  // 与聊天里的 turn 项同一个 id。
+  turnId: z.string(),
+  stageId: z.string(),
+  settledAt: z.number(),
+  files: z.array(TurnWorkspaceFile)
+})
+export type TurnWorkspaceChange = z.infer<typeof TurnWorkspaceChange>

@@ -3,6 +3,7 @@ import { AGENT_KINDS, agentDescriptor, RpcError, type Task } from '@antumi/proto
 import { useCore } from '../core/core'
 import { useShell } from './store'
 import { confirmAction } from '../ui/confirm'
+import { promptAction } from '../ui/prompt'
 import {
   boardColumns,
   boardProjects,
@@ -16,6 +17,9 @@ import {
   type TaskSort
 } from './task-board'
 import { TaskDependenciesEditor } from './TaskDependencies'
+import { quickTaskProject } from './task-board-quick'
+import { TaskEditDialog } from './TaskEditDialog'
+import { TaskLaunchDialog } from './TaskLaunchDialog'
 import './task-dependencies.css'
 import './task-automation.css'
 
@@ -47,6 +51,7 @@ export function TaskBoard() {
   const setDockTab = useShell((state) => state.setDockTab)
   const notify = useShell((state) => state.notify)
   const tasks = useCore((state) => state.tasks)
+  const recentProjects = useCore((state) => state.recentProjects)
   const rpc = useCore((state) => state.rpc)
   const select = useCore((state) => state.select)
   const moveTask = useCore((state) => state.moveTask)
@@ -59,6 +64,8 @@ export function TaskBoard() {
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const [dependencyId, setDependencyId] = useState<string | null>(null)
+  const [launchTaskId, setLaunchTaskId] = useState<string | null>(null)
+  const [editTaskId, setEditTaskId] = useState<string | null>(null)
   const [dependencySaving, setDependencySaving] = useState(false)
   const [dependencyError, setDependencyError] = useState<string | null>(null)
   const [autoRunSaving, setAutoRunSaving] = useState(false)
@@ -115,6 +122,35 @@ export function TaskBoard() {
     setDependencyError(null)
   }
 
+  // 看板快速加一条待启动任务：只问标题，项目取当前筛选或最近使用；Agent 在启动时再选。
+  const quickAddTask = async () => {
+    if (!rpc) return
+    const project = quickTaskProject(filter.project, projects, recentProjects)
+    if (!project) {
+      notify('先选择一个项目，或从新任务页面创建')
+      return
+    }
+    const title = await promptAction({
+      title: '新建任务',
+      label: '标题',
+      placeholder: '例如 修复登录错误',
+      maxLength: 200,
+      confirmLabel: '创建'
+    })
+    if (title === null) return
+    const value = title.trim()
+    if (!value) return
+    try {
+      const task = await rpc.call('tasks.create', { title: value, repos: [project] })
+      useCore.setState((state) => ({
+        tasks: [task, ...state.tasks.filter((each) => each.id !== task.id)]
+      }))
+      notify(`已创建任务：${task.title}`)
+    } catch (error) {
+      notify(`创建任务失败：${describeError(error)}`)
+    }
+  }
+
   const saveDependencies = async (taskId: string, dependsOn: string[]) => {
     if (!rpc) return
     setDependencySaving(true)
@@ -148,13 +184,37 @@ export function TaskBoard() {
     if (!rpc || batchBusy !== null) return
     const targets = readyTasks
     if (targets.length === 0) return
+    const confirmed = await confirmAction({
+      title: `启动 ${targets.length} 个任务？`,
+      description: '每个任务按它保存的 Agent、模型和权限模式启动；需要逐项调整时请单独启动。',
+      details: targets
+        .map((task) => `${task.title} · ${task.agent ? agentDescriptor(task.agent).label : '未指定 Agent'}`)
+        .join('\n'),
+      confirmLabel: '启动'
+    })
+    if (!confirmed) return
     setBatchBusy('start')
     setBatchReport([])
     const failures: string[] = []
     let started = 0
     for (const task of targets) {
       try {
-        await rpc.call('tasks.start', { id: task.id, allowBypass: false })
+        const mode = task.launch.permissionMode
+        const launchOptions = rpc.features.includes('task-launch-options')
+          ? {
+              ...(mode ? { permissionMode: mode } : {}),
+              ...(task.launch.model !== undefined ? { model: task.launch.model } : {}),
+              ...(task.launch.effort !== undefined ? { effort: task.launch.effort } : {}),
+              ...(task.launch.modelProvider !== undefined
+                ? { modelProvider: task.launch.modelProvider }
+                : {})
+            }
+          : {}
+        await rpc.call('tasks.start', {
+          id: task.id,
+          allowBypass: mode === 'bypass',
+          ...launchOptions
+        })
         started += 1
       } catch (error) {
         failures.push(`${task.title}：${describeError(error)}`)
@@ -174,9 +234,9 @@ export function TaskBoard() {
     const targets = runningTasks
     if (targets.length === 0) return
     const confirmed = await confirmAction({
-      title: `停止 ${targets.length} 个进行中的任务？`,
+      title: `停止并放弃 ${targets.length} 个进行中的任务？`,
       description: '正在运行的 Agent 会停止，任务转为已放弃；聊天和 worktree 会保留，之后可以在看板重新打开。',
-      confirmLabel: '停止任务',
+      confirmLabel: '停止并放弃',
       danger: true
     })
     if (!confirmed) return
@@ -207,16 +267,8 @@ export function TaskBoard() {
       openDependencies(task)
       return
     }
-    try {
-      const next = await rpc.call('tasks.start', { id: task.id, allowBypass: false })
-      if (next.conversationId) {
-        openChat(next.conversationId)
-        await select(next.conversationId)
-      }
-      setOpen(false)
-    } catch (error) {
-      notify(`启动任务失败：${error instanceof Error ? error.message : String(error)}`)
-    }
+    // 启动前确认分支起点、权限模式和 Agent/模型；启动失败仍保留该任务，可重试。
+    setLaunchTaskId(task.id)
   }
 
   const openTask = async (task: Task) => {
@@ -243,9 +295,14 @@ export function TaskBoard() {
             <strong>任务看板</strong>
             <span>{narrowed ? `${totalShown} 个匹配` : `${tasks.filter((task) => task.status !== 'abandoned').length} 个任务`}</span>
           </div>
-          <button type="button" className="icon-btn" aria-label="关闭看板" onClick={() => setOpen(false)}>
-            ×
-          </button>
+          <div className="board-head-actions">
+            <button type="button" className="btn small" onClick={() => void quickAddTask()}>
+              新建任务
+            </button>
+            <button type="button" className="icon-btn" aria-label="关闭看板" onClick={() => setOpen(false)}>
+              ×
+            </button>
+          </div>
         </header>
 
         <div className="board-filters">
@@ -313,7 +370,7 @@ export function TaskBoard() {
             title={cancelSupported ? '停止并放弃进行中的任务；聊天和工作树保留，可在看板重新打开' : '当前 core 不支持取消任务'}
             onClick={() => void stopRunningTasks()}
           >
-            停止进行中{runningTasks.length > 0 ? ` (${runningTasks.length})` : ''}
+            停止并放弃{runningTasks.length > 0 ? ` (${runningTasks.length})` : ''}
           </button>
         </div>
 
@@ -405,6 +462,14 @@ export function TaskBoard() {
                           >
                             {task.dependsOn.length > 0 ? `依赖 ${task.dependsOn.length}` : '依赖'}
                           </button>
+                          <button
+                            type="button"
+                            className="board-card-deps"
+                            aria-label={`编辑任务：${task.title}`}
+                            onClick={() => setEditTaskId(task.id)}
+                          >
+                            编辑
+                          </button>
                           {task.autoRun ? (
                             <span className="board-card-auto" title="依赖全部完成后会自动启动一次">
                               自动运行
@@ -443,6 +508,22 @@ export function TaskBoard() {
             }}
           />
         ) : null}
+        {launchTaskId ? (
+          <TaskLaunchDialog
+            taskId={launchTaskId}
+            onClose={() => setLaunchTaskId(null)}
+            onStarted={() => {
+              setLaunchTaskId(null)
+              setOpen(false)
+            }}
+          />
+        ) : null}
+        {editTaskId
+          ? (() => {
+              const editing = tasks.find((task) => task.id === editTaskId)
+              return editing ? <TaskEditDialog task={editing} onClose={() => setEditTaskId(null)} /> : null
+            })()
+          : null}
       </div>
     </div>
   )

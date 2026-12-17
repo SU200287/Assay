@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { agentDescriptor, type AttributionLine, type RpcConnection } from '@antumi/protocol'
 import { Icon } from '../ui/Icon'
 import { useShell } from '../app/store'
+import { useCore } from '../core/core'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import '../conversation/performance.css'
 import './diff-attribution.css'
@@ -549,10 +550,26 @@ export function DiffView({
     if (!pending.length || sending) return
     setSending(true)
     try {
+      // 批量批注同时写入任务复验清单；旧 core 没有批量 RPC 时保持只发消息，不阻断主流程。
+      const taskId = useCore.getState().conversations.find((each) => each.id === conversationId)?.taskId
+      let reviewFailure: string | null = null
+      if (taskId && rpc.features.includes('task-review-batch')) {
+        const labels = pending.map((note) => {
+          const { lineNumber } = reviewNoteContext(lines, note)
+          return `${path}:${lineNumber} ${note.text}`.slice(0, 500)
+        })
+        try {
+          await rpc.call('tasks.addReviewNotes', { id: taskId, conversationId, labels })
+        } catch (error) {
+          reviewFailure = error instanceof Error ? error.message : String(error)
+        }
+      }
       // queue: 让评审意见在 Agent 当前回合结束后发送，不打断正在执行的工作。
       const body = formatReviewRequest(path, lines, pending)
       await rpc.call('conversations.send', { id: conversationId, text: body, queue: true })
-      notify(`已把 ${pending.length} 条评审意见发给 Agent`)
+      notify(reviewFailure
+        ? `已把 ${pending.length} 条评审意见发给 Agent，但复验清单保存失败：${reviewFailure}`
+        : taskId ? `已把 ${pending.length} 条评审意见发给 Agent 并加入复验清单` : `已把 ${pending.length} 条评审意见发给 Agent`)
       updateComments(() => [])
     } catch (error) {
       notify(`发送评审意见失败：${error instanceof Error ? error.message : String(error)}`)

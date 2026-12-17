@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { offeredCommand } from '../../agent-commands'
+import { claudeCommandDescription } from './claude-command-descriptions'
 import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
@@ -271,7 +272,11 @@ function commandRows(value: unknown, skillNames?: ReadonlySet<string>): ChatComm
   return (Array.isArray(value) ? value : []).flatMap((row) => {
     const parsed = CommandRow.safeParse(row)
     if (!parsed.success || parsed.data.name.startsWith('__')) return []
-    const command = offeredCommand(parsed.data.name, parsed.data.description, parsed.data.argumentHint)
+    const command = offeredCommand(
+      parsed.data.name,
+      claudeCommandDescription(parsed.data.name, parsed.data.description),
+      parsed.data.argumentHint
+    )
     return [skillNames?.has(command.name) ? { ...command, kind: 'skill' } : command]
   })
 }
@@ -446,6 +451,8 @@ export class ClaudeStream implements ChatDriver {
   private interrupts = 0
   private results = 0
   private messages: StageMessage[] = []
+  // The turn started by /clear: its request read the old context, which the clear dropped.
+  private clearTurn: string | null = null
   // The usage limit Claude Code last refused a request on, until a turn ends.
   private refused: { resetsAt: number | null } | null = null
   // Rate limits reported since the host last took them.
@@ -975,13 +982,17 @@ ${text}` : text
       // The last request's fill is gone with what was compacted. An older CLI says nothing of
       // what is left, so the ring waits for the next request rather than show the old figure.
       const left = compact_metadata?.post_tokens
-      this.state.set({ context: left === undefined ? null : { used: left, window: this.contextWindow ?? this.guessedWindow() } })
+      if (left === undefined) this.state.clearContext()
+      else this.state.setContext({ used: left, window: this.contextWindow ?? this.guessedWindow() })
     }
     const changed = CommandsChanged.safeParse(frame)
     if (changed.success) this.commands = commandRows(changed.data.commands, this.skillNames)
   }
 
   private stream(frame: unknown, at: number): void {
+    // 用户已经停止这一轮（或回合已经结束）：取消途中的 API 流还可能送来增量，
+    // 不能再往思考/正文里追加，否则界面看起来像没有停下来。
+    if (!this.turn || this.stopping) return
     const parsed = StreamFrame.safeParse(frame)
     if (!parsed.success || parsed.data.parent_tool_use_id) return
     const { event } = parsed.data
@@ -1240,7 +1251,7 @@ ${text}` : text
     // Input counts what the model read, cached or not; the dock's context ring uses the same sum.
     const used = result.usage
     const usage = used
-      ? { input: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0), output: used.output_tokens ?? 0 }
+      ? { input: (used.input_tokens ?? 0) + (used.cache_creation_input_tokens ?? 0) + (used.cache_read_input_tokens ?? 0), output: used.output_tokens ?? 0, cacheRead: used.cache_read_input_tokens ?? 0 }
       : null
     // A subagent's report starts a turn the model answers, then the CLI starts another for the same
     // notification and ends it at once, the report already taken: no request, nothing said. That
@@ -1313,6 +1324,11 @@ ${text}` : text
     }
     this.turn = null
     this.state.set({ turnUsage: null })
+    // /clear 丢掉整段会话：这一轮读到的旧上下文不能再算数，下一次请求才会有新读数。
+    if (turn && this.clearTurn === turn.ref) {
+      this.clearTurn = null
+      this.state.clearContext()
+    }
     // Subagents and commands still out keep the stage busy; the working line says what it waits for.
     const agents = state === 'completed' ? this.backgroundAgents() : 0
     const commands = this.backgroundCommands()
@@ -1321,10 +1337,11 @@ ${text}` : text
   }
 
   private finishStreaming(at: number): void {
-    for (const ids of this.streaming.values()) {
-      for (const id of ids) {
-        const item = this.items.get(id)
-        if (item?.kind === 'assistant') this.items.put({ ...item, streaming: false }, at)
+    // 思考项不经过 this.streaming 登记；若回合在思考流中途被中断，这里必须一并收尾，
+    // 否则流式标记会残留，界面会一直显示停止按钮并认为回合仍在运行。
+    for (const item of this.items.list()) {
+      if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) {
+        this.items.put({ ...item, streaming: false }, at)
       }
     }
     this.streaming.clear()
@@ -1437,6 +1454,8 @@ ${text}` : text
       if (user.data.uuid) this.checkpoints.set(ref, user.data.uuid)
       this.queue.sent(ref)
       this.suggested = null
+      // /clear 是 CLI 自己的上下文边界：这一轮请求读的还是旧上下文，结束后不能再显示它。
+      if (typeof text === 'string' && /^\/clear(?:\s|$)/i.test(text.trim())) this.clearTurn = ref
       this.messages.push({ role: 'user', text: messageText(text, images), eventKey: `chat:${ref}:user`, complete: false })
       // Into a running turn, the message is the user steering it, and the turn stays the same one.
       if (this.turn) {

@@ -29,6 +29,16 @@ describe('ChatQueue', () => {
     expect(queue.get('ref-2')).toMatchObject({ held: true })
   })
 
+  it('keeps a message written during a stop for the stop to settle while holding an older queue on an interrupted turn', () => {
+    const queue = new ChatQueue()
+    queue.apply({ dir: 'queue', at, text: 'written before stop', ref: 'before' })
+    queue.apply({ dir: 'queue', at, text: 'written during stop', ref: 'after', afterStop: true })
+    queue.turnEnded('interrupted')
+    expect(queue.get('before')).toMatchObject({ held: true })
+    expect(queue.get('after')).toMatchObject({ held: false, afterStop: true })
+    expect(queue.next()).toMatchObject({ ref: 'after', text: 'written during stop', afterStop: true })
+  })
+
   it('drops one message by its ref, or all of them', () => {
     const queue = new ChatQueue()
     queue.apply({ dir: 'queue', at, text: 'a', ref: 'ref-1' })

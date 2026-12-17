@@ -30,6 +30,7 @@ export function squadCopySeed(squad: Squad, squads: readonly Squad[], createId: 
     name: copyName(squad.name, squads, 200),
     description: squad.description,
     instructions: squad.instructions,
+    autoReview: squad.autoReview,
     members,
     leaderId: members[leaderIndex]!.id
   }

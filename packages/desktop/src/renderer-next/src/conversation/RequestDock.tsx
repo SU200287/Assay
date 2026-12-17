@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import {
   CHAT_PERMISSION_MODES,
   agentDescriptor,
@@ -15,6 +15,11 @@ import { Icon } from '../ui/Icon'
 import { SelectChip } from '../ui/SelectChip'
 import { toolLabel } from '../ui/tool-label'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
+import { RequestContextViewer } from './RequestContextViewer'
+import { Markdown } from '../ui/Markdown'
+import { exportMarkdown } from './local-export'
+import { answerKey, clearAnswer, readAnswer, saveAnswer } from './request-draft'
+import type { RequestContext } from './request-context'
 import './request-dock.css'
 
 export type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
@@ -203,9 +208,13 @@ function OptionLabel({ label }: { label: string }) {
 }
 
 type QuestionCardProps = {
+  draftKey: string
   item: QuestionItem
   busy: boolean
   disabled: boolean
+  /** 提问前 Agent 写的上文；有内容时卡片上提供重新打开阅读窗口的入口。 */
+  context: RequestContext | null
+  onViewContext: () => void
   onRespond: (item: RequestItem, decision: ChatDecision, extra?: RespondExtra) => void
   keys: RefObject<RequestKeyHandlers | null>
 }
@@ -216,13 +225,18 @@ function QuestionRequestCard(props: QuestionCardProps) {
   return <QuestionRequestCardBody {...props} />
 }
 
-function QuestionRequestCardBody({ item, busy, disabled, onRespond, keys }: QuestionCardProps) {
+function QuestionRequestCardBody({ item, draftKey, busy, disabled, context, onViewContext, onRespond, keys }: QuestionCardProps) {
   const { questions } = item
   const card = useRef<HTMLDivElement>(null)
-  const [step, setStep] = useState(0)
-  const [picked, setPicked] = useState<Record<string, string[]>>({})
-  const [typed, setTyped] = useState<Record<string, string>>({})
-  const [typing, setTyping] = useState<Record<string, boolean>>({})
+  const [saved] = useState(() => readAnswer(draftKey))
+  const [step, setStep] = useState(Math.min(saved.step, questions.length - 1))
+  const [picked, setPicked] = useState(saved.picked)
+  const [typed, setTyped] = useState(saved.typed)
+  const [typing, setTyping] = useState(saved.typing)
+  const [unsaved, setUnsaved] = useState(false)
+  useLayoutEffect(() => {
+    setUnsaved(!saveAnswer(draftKey, { step, picked, typed, typing, note: '' }))
+  }, [draftKey, step, picked, typed, typing])
   const advancing = useRef<number | null>(null)
 
   const cancelAdvance = () => {
@@ -390,8 +404,19 @@ function QuestionRequestCardBody({ item, busy, disabled, onRespond, keys }: Ques
         }
       }}
     >
+      {unsaved ? <span role="status">回答未保存，请在离开前复制。</span> : null}
       <div className="request-card-head">
         <span className="request-card-badge">需要你回答</span>
+        {context ? (
+          <button
+            type="button"
+            className="request-context-open"
+            title={context.title ? `查看上文：${context.title}` : '查看 Agent 在这之前写的说明'}
+            onClick={onViewContext}
+          >
+            查看全文
+          </button>
+        ) : null}
         {questions.length > 1 ? (
           <div className="request-question-tabs" role="tablist" aria-label="问题">
             {questions.map((each, index) => (
@@ -689,6 +714,8 @@ function ApprovalRequestCard({
 }
 
 function PlanRequestCard({
+  draftKey,
+  notify,
   item,
   agent,
   modes,
@@ -698,6 +725,8 @@ function PlanRequestCard({
   onStop,
   keys
 }: {
+  draftKey: string
+  notify: (message: string) => void
   item: ApprovalItem
   agent: AgentKind
   modes: readonly string[]
@@ -708,7 +737,11 @@ function PlanRequestCard({
   keys: RefObject<RequestKeyHandlers | null>
 }) {
   const card = useRef<HTMLDivElement>(null)
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState(() => readAnswer(draftKey).note)
+  const [unsaved, setUnsaved] = useState(false)
+  useLayoutEffect(() => {
+    setUnsaved(!saveAnswer(draftKey, { step: 0, picked: {}, typed: {}, typing: {}, note }))
+  }, [draftKey, note])
   // 提交组合来自统一注册表；普通 Enter 仍用于批准执行。
   const submitShortcut = useKeybindingLabel('submit-form')
   const descriptor = agentDescriptor(agent)
@@ -763,6 +796,8 @@ function PlanRequestCard({
       aria-label="计划等待确认"
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (event.nativeEvent.isComposing) return
+        // 在计划正文内展开、复制和打开链接的回车不代表同意执行。
+        if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('details')) return
         if (event.key === 'Escape') {
           // 执行方式的菜单打开时，Esc 先关菜单，不要顺手停掉这一轮。
           if (document.querySelector('.select-menu, .agent-picker-menu')) return
@@ -781,7 +816,9 @@ function PlanRequestCard({
           !event.ctrlKey &&
           !event.metaKey &&
           !event.altKey &&
-          !(event.target instanceof HTMLButtonElement)
+          !(event.target instanceof HTMLButtonElement) &&
+          // 在退回意见等输入控件里按回车只编辑文字，不能把计划当成已批准执行。
+          !(event.target instanceof Element && event.target.closest('input, textarea, select'))
         ) {
           event.preventDefault()
           run()
@@ -801,6 +838,7 @@ function PlanRequestCard({
           />
         ) : null}
       </div>
+      {unsaved ? <span role="status">修改意见未保存，请在离开前复制。</span> : null}
       <h3 className="request-plan-title">{planTitle(detail, item.title)}</h3>
       {steps.length ? (
         <ol className="request-plan-steps">
@@ -812,7 +850,22 @@ function PlanRequestCard({
       {detail ? (
         <details className="request-plan-detail">
           <summary>完整计划</summary>
-          <pre>{detail}</pre>
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => void navigator.clipboard.writeText(detail).then(
+              () => notify('已复制完整计划'),
+              () => notify('复制失败，请选中计划手动复制')
+            )}
+          >
+            复制全文
+          </button>
+          <button type="button" className="btn small ghost" onClick={() => exportMarkdown('plan.md', detail)}>
+            导出计划
+          </button>
+          <div className="request-plan-body">
+            <Markdown text={detail} fold={false} />
+          </div>
         </details>
       ) : null}
       <input
@@ -870,6 +923,7 @@ export function RequestDock({
   onActiveKey,
   onStop,
   notify,
+  contexts,
   enabled = true
 }: {
   conversationId: string
@@ -881,14 +935,41 @@ export function RequestDock({
   onActiveKey: (key: string) => void
   onStop: () => void
   notify: (message: string) => void
+  /** 每个待处理请求前 Agent 写的上文，按请求条目 id 索引。 */
+  contexts?: ReadonlyMap<string, RequestContext>
   enabled?: boolean
 }) {
   const dock = useRef<HTMLDivElement>(null)
   const keys = useRef<RequestKeyHandlers | null>(null)
   const busyRef = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [viewerItemId, setViewerItemId] = useState<string | null>(null)
+  // 同一个请求只自动展开一次阅读窗口；用户关掉后仍可从卡片上的“查看全文”再打开。
+  const autoOpened = useRef<Set<string>>(new Set())
   const shown = items.find((item) => item.id === activeKey) ?? items[0]
   const at = shown ? items.indexOf(shown) : 0
+  const shownContext = shown?.kind === 'question' ? (contexts?.get(shown.id) ?? null) : null
+  const viewerOpen = viewerItemId !== null && shown?.id === viewerItemId && shownContext !== null
+
+  const closeViewer = useCallback(() => {
+    setViewerItemId(null)
+    // 读完回到问题卡片，焦点直接落在卡片上。
+    requestAnimationFrame(() => {
+      dock.current?.querySelector<HTMLElement>('[data-request-card]')?.focus({ preventScroll: true })
+    })
+  }, [])
+
+  // 问题到来且前面有一份设计/说明时，先把全文窗口摆出来，而不是只给确认卡片。
+  // 查找、交接等占着界面时不弹；等它们关闭后补开一次。
+  useEffect(() => {
+    if (!shown) return
+    if (viewerItemId !== null && viewerItemId !== shown.id) setViewerItemId(null)
+    if (!enabled) return
+    if (shown.kind !== 'question' || !shownContext?.substantial) return
+    if (autoOpened.current.has(shown.requestId)) return
+    autoOpened.current.add(shown.requestId)
+    setViewerItemId(shown.id)
+  }, [shown?.id, shown?.requestId, shown?.kind, shownContext, viewerItemId, enabled])
 
   const respond = async (item: RequestItem, decision: ChatDecision, extra: RespondExtra = {}) => {
     if (!rpc || busyRef.current) return
@@ -901,6 +982,7 @@ export function RequestDock({
         decision,
         ...extra
       })
+      clearAnswer(answerKey(conversationId, item))
     } catch (error) {
       notify(`回答失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -912,6 +994,8 @@ export function RequestDock({
   // 请求出现或切换时把焦点交给卡片；输入框可见时也让卡片先获得焦点，
   // 但用户正在输入框或别处写字时不打断。
   useEffect(() => {
+    // 阅读窗口打开时焦点归它，卡片不要抢回去。
+    if (viewerOpen) return
     const active = document.activeElement
     const inComposer = active instanceof Element && active.closest('.composer') !== null
     const writing =
@@ -927,16 +1011,16 @@ export function RequestDock({
       if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
-  }, [activeKey, items.length])
+  }, [activeKey, items.length, viewerOpen])
 
   // 文档级键盘：数字在焦点离开卡片时仍能作答，方向键移动选项，左右切换请求。
   useEffect(() => {
-    if (!enabled || !shown) return
+    if (!enabled || !shown || viewerOpen) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[role="dialog"], [role="menu"], [role="listbox"], .select-menu, .agent-picker-menu, .composer-menu, .explorer-editor-host')) return
+      if (target?.closest('[role="dialog"], [role="menu"], [role="listbox"], .select-menu, .agent-picker-menu, .composer-menu, .explorer-editor-host, .xterm, .real-terminal-manager')) return
       if (event.key === 'Escape') {
         // 卡片自己处理的 Esc 已阻止冒泡；到这里说明焦点在卡片外，仍按当前请求处理。
         if (document.querySelector('.select-menu, .agent-picker-menu')) return
@@ -967,64 +1051,78 @@ export function RequestDock({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [enabled, shown, at, items, onActiveKey, onStop])
+  }, [enabled, shown, at, items, onActiveKey, onStop, viewerOpen])
 
   if (!shown) return null
 
   return (
-    <div className="request-dock" ref={dock} aria-label="等待你处理的请求">
-      {items.length > 1 ? (
-        <div className="request-dock-tabs" role="tablist" aria-label="等待你处理的请求">
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={item === shown}
-              className="request-dock-tab"
-              onClick={() => onActiveKey(item.id)}
-            >
-              {requestTabLabel(item)}
-            </button>
-          ))}
-          <span className="request-dock-count">
-            {at + 1} / {items.length}
-          </span>
-        </div>
+    <>
+      <div className="request-dock" ref={dock} aria-label="等待你处理的请求">
+        {items.length > 1 ? (
+          <div className="request-dock-tabs" role="tablist" aria-label="等待你处理的请求">
+            {items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={item === shown}
+                className="request-dock-tab"
+                onClick={() => onActiveKey(item.id)}
+              >
+                {requestTabLabel(item)}
+              </button>
+            ))}
+            <span className="request-dock-count">
+              {at + 1} / {items.length}
+            </span>
+          </div>
+        ) : null}
+        {shown.kind === 'question' ? (
+          <QuestionRequestCard
+            key={answerKey(conversationId, shown)}
+            draftKey={answerKey(conversationId, shown)}
+            item={shown}
+            busy={busy}
+            disabled={!rpc}
+            context={shownContext}
+            onViewContext={() => setViewerItemId(shown.id)}
+            onRespond={(item, decision, extra) => void respond(item, decision, extra)}
+            keys={keys}
+          />
+        ) : isPlanApproval(shown) ? (
+          <PlanRequestCard
+            key={answerKey(conversationId, shown)}
+            draftKey={answerKey(conversationId, shown)}
+            notify={notify}
+            item={shown}
+            agent={agent}
+            modes={modes}
+            busy={busy}
+            disabled={!rpc}
+            onRespond={(item, decision, extra) => void respond(item, decision, extra)}
+            onStop={onStop}
+            keys={keys}
+          />
+        ) : (
+          <ApprovalRequestCard
+            key={shown.id}
+            item={shown}
+            busy={busy}
+            disabled={!rpc}
+            onRespond={(item, decision, extra) => void respond(item, decision, extra)}
+            onStop={onStop}
+            keys={keys}
+          />
+        )}
+      </div>
+      {viewerOpen && shownContext && shown.kind === 'question' ? (
+        <RequestContextViewer
+          context={shownContext}
+          question={shown.questions[0]?.question}
+          onClose={closeViewer}
+        />
       ) : null}
-      {shown.kind === 'question' ? (
-        <QuestionRequestCard
-          key={shown.id}
-          item={shown}
-          busy={busy}
-          disabled={!rpc}
-          onRespond={(item, decision, extra) => void respond(item, decision, extra)}
-          keys={keys}
-        />
-      ) : isPlanApproval(shown) ? (
-        <PlanRequestCard
-          key={shown.id}
-          item={shown}
-          agent={agent}
-          modes={modes}
-          busy={busy}
-          disabled={!rpc}
-          onRespond={(item, decision, extra) => void respond(item, decision, extra)}
-          onStop={onStop}
-          keys={keys}
-        />
-      ) : (
-        <ApprovalRequestCard
-          key={shown.id}
-          item={shown}
-          busy={busy}
-          disabled={!rpc}
-          onRespond={(item, decision, extra) => void respond(item, decision, extra)}
-          onStop={onStop}
-          keys={keys}
-        />
-      )}
-    </div>
+    </>
   )
 }
 

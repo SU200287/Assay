@@ -335,7 +335,7 @@ export function mergeMethodsFor(host: PullRequestHostKind): readonly PullRequest
 }
 
 // What of a pull request is handed to the task's agent: failed checks, or review comments.
-export const PullRequestHandoffKind = z.enum(['checks', 'reviews'])
+export const PullRequestHandoffKind = z.enum(['checks', 'reviews', 'conflicts'])
 export type PullRequestHandoffKind = z.infer<typeof PullRequestHandoffKind>
 
 // Antumi's MCP tools for the agent of a task: what its pull requests stand at, and opening one,

@@ -151,6 +151,25 @@ const memory = new Map<string, CachedDraft>()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const subscribers = new Map<string, Set<(draft: ComposerDraft) => void>>()
 const DEBOUNCE_MS = 250
+const failures = new Set<string>()
+const saveListeners = new Set<() => void>()
+
+/** 只通知持久化状态变化，避免每次按键都刷新其他会话。 */
+export function subscribeDraftSave(listener: () => void): () => void {
+  saveListeners.add(listener)
+  return () => saveListeners.delete(listener)
+}
+
+export function draftSaveFailed(id: string | null): boolean {
+  return id !== null && failures.has(id)
+}
+
+function markFailure(id: string, failed: boolean): void {
+  if (failures.has(id) === failed) return
+  if (failed) failures.add(id)
+  else failures.delete(id)
+  for (const listener of saveListeners) listener()
+}
 
 function cloneDraft(draft: ComposerDraft): ComposerDraft {
   return {
@@ -198,7 +217,6 @@ export function readDraft(conversationId: string | null): ComposerDraft {
   if (!conversationId) return emptyDraft()
   const cached = memory.get(conversationId)
   if (cached) return cloneDraft(cached.draft)
-  if (typeof localStorage === 'undefined') return emptyDraft()
   let raw: string | null
   try {
     raw = localStorage.getItem(draftKey(conversationId))
@@ -224,19 +242,23 @@ export function flushDraft(conversationId: string): void {
     timers.delete(conversationId)
   }
   const cached = memory.get(conversationId)
-  if (!cached || typeof localStorage === 'undefined') return
+  if (!cached) return
   const raw = serialize(cached.draft)
   try {
     if (raw === null) localStorage.removeItem(draftKey(conversationId))
     else localStorage.setItem(draftKey(conversationId), raw)
     cached.flushed = raw
+    markFailure(conversationId, false)
   } catch {
-    // 存储已满或被禁用时只丢草稿，不影响正在发送的消息；flushed 不动，下次还会尝试。
+    // 保留内存副本，切换、关窗或用户主动重试时再次写入。
+    markFailure(conversationId, true)
   }
 }
 
 export function flushDrafts(): void {
-  for (const conversationId of [...timers.keys()]) flushDraft(conversationId)
+  for (const conversationId of new Set([...timers.keys(), ...failures])) {
+    flushDraft(conversationId)
+  }
 }
 
 function writeStored(conversationId: string, draft: ComposerDraft): void {
@@ -244,7 +266,7 @@ function writeStored(conversationId: string, draft: ComposerDraft): void {
     draft: normalized(draft),
     flushed: memory.get(conversationId)?.flushed ?? null
   })
-  if (typeof localStorage !== 'undefined') scheduleFlush(conversationId)
+  scheduleFlush(conversationId)
 }
 
 // 另一个窗口写了草稿：本地没有未落盘修改时采纳它；两边同时编辑时保留本地，下一次落盘覆盖。
@@ -376,12 +398,10 @@ export function clearDraft(conversationId: string | null): void {
     clearTimeout(timer)
     timers.delete(conversationId)
   }
-  memory.delete(conversationId)
-  try {
-    localStorage.removeItem(draftKey(conversationId))
-  } catch {
-    // 读不到也删不掉时，发送结果本身仍然有效；下次 reconcile 会再尝试覆盖。
-  }
+  // 删除失败时保留空快照，避免旧文本立刻重新出现在输入框里。
+  memory.set(conversationId, { draft: emptyDraft(), flushed: memory.get(conversationId)?.flushed ?? null })
+  flushDraft(conversationId)
+  if (!failures.has(conversationId)) memory.delete(conversationId)
   void clearStoredImages(conversationId)
 }
 
@@ -402,13 +422,30 @@ function sameQuoteList(left: readonly ReplyQuote[], right: readonly ReplyQuote[]
  */
 export function settleAcceptedDraft(
   conversationId: string | null,
-  accepted: { text: string; quotes: readonly ReplyQuote[]; images: number }
+  accepted: { text: string; quotes: readonly ReplyQuote[]; images: number; imageKeys?: readonly string[] }
 ): ComposerDraft {
   if (!conversationId) return emptyDraft()
   const draft = readDraft(conversationId)
   const textWasSent = draft.text === accepted.text
   const storedQuotes = draft.quotes ?? (draft.quote ? [draft.quote] : [])
   const quotesWereSent = sameQuoteList(storedQuotes, accepted.quotes)
+  // 已知具体发送键时只移除那几张，避免把发送期间新贴的图片一起清掉。
+  if (accepted.imageKeys !== undefined) {
+    const sent = new Set(accepted.imageKeys)
+    const value: ComposerDraft = {
+      ...draft,
+      text: textWasSent ? '' : draft.text,
+      references: textWasSent ? [] : draft.references,
+      images: draft.images.filter((image) => !sent.has(image.key))
+    }
+    if (quotesWereSent) {
+      value.quote = null
+      delete value.quotes
+    }
+    void removeStoredImages(conversationId, accepted.imageKeys)
+    writeStored(conversationId, value)
+    return cloneDraft(value)
+  }
   // 图片字节只在整份草稿都属于这条消息时删除；文字消息里新加的图片不能被一起清掉。
   if (accepted.images > 0 || (textWasSent && quotesWereSent && draft.images.length === 0)) {
     clearDraft(conversationId)
@@ -517,6 +554,17 @@ function clearStoredImages(conversationId: string): Promise<void> {
   return openDb().then((db) => {
     if (!db) return
     return withStore(db, 'readwrite', (store) => deleteByConversation(store, conversationId))
+  })
+}
+
+// 只删本次发送用掉的图片字节；发送期间新贴的图片仍留在 IndexedDB。
+function removeStoredImages(conversationId: string, keys: readonly string[]): Promise<void> {
+  if (!keys.length) return Promise.resolve()
+  return openDb().then((db) => {
+    if (!db) return
+    return withStore(db, 'readwrite', (store) => {
+      for (const key of keys) store.delete(imageId(conversationId, key))
+    })
   })
 }
 

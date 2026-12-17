@@ -4,6 +4,7 @@ import { AgentMark } from '../ui/AgentMark'
 import { Icon } from '../ui/Icon'
 import { SubagentDetailSheet } from './DelegationDetail'
 import { selectedSubagent } from './delegation-detail'
+import { durationLabel } from './duration-text'
 import './subagent-fanout.css'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -24,8 +25,7 @@ function seconds(tool: ToolItem, nextAt: number | undefined, endAt: number | und
     : tool.durationMs !== undefined
       ? tool.at + tool.durationMs
       : nextAt ?? endAt ?? tool.at
-  const value = Math.max(0, Math.round((end - tool.at) / 1000))
-  return `${value}s`
+  return durationLabel(end - tool.at)
 }
 
 // Native subagent calls (Claude's Task, Codex's spawn_agent) have no AgentCall record. Draw them the

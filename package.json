@@ -16,6 +16,7 @@
     "build": "pnpm --filter @antumi/desktop run build",
     "typecheck": "pnpm --filter @antumi/plugin-sdk build && pnpm -r run typecheck",
     "test": "pnpm --filter @antumi/plugin-sdk build && vitest run",
+    "test:core-baseline": "node scripts/run-core-baseline.mjs",
     "verify:plugin-sdk": "node scripts/verify-plugin-sdk.mjs",
     "test:dsh-runtime": "node --import tsx scripts/smoke-dsh-runtime.mjs",
     "test:plugin-sessions": "node scripts/smoke-plugin-sessions.mjs",

@@ -4,7 +4,7 @@
  * 选择器都带 body / 容器前缀，确保在组件样式之后仍能生效（本文件在 shell.css 顶部导入）。
  */
 
-/* ---------- 画布：中性灰 + 极淡网格 + 两处柔和光晕 ---------- */
+/* 让正文保持纯色底，侧栏和右侧工具区按用途分层。 */
 html body {
   background: var(--bg);
   font-feature-settings: 'kern' 1, 'liga' 1;
@@ -17,98 +17,32 @@ html body ::selection {
   color: var(--text);
 }
 
-body .frame {
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(62% 46% at 6% -10%, color-mix(in srgb, var(--text) 3%, transparent), transparent 62%),
-    radial-gradient(52% 42% at 102% 0%, color-mix(in srgb, var(--text) 3%, transparent), transparent 66%),
-    linear-gradient(to right, color-mix(in srgb, var(--text) 3%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--text) 3%, transparent) 1px, transparent 1px);
-  background-size: auto, auto, 34px 34px, 34px 34px;
-}
-
-/* 侧栏半透明，让画布和网格透出一点；主区铺实表面，右栏再抬一层。 */
-body .sidebar {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--bg) 84%, transparent), color-mix(in srgb, var(--bg) 72%, transparent));
-  border-right-color: color-mix(in srgb, var(--border) 78%, transparent);
-}
-
-body .main {
-  background:
-    radial-gradient(84% 36% at 50% 0%, color-mix(in srgb, var(--text) 2.5%, transparent), transparent 74%),
-    var(--surface);
-}
-
-body .dock {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
-  border-left-color: var(--border);
-}
-
+body .frame,
+body .sidebar,
 body .status-bar {
-  background: color-mix(in srgb, var(--surface) 82%, var(--bg));
-  border-top-color: color-mix(in srgb, var(--border) 88%, transparent);
+  background: var(--bg);
 }
 
+body .main,
 body .thread-head,
 body .chapter-bar {
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  background: var(--surface);
 }
 
+body .dock,
 body .dock-tabs {
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 56%, var(--surface));
 }
 
-/* ---------- 表面层级：三类卡片共用发丝边 + 一档轻阴影 ---------- */
-body :is(
-  .run,
-  .step-card,
-  .ask-card,
-  .plan-card,
-  .evidence,
-  .turn-evidence,
-  .agent-dispatch,
-  .todos-card,
-  .notice-card,
-  .preview-card,
-  .real-stat,
-  .real-file,
-  .real-check,
-  .agent-call,
-  .browser-card,
-  .pr-card,
-  .worktree-row,
-  .port-row,
-  .record,
-  .draft-no-project
-) {
-  border-color: color-mix(in srgb, var(--border) 88%, transparent);
-  box-shadow: var(--shadow-xs);
-}
-
-body .dock-polished :is(
-  .real-stat,
-  .real-file,
-  .real-check,
-  .agent-call,
-  .browser-card,
-  .pr-card,
-  .worktree-row,
-  .port-row,
-  .record,
-  .todos-card,
-  .notice-card,
-  .preview-card,
-  .turn-evidence
-) {
-  border-color: color-mix(in srgb, var(--border) 86%, transparent);
-  box-shadow: var(--shadow-xs);
+/* 聊天记录和工具列表只用分隔线，保留各自的运行、警告和失败边线。 */
+body :is(.run, .step-card, .plan-card, .turn-evidence, .todos-card, .real-file, .real-check) {
+  box-shadow: none;
 }
 
 body .dock-polished :is(.dock-section, .check-history) {
   border-color: color-mix(in srgb, var(--border) 88%, transparent);
-  background: linear-gradient(180deg, var(--surface), color-mix(in srgb, var(--surface-sunken) 34%, var(--surface)));
-  box-shadow: var(--shadow-xs);
+  background: var(--surface);
+  box-shadow: none;
 }
 
 /* 右栏的“本轮的改动/检查”是一格数字表：用发丝网格分开，整体仍是一张卡片。 */
@@ -179,26 +113,15 @@ body .btn:disabled {
 }
 
 body .icon-btn {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
-  border-color: color-mix(in srgb, var(--border-2) 86%, transparent);
-  box-shadow: var(--shadow-xs);
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-body .icon-btn:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow);
-}
-
-body .icon-btn.tiny {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+body .icon-btn:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
 }
 
 body .tool-btn,
@@ -215,13 +138,19 @@ body .activity-group-head {
 }
 
 body .new-chat {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
   border-color: var(--border-2);
   box-shadow: var(--shadow-xs);
   transition:
     background-color 140ms ease,
     border-color 140ms ease,
     box-shadow 140ms ease;
+}
+
+body .new-chat > svg {
+  color: var(--accent);
 }
 
 body .new-chat:hover {
@@ -231,14 +160,14 @@ body .new-chat:hover {
 
 /* ---------- 侧栏：选中行是一张轻卡片，不是一条描边 ---------- */
 body .sidebar .search {
-  background: var(--surface);
-  border-color: var(--border);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 32%, transparent);
+  border-radius: var(--radius);
+  background: var(--fill);
+  border-color: transparent;
 }
 
 body .sidebar .search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow-xs);
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
 }
 
 body .sidebar .chat-item:hover,
@@ -248,12 +177,13 @@ body .sidebar .task-row:hover {
 }
 
 body .sidebar .chat-item[aria-current='true'] {
-  background: var(--surface);
-  box-shadow: inset 2px 0 0 var(--accent), var(--shadow-xs);
+  border-left-color: transparent;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-xs);
 }
 
 body .sidebar .chat-item[aria-current='true'] .chat-title {
-  font-weight: 600;
+  font-weight: 550;
 }
 
 body .sidebar .side-empty {
@@ -293,8 +223,9 @@ body .dock-tab {
 }
 
 body .dock-tab[aria-selected='true'] {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border-2), var(--shadow-xs);
+  background: var(--accent-bg);
+  color: var(--accent);
+  box-shadow: none;
 }
 
 body :is(.chat-menu, .head-menu, .select-menu, .composer-picker, .composer-menu, .project-menu) {
@@ -319,32 +250,18 @@ body kbd {
 }
 
 /* ---------- 会话：输入框外壳与用户气泡 ---------- */
-body .composer {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
-  border-color: var(--border-2);
-  box-shadow: var(--shadow), inset 0 1px 0 color-mix(in srgb, #ffffff 40%, transparent);
-  transition:
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-body .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
-  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow);
-}
-
+body .composer,
 body .draft-composer {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  background: var(--surface-raised);
   border-color: var(--border-2);
-  box-shadow: var(--shadow-float), inset 0 1px 0 color-mix(in srgb, #ffffff 40%, transparent);
+  box-shadow: var(--shadow);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 body .draft-composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
-  box-shadow: 0 0 0 3px var(--accent-bg), var(--shadow-float);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
 }
-
-/* 用户气泡的颜色和边由 tokens 的 --user-bubble 决定，这里不再盖一层灰渐变。 */
 
 body .project-choice {
   background: var(--surface);
@@ -420,7 +337,7 @@ body .settings-redesign-overlay {
 }
 
 body .settings-redesign {
-  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  background: var(--surface);
   border-color: var(--border-2);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);

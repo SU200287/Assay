@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { MAX_FILE_PREVIEW_BYTES } from '@antumi/protocol'
-import { ConversationFiles, fileScope, projectLocation } from './conversation-files'
+import { ConversationFiles, fileScope, projectLocation, windowsInvalidEntryName } from './conversation-files'
 
 describe('conversation files', () => {
   let root: string
@@ -79,6 +79,58 @@ describe('conversation files', () => {
       bom: false,
       lineEnding: 'lf',
       mixedLineEndings: true
+    })
+  })
+
+  it('creates, renames and deletes entries inside the project', async () => {
+    const file = path.join(primary, 'new.txt')
+    expect(await files.createEntry('chat', file, 'file', 'hello')).toEqual({ path: file })
+    expect(await readFile(file, 'utf8')).toBe('hello')
+    const folder = path.join(primary, 'folder')
+    await files.createEntry('chat', folder, 'directory')
+    const renamed = await files.renameEntry('chat', file, 'renamed.txt')
+    expect(renamed).toEqual({ path: path.join(primary, 'renamed.txt') })
+    await writeFile(path.join(folder, 'inside.txt'), 'x')
+    await files.deleteEntry('chat', folder)
+    expect(await stat(folder).catch(() => null)).toBeNull()
+    await files.deleteEntry('chat', renamed.path)
+    expect(await stat(renamed.path).catch(() => null)).toBeNull()
+  })
+
+  it('rejects Windows reserved names and trailing dots or spaces', () => {
+    for (const bad of ['CON', 'con.txt', 'NUL', 'com1.log', 'foo.', 'foo ']) {
+      expect(windowsInvalidEntryName(bad)).toBe(true)
+    }
+    for (const good of ['console.txt', 'foo.bar', 'COM0', 'auxiliary']) {
+      expect(windowsInvalidEntryName(good)).toBe(false)
+    }
+  })
+
+  it('refuses duplicate, invalid, protected and outside entries', async () => {
+    const file = path.join(primary, 'taken.txt')
+    await files.createEntry('chat', file, 'file')
+    await expect(files.createEntry('chat', file, 'file')).rejects.toMatchObject({ reason: 'file-exists' })
+    await expect(files.createEntry('chat', path.join(primary, 'bad*name'), 'file')).rejects.toMatchObject({ reason: 'file-invalid-name' })
+    await expect(files.createEntry('chat', path.join(primary, '.git'), 'directory')).rejects.toMatchObject({ reason: 'file-protected' })
+    await expect(files.createEntry('chat', path.join(root, 'outside.txt'), 'file')).rejects.toMatchObject({ reason: 'file-outside-project' })
+    await expect(files.deleteEntry('chat', primary)).rejects.toMatchObject({ reason: 'file-outside-project' })
+    await expect(files.renameEntry('chat', file, 'bad/name')).rejects.toMatchObject({ reason: 'file-invalid-name' })
+    await expect(files.renameEntry('chat', file, '.git')).rejects.toMatchObject({ reason: 'file-protected' })
+  })
+
+  it('returns audio/video bytes for a media element and rejects other binaries', async () => {
+    const audio = path.join(primary, 'sound.mp3')
+    await writeFile(audio, Buffer.from([1, 2, 3]))
+    expect(await files.media('chat', audio)).toMatchObject({
+      kind: 'media',
+      mime: 'audio/mpeg',
+      size: 3
+    })
+    const binary = path.join(primary, 'data.bin')
+    await writeFile(binary, Buffer.from([0, 1]))
+    expect(await files.media('chat', binary)).toEqual({
+      kind: 'unavailable',
+      reason: 'unsupported'
     })
   })
 

@@ -383,7 +383,13 @@
   font-size: 10.5px;
 }
 
-.request-plan-detail pre {
+.request-plan-body {
+  max-height: 260px;
+  overflow: auto;
+  padding: 0 9px 9px;
+}
+
+.request-plan-detail > pre {
   margin: 0;
   padding: 0 9px 9px;
   max-height: 260px;
@@ -515,6 +521,149 @@
 
 .request-plan-receipt {
   gap: 4px;
+}
+
+/* 问题卡片上的“查看全文”：重新打开提问前的设计/说明，字小一号贴着徽标。 */
+.request-context-open {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.request-context-open:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.request-context-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Agent 上文阅读窗口：正文独立滚动，底部保留当前问题和回到卡片的入口。 */
+.request-context-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 230;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 32%);
+  backdrop-filter: blur(2px);
+}
+
+.request-context-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100%);
+  max-height: calc(100vh - 48px);
+  min-height: 0;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  outline: none;
+}
+
+.request-context-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.request-context-heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.request-context-kind {
+  color: var(--text-3);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
+.request-context-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.request-context-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 24px 24px;
+}
+
+.request-context-body .markdown {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.request-context-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.request-context-question {
+  flex: 1;
+  min-width: 0;
+  max-height: 76px;
+  margin: 0;
+  overflow: auto;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.request-context-spacer {
+  flex: 1;
+}
+
+.request-context-foot .btn {
+  flex: none;
+}
+
+@media (max-width: 620px) {
+  .request-context-backdrop {
+    padding: 12px;
+  }
+
+  .request-context-dialog {
+    max-height: calc(100vh - 24px);
+  }
+
+  .request-context-head,
+  .request-context-foot {
+    padding: 12px 14px;
+  }
+
+  .request-context-body {
+    padding: 12px 14px 18px;
+  }
 }
 
 @media (max-width: 620px) {

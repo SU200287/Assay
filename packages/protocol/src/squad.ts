@@ -25,6 +25,8 @@ export const SquadFields = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).default(''),
   instructions: z.string().trim().max(10000).default(''),
+  // 开启后，开发工作完成后自动派给只读成员交叉评审，要求修改时自动派回原开发成员修复。
+  autoReview: z.boolean().default(false),
   members: z.array(SquadMember).min(2).max(5),
   leaderId: z.string().uuid()
 }).superRefine((squad, ctx) => {
@@ -79,6 +81,11 @@ export const SquadWork = z.object({
   error: z.string().nullable(),
   delivered: z.boolean(),
   retryOf: z.string().uuid().nullable().optional(),
+  // 前置工作 ID：全部完成后这项工作才会开始；失败或取消可由重试链接续。
+  dependsOn: z.array(z.string().uuid()).default([]),
+  // 自动评审工作指向被评审的开发工作；自动修复工作指向触发它的评审工作。
+  reviewOf: z.string().uuid().nullable().optional(),
+  fixOf: z.string().uuid().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -121,4 +128,45 @@ export function squadWorkOpen(work: Pick<SquadWork, 'state'>): boolean {
 
 export function squadWorkActive(work: Pick<SquadWork, 'state'>): boolean {
   return work.state === 'starting' || work.state === 'running' || work.state === 'awaiting'
+}
+
+// 前置工作全部完成；失败/取消的前置工作沿 retryOf 链找到最新重试，重试完成同样视为满足。
+// 自动交叉评审最多自动修复几轮（每次修复完成后会再评审一次）。
+export const SQUAD_AUTO_REVIEW_ROUNDS = 2
+
+// 自动评审优先选角色或名字带评审含义的只读成员，否则选第一位非队长只读成员。
+export function squadAutoReviewer(squad: Pick<Squad, 'members' | 'leaderId'>): SquadMember | null {
+  const readers = squad.members.filter((member) => member.id !== squad.leaderId && member.capability === 'readOnly')
+  return readers.find((member) => /review|评审|审查|审核/i.test(`${member.role} ${member.name}`)) ?? readers[0] ?? null
+}
+
+// 读取评审结论：只认最后一行显式的 VERDICT/结论 标记，默认通过，避免普通文字里的“问题”误触发修复。
+export function squadReviewVerdict(text: string): 'pass' | 'changes' {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const match = /(?:verdict|结论)\s*[:：]\s*(pass|changes?|不通过|通过|需修改)/i.exec(lines[index] ?? '')
+    if (!match) continue
+    const value = match[1]?.toLowerCase() ?? ''
+    return value === 'pass' || value === '通过' ? 'pass' : 'changes'
+  }
+  return 'pass'
+}
+
+export function squadWorkDependenciesMet(
+  works: readonly Pick<SquadWork, 'id' | 'state' | 'retryOf' | 'dependsOn'>[],
+  work: Pick<SquadWork, 'dependsOn'>
+): boolean {
+  const done = (id: string): boolean => {
+    let current = works.find((entry) => entry.id === id)
+    const seen = new Set<string>()
+    while (current && (current.state === 'failed' || current.state === 'cancelled')) {
+      if (seen.has(current.id)) return false
+      seen.add(current.id)
+      const retry = works.findLast((entry) => entry.retryOf === current?.id)
+      if (!retry) return false
+      current = retry
+    }
+    return current?.state === 'completed'
+  }
+  return work.dependsOn.every(done)
 }

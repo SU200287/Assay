@@ -5,6 +5,7 @@ export type IconName =
   | 'search'
   | 'folder'
   | 'check'
+  | 'alert'
   | 'chevron'
   | 'branch'
   | 'file'
@@ -38,6 +39,12 @@ const paths: Record<IconName, ReactNode> = {
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   check: <path d="M5 13l4 4L19 7" />,
+  alert: (
+    <>
+      <path d="M12 4v9" />
+      <circle cx="12" cy="19" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
   chevron: <path d="M6 9l6 6 6-6" />,
   branch: (
     <>

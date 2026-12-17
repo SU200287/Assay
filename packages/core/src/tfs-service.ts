@@ -1,17 +1,16 @@
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { TextDecoder } from 'node:util'
 import type { FileDiff, TfsAddIgnoreResult, TfsAddResult, TfsChange, TfsChangeKind, TfsCheckinResult, TfsDetection, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { TfsSettingsStore } from './tfs-settings'
-import type { TaskService } from './task-service'
-import type { ConversationService } from './conversation-service'
 
-// TFVC has no worktree. A task works in the folder its workspace maps, beside every other task in
-// the same project, so at most one task or conversation runs in a project at a time. Those in
-// different projects may run at once; tf itself is serialized per workspace below.
+// TFVC has no worktree. Sessions in one project share its working copy and one pending-change set;
+// several may run at once. Check-in selects files, and tf commands stay serialized per workspace.
 
 type TfsRun = { stdout: Buffer; stderr: Buffer; code: number }
 type TfsRunner = (file: string, args: readonly string[], timeout: number) => Promise<TfsRun>
@@ -26,6 +25,8 @@ const TF_IGNORE_FILE = '.tfignore'
 const MAX_IGNORE_FILE_BYTES = 64 * 1024
 const WATCH_DEBOUNCE_MS = 700
 const MAX_WATCHERS = 20
+// 探测失败/未映射只短暂缓存，避免安装 tf 或添加映射后要重启 core 才能识别。
+const DETECT_MISS_TTL_MS = 30_000
 
 // What a TFVC project should never auto-add or tick by default. A project's .tfignore and its own
 // rules are applied after these, so they can negate one.
@@ -53,6 +54,7 @@ type TfsWatcher = {
 
 export class TfsService {
   private readonly detections = new Map<string, TfsDetection>()
+  private readonly misses = new Map<string, { detection: TfsDetection; at: number }>()
   // One chain per TFVC workspace: its metadata is shared by every project it maps.
   private readonly queues = new Map<string, Promise<unknown>>()
   private readonly watchers = new Map<string, TfsWatcher>()
@@ -64,8 +66,6 @@ export class TfsService {
 
   constructor(
     private readonly settings: TfsSettingsStore,
-    private readonly tasks: Pick<TaskService, 'list' | 'isLaunching'>,
-    private readonly conversations: Pick<ConversationService, 'listAll'>,
     private readonly changed: (project: string) => void = () => {},
     options: { runner?: TfsRunner; tfPath?: string | null; platform?: NodeJS.Platform } = {}
   ) {
@@ -76,7 +76,8 @@ export class TfsService {
 
   // Whether the folder is inside a TFVC workspace, and where its mapping and server path are.
   // Not being mapped is a normal answer, not a failure: most projects are Git or plain folders.
-  async detect(project: string): Promise<TfsDetection> {
+  // fresh: 显式重新探测（如用户刚安装 tf 或添加映射），跳过短暂的未命中缓存。
+  async detect(project: string, fresh = false): Promise<TfsDetection> {
     const dir = path.resolve(project)
     const empty = (): TfsDetection => ({
       tfs: false, project: dir, workspace: null, workspaceRoot: null, serverPath: null, collection: null, tfPath: null
@@ -84,36 +85,34 @@ export class TfsService {
     if (this.platform !== 'win32') return empty()
     const cached = this.detections.get(key(dir))
     if (cached) return cached
+    if (!fresh) {
+      const missed = this.misses.get(key(dir))
+      if (missed && Date.now() - missed.at < DETECT_MISS_TTL_MS) return missed.detection
+    }
+    this.misses.delete(key(dir))
+    // 非成功结果只保留短暂缓存，让临时失败或后来添加的映射能够恢复。
+    const miss = (detection: TfsDetection): TfsDetection => {
+      this.misses.set(key(dir), { detection, at: Date.now() })
+      return detection
+    }
     const info = await stat(dir).catch(() => null)
     if (!info?.isDirectory()) return empty()
     // A Git checkout (including TFS Git) is the Git path's, not TFVC's; skip the tf round-trip.
     if (await hasGitMarker(dir)) {
-      const miss = empty()
-      this.detections.set(key(dir), miss)
-      return miss
+      const result = empty()
+      this.detections.set(key(dir), result)
+      return result
     }
     const tfPath = await this.tfPath()
-    if (!tfPath) {
-      const miss = { ...empty(), tfPath: null }
-      this.detections.set(key(dir), miss)
-      return miss
-    }
+    if (!tfPath) return miss({ ...empty(), tfPath: null })
     const result = await this.runner(tfPath, ['vc', 'workfold', dir], TF_TIMEOUT_MS)
-    if (result.code !== 0) {
-      const miss = { ...empty(), tfPath }
-      this.detections.set(key(dir), miss)
-      return miss
-    }
+    if (result.code !== 0) return miss({ ...empty(), tfPath })
     const parsed = parseWorkfold(decode(result.stdout))
     // The workspace maps many customer projects below one root; the nearest mapping is this one.
     const mapping = parsed.mappings
       .filter((entry) => isInside(entry.local, dir))
       .sort((left, right) => right.local.length - left.local.length)[0]
-    if (!mapping) {
-      const miss = { ...empty(), tfPath }
-      this.detections.set(key(dir), miss)
-      return miss
-    }
+    if (!mapping) return miss({ ...empty(), tfPath })
     const detection: TfsDetection = {
       tfs: true,
       project: dir,
@@ -316,6 +315,54 @@ export class TfsService {
     return { added, failed }
   }
 
+  // A full status in text form also lists "detected changes": files created before the watcher
+  // started or missed by it, which the XML status leaves out. Add the unignored ones.
+  async scan(project: string): Promise<TfsAddResult> {
+    const detection = await this.requireDetection(project)
+    const tfPath = detection.tfPath
+    if (!tfPath) throw new Rejection('tfs-tf-missing', '没有找到 tf.exe，请安装 Visual Studio 的 TFVC 组件。')
+    const rules = await this.effectiveRules(detection)
+    const queueKey = this.queueKey(detection)
+    return this.queued(queueKey, async () => {
+      this.busy.add(queueKey)
+      const added: string[] = []
+      const failed: { path: string; message: string }[] = []
+      try {
+        const result = await this.runner(tfPath, ['vc', 'status', detection.project, '/recursive', '/format:detailed', '/noprompt'], TF_STATUS_TIMEOUT_MS)
+        if (result.code !== 0) throw new Rejection('tfs-scan-failed', commandError('扫描新增文件失败', result))
+        const candidates: { relative: string; local: string }[] = []
+        for (const server of detectedServerPaths(decode(result.stdout))) {
+          const local = localFromServer(server, detection)
+          if (!local) continue
+          const relative = relativeInside(detection.project, local)
+          if (!relative || isIgnored(relative, rules)) continue
+          candidates.push({ relative, local })
+        }
+        // tf add takes several itemspecs at once; one process for a batch beats one per file.
+        for (const batch of batchPaths(candidates)) {
+          const many = await this.runner(tfPath, ['vc', 'add', ...batch.map((item) => item.local), '/noprompt'], TF_TIMEOUT_MS)
+          if (many.code === 0) {
+            added.push(...batch.map((item) => item.relative))
+            continue
+          }
+          // One bad path refuses the batch; retry individually so the rest still go in.
+          for (const item of batch) {
+            const one = await this.runner(tfPath, ['vc', 'add', item.local, '/noprompt'], TF_TIMEOUT_MS)
+            if (one.code === 0) added.push(item.relative)
+            else {
+              const message = commandError('添加失败', one)
+              if (!isBenignAddError(message)) failed.push({ path: item.relative, message })
+            }
+          }
+        }
+      } finally {
+        this.busy.delete(queueKey)
+      }
+      if (added.length > 0) this.changed(detection.project)
+      return { added, failed }
+    })
+  }
+
   // One check-in for the picked project-relative files. Ignored files are not filtered here: the
   // client shows them unchecked, and an explicit tick means the user wants the file in.
   async checkin(project: string, files: readonly string[], message: string): Promise<TfsCheckinResult> {
@@ -332,11 +379,21 @@ export class TfsService {
     const queueKey = this.queueKey(detection)
     return this.queued(queueKey, async () => {
       this.busy.add(queueKey)
+      let commentDir: string | null = null
       try {
-        const result = await this.runner(tfPath, ['vc', 'checkin', ...localPaths, '/noprompt', `/comment:${comment}`], TF_CHECKIN_TIMEOUT_MS)
+        // tf reads a multi-line comment from @file, so a newline never has to survive the command line.
+        let commentArg = `/comment:${comment}`
+        if (comment.includes('\n')) {
+          commentDir = await mkdtemp(path.join(tmpdir(), `antumi-tfs-comment-${randomUUID().slice(0, 8)}-`))
+          const file = path.join(commentDir, 'comment.txt')
+          await writeFile(file, comment, 'utf8')
+          commentArg = `/comment:@${file}`
+        }
+        const result = await this.runner(tfPath, ['vc', 'checkin', ...localPaths, '/noprompt', commentArg], TF_CHECKIN_TIMEOUT_MS)
         if (result.code !== 0) throw new Rejection('tfs-checkin-failed', commandError('签入失败', result))
         return { changeset: parseChangeset(decode(result.stdout)), checkedIn: picked } satisfies TfsCheckinResult
       } finally {
+        if (commentDir) await rm(commentDir, { recursive: true, force: true }).catch(() => {})
         this.busy.delete(queueKey)
         this.changed(detection.project)
       }
@@ -350,39 +407,14 @@ export class TfsService {
     await this.ensureWatcher(detection)
   }
 
-  // One active task or conversation per TFVC project. Tasks in other projects may still start.
-  async guardTask(taskId: string, dirs: readonly string[]): Promise<void> {
-    const detections = await this.tfsDetections(dirs)
-    if (detections.length === 0) return
-    const tasks = this.tasks.list()
-    const conversations = this.conversations.listAll()
-    for (const detection of detections) {
-      const busyTask = tasks.find((task) => task.id !== taskId
-        && activeTask(task.id, task.status, this.tasks)
-        && task.repos.some((repo) => overlaps(repo.path, detection.project) || (repo.worktreePath !== null && overlaps(repo.worktreePath, detection.project))))
-      const busyConversation = conversations.find((conversation) => conversation.taskId === null
-        && activeConversation(conversation)
-        && conversation.projectPaths.some((projectPath) => overlaps(projectPath, detection.project)))
-      if (busyTask || busyConversation) throw this.busyRejection(detection)
-      await this.ensureWatcher(detection)
-    }
+  // Several sessions may edit the same TFVC project; they share its pending changes. Starting one
+  // only makes sure the project's watcher is running.
+  async guardTask(_taskId: string, dirs: readonly string[]): Promise<void> {
+    for (const detection of await this.tfsDetections(dirs)) await this.ensureWatcher(detection)
   }
 
-  async guardConversation(conversationId: string, dirs: readonly string[]): Promise<void> {
-    const detections = await this.tfsDetections(dirs)
-    if (detections.length === 0) return
-    const tasks = this.tasks.list()
-    const conversations = this.conversations.listAll()
-    for (const detection of detections) {
-      const busyTask = tasks.find((task) => activeTask(task.id, task.status, this.tasks)
-        && task.repos.some((repo) => overlaps(repo.path, detection.project) || (repo.worktreePath !== null && overlaps(repo.worktreePath, detection.project))))
-      const busyConversation = conversations.find((conversation) => conversation.id !== conversationId
-        && conversation.taskId === null
-        && activeConversation(conversation)
-        && conversation.projectPaths.some((projectPath) => overlaps(projectPath, detection.project)))
-      if (busyTask || busyConversation) throw this.busyRejection(detection)
-      await this.ensureWatcher(detection)
-    }
+  async guardConversation(_conversationId: string, dirs: readonly string[]): Promise<void> {
+    for (const detection of await this.tfsDetections(dirs)) await this.ensureWatcher(detection)
   }
 
   private async tfsDetections(dirs: readonly string[]): Promise<TfsDetection[]> {
@@ -391,8 +423,9 @@ export class TfsService {
     return detections.filter((detection): detection is TfsDetection => detection !== null && detection.tfs)
   }
 
-  private busyRejection(detection: TfsDetection): Rejection {
-    return new Rejection('tfs-project-busy', `TFVC 项目「${path.basename(detection.project)}」已有任务或会话在运行，请等它结束。`)
+  // Tests and shutdown; core normally lives as long as its process.
+  close(): void {
+    for (const watcherKey of [...this.watchers.keys()]) this.stopWatcher(watcherKey)
   }
 
   private async requireDetection(project: string): Promise<TfsDetection> {
@@ -512,21 +545,20 @@ export class TfsService {
   private tfPath(): Promise<string | null> {
     if (this.tfOverride) return Promise.resolve(this.tfOverride)
     if (this.platform !== 'win32') return Promise.resolve(null)
-    this.tfPathPromise ??= discoverTf()
-    return this.tfPathPromise
+    if (this.tfPathPromise) return this.tfPathPromise
+    const discovering = discoverTf().then((found) => {
+      // 找不到 tf.exe 不长期缓存，安装 Visual Studio 组件后下一次探测可以重新找到。
+      if (found === null) this.tfPathPromise = null
+      return found
+    })
+    this.tfPathPromise = discovering
+    return discovering
   }
 }
 
-function activeTask(taskId: string, status: string, tasks: Pick<TaskService, 'isLaunching'>): boolean {
-  return tasks.isLaunching(taskId) || status === 'running' || status === 'review'
-}
-
-function activeConversation(conversation: { starting?: boolean; chat?: { turn: string } | null }): boolean {
-  return Boolean(conversation.starting) || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
-}
-
 function checkinComment(message: string): string {
-  return message.trim().replace(/\s+/g, ' ').slice(0, 4_000) || 'Antumi 修改'
+  const cleaned = message.replace(/\r\n?/g, '\n').trim().slice(0, 4_000)
+  return cleaned || 'Antumi 修改'
 }
 
 export function parseChangeset(output: string): number | null {
@@ -562,6 +594,34 @@ export function parseWorkfold(output: string): {
     if (collectionLine?.[1]) collection = collectionLine[1]
   }
   return { workspace, collection, mappings }
+}
+
+// tf status prints detected changes only in its text form; the XML status leaves them out.
+export function detectedServerPaths(output: string): string[] {
+  const lines = output.split(/\r?\n/)
+  const marker = lines.findIndex((line) => /检测到的更改|Detected changes/i.test(line))
+  if (marker < 0) return []
+  const paths: string[] = []
+  for (const line of lines.slice(marker + 1)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('$/')) continue
+    paths.push(trimmed.replace(/;C\d+$/, ''))
+  }
+  return [...new Set(paths)]
+}
+
+// A server item under the workspace mapping, as the local path tf add takes.
+function localFromServer(server: string, detection: TfsDetection): string | null {
+  const root = detection.serverPath
+  if (!root) return null
+  const clean = (server.split(';')[0] ?? '').trim()
+  if (!clean) return null
+  const lower = clean.toLowerCase()
+  const lowerRoot = root.toLowerCase()
+  if (lower !== lowerRoot && !lower.startsWith(`${lowerRoot}/`)) return null
+  const rest = clean.slice(root.length).replace(/^\/+/, '')
+  const base = detection.workspaceRoot ?? detection.project
+  return rest ? path.join(base, ...rest.split('/')) : base
 }
 
 export function parseStatusXml(xml: string, project: string): TfsChange[] {  const changes: TfsChange[] = []
@@ -662,6 +722,24 @@ function normalizeFiles(project: string, files: readonly string[]): string[] {
   return normalized.length > 500 ? normalized.slice(0, 500) : normalized
 }
 
+// tf add takes several itemspecs; keep each process under the Windows command-line limit.
+function batchPaths<T extends { local: string }>(items: readonly T[]): T[][] {
+  const batches: T[][] = []
+  let batch: T[] = []
+  let length = 0
+  for (const item of items) {
+    if (batch.length >= 100 || (batch.length > 0 && length + item.local.length + 1 > 24_000)) {
+      batches.push(batch)
+      batch = []
+      length = 0
+    }
+    batch.push(item)
+    length += item.local.length + 1
+  }
+  if (batch.length > 0) batches.push(batch)
+  return batches
+}
+
 function resolveInside(project: string, relative: string): string {
   const full = path.resolve(project, relative)
   if (!relativeInside(project, full)) throw new Rejection('tfs-file-outside', `${relative} 不在这个 TFVC 项目内。`)
@@ -677,12 +755,6 @@ function relativeInside(root: string, full: string): string | null {
 function isInside(parent: string, child: string): boolean {
   const relative = path.relative(path.resolve(parent), path.resolve(child))
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
-}
-
-function overlaps(left: string, right: string): boolean {
-  const a = key(left)
-  const b = key(right)
-  return a === b || a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`)
 }
 
 function samePath(left: string, right: string): boolean {

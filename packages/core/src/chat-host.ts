@@ -117,6 +117,9 @@ type Live = ChatStage & {
   // The queue waits until the user resumes it; reason says why core paused it.
   queuePaused: boolean
   queuePauseReason: string | null
+  // 已为当前回合写入取消请求：这一轮结束前收到的消息按“停止后自动发送”入队。
+  interrupting: boolean
+  interruptingRef: string | null
   // The options a queued send changed, to put back once its turn is over.
   restoreOptions: AppliedSendOptions | null
   restoring: boolean
@@ -257,6 +260,8 @@ export class ChatHost {
       steering: false,
       queuePaused: pause.paused,
       queuePauseReason: pause.reason,
+      interrupting: false,
+      interruptingRef: null,
       restoreOptions: null,
       restoring: false,
       draining: false
@@ -349,6 +354,11 @@ export class ChatHost {
 
   activity(conversationId: string): ChatTurnActivity | null {
     return this.liveOf(conversationId)?.driver.activity() ?? null
+  }
+
+  // 这个 Agent 有回合正在跑：此时再起一个 CLI 探测会排在它后面，可能要等几十秒。
+  busyAgent(agent: AgentKind): boolean {
+    return [...this.lives.values()].some((live) => live.agent === agent && live.driver.activity() !== 'idle')
   }
 
   supportsImageInput(conversationId: string): boolean {
@@ -518,6 +528,12 @@ export class ChatHost {
     return ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records.some((record) => record.dir === 'queue' && record.ref === ref && record.edit)
   }
 
+  // 该消息的取回编辑记录：没有记录返回 undefined，旧记录没有租约返回 null。
+  queueEditLease(stage: ChatStage, ref: string): string | null | undefined {
+    const record = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records.findLast((entry) => entry.dir === 'queue' && entry.ref === ref && entry.edit)
+    return record?.dir === 'queue' ? record.editLease ?? null : undefined
+  }
+
   undelivered(stage: ChatStage, ref: string): boolean {
     return chatDeliveryStatus(ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records, ref) === 'undelivered'
   }
@@ -534,28 +550,32 @@ export class ChatHost {
   restoreQueue(conversationId: string, previous: ChatStage): void {
     const source = ChatLog.of(this.sessionsRoot, previous.conversationId, previous.stageId)
     const records = source.read().records
-    // A stage that lost its session, or whose agent crashed, leaves its queue unsent; held, it waits for the user.
-    if (!records.some((record) => record.dir === 'note' && record.id?.startsWith('send-failed:') || record.dir === 'exit' && record.code !== 0)) return
-    const live = this.running(conversationId)
     const state = this.items(previous).find((item) => item.kind === 'state')
+    const queued = state?.kind === 'state' ? state.queue : []
+    // 停止期间发出的消息要在新阶段自动送出；失败或崩溃留下的队列仍由用户手动放行。
+    const carriesStop = queued.some((entry) => entry.afterStop === true)
+    const recoverable = carriesStop || records.some((record) => record.dir === 'note' && record.id?.startsWith('send-failed:') || record.dir === 'exit' && record.code !== 0)
+    if (!recoverable) return
+    const live = this.running(conversationId)
     // A queue the user had paused goes on waiting in the new stage, as it did before.
     const pause = queuePauseFrom(records)
     live.queuePaused = pause.paused
     live.queuePauseReason = pause.reason
-    for (const entry of state?.queue ?? []) {
+    for (const entry of queued) {
       if (!canRestoreChatQueueEntry(records, entry.ref)) continue
-      this.record(live, { dir: 'queue', at: this.now(), ...entry, held: true })
+      this.record(live, { dir: 'queue', at: this.now(), ...entry, held: entry.afterStop ? entry.held : true })
       source.append([{ dir: 'queue', at: this.now(), ref: entry.ref, text: null }])
     }
     if (pause.paused) this.record(live, { dir: 'queue', at: this.now(), text: null, paused: true, ...(pause.reason ? { reason: pause.reason } : {}) })
     this.invalidateHistory(previous.stageId)
+    this.pump(live)
     this.flush(live)
   }
 
   // While a turn runs: with steer, the message goes into it (an agent that takes none rejects);
   // with queue, it waits its turn behind any already waiting. Idle, it starts a turn either way.
   // A caller that names the message's ref sends it at most once per stage: again, it is a no-op.
-  async send(conversationId: string, text: string, images: readonly ChatImage[] = [], queue = false, steer = false, ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): Promise<void> {
+  async send(conversationId: string, text: string, images: readonly ChatImage[] = [], queue = false, steer = false, ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean, afterStop = false): Promise<void> {
     const live = this.running(conversationId)
     // The conversation's own options come back before anything new goes out.
     if (live.restoreOptions) await this.restoreSendOptions(live)
@@ -567,9 +587,11 @@ export class ChatHost {
     // overtaken, so anything meant for later waits behind it.
     const busy = inTurn(live.driver) || live.draining
     if (steer && live.draining) throw new Rejection('chat-busy', '正在发送上一条排队消息，请稍后再试')
+    const stopPending = afterStop || this.stopPending(live)
     // A paused queue takes even an idle agent's message to wait, until the user resumes it.
-    if (!steer && (live.draining || (queue && (busy || live.queuePaused)))) {
-      this.enqueue(live, text, images, ref, references, deliveryAttempt, literalSlashPrompt)
+    // 停止中的消息即使原本要求插入也排到停止之后，等结算再自动送出。
+    if ((!steer && (live.draining || (queue && (busy || live.queuePaused)))) || stopPending) {
+      this.enqueue(live, text, images, ref, references, deliveryAttempt, literalSlashPrompt, stopPending)
       return
     }
     const files = this.files(images)
@@ -635,18 +657,30 @@ export class ChatHost {
   }
 
   // Drops the waiting message with this ref, or all of them.
-  cancelQueued(conversationId: string, ref?: string, requireQueued = false): void {
+  cancelQueued(conversationId: string, ref?: string, requireQueued = false, editLease?: string): void {
     const live = this.running(conversationId)
     if (requireQueued) {
       const records = live.log.read().records
-      if (ref && records.some((record) => record.dir === 'queue' && record.ref === ref && record.edit)) return
+      const prior = ref ? records.findLast((record) => record.dir === 'queue' && record.ref === ref && record.edit) : undefined
+      if (prior) {
+        const owner = prior.dir === 'queue' ? prior.editLease : undefined
+        if (editLease && owner && owner !== editLease) {
+          throw new Rejection('chat-nothing-queued', '这条消息已被其他窗口取回编辑')
+        }
+        return
+      }
       const waiting = ref && this.queued(live).some((entry) => entry.ref === ref)
       const delivery = ref ? chatDeliveryStatus(records, ref) : null
       if (!waiting || (delivery !== null && delivery !== 'undelivered')) {
         throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
       }
     }
-    this.record(live, { dir: 'queue', at: this.now(), text: null, ...(ref ? { ref } : {}), ...(requireQueued ? { edit: true } : {}) })
+    this.record(live, {
+      dir: 'queue', at: this.now(), text: null,
+      ...(ref ? { ref } : {}),
+      ...(requireQueued ? { edit: true } : {}),
+      ...(editLease ? { editLease } : {})
+    })
     this.flush(live)
   }
 
@@ -761,9 +795,9 @@ export class ChatHost {
     }
   }
 
-  private enqueue(live: Live, text: string, images: readonly ChatImage[], ref: string, references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): void {
+  private enqueue(live: Live, text: string, images: readonly ChatImage[], ref: string, references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean, afterStop = false): void {
     const options = this.queuedOptions(live)
-    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(options ? { options } : {}) })
+    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(options ? { options } : {}), ...(afterStop ? { afterStop: true } : {}) })
     this.pump(live)
     this.flush(live)
   }
@@ -880,8 +914,39 @@ export class ChatHost {
       throw error
     }
     const sent = frames.map((frame) => this.write(live, frame))
+    // 取消请求写入期间到达的消息也应排到停止之后，不插入正在被中断的旧回合。
+    const previous = { interrupting: live.interrupting, ref: live.interruptingRef }
+    live.interrupting = true
+    live.interruptingRef = live.driver.activeTurnRef?.() ?? null
     this.flush(live)
-    await Promise.all(sent)
+    try {
+      await Promise.all(sent)
+    } catch (error) {
+      live.interrupting = previous.interrupting
+      live.interruptingRef = previous.ref
+      throw error
+    }
+  }
+
+  // 当前回合已收到停止请求但还没结束：此时写入的消息要进入停止后队列。
+  private stopPending(live: Live): boolean {
+    if (!live.interrupting) return false
+    const ref = live.driver.activeTurnRef?.() ?? null
+    return inTurn(live.driver) && (live.interruptingRef === null || live.interruptingRef === ref)
+  }
+
+  // 停止结算后放出因停止而暂存的消息；进程已退出时由新阶段恢复队列后再发送。
+  resumeSending(conversationId: string): void {
+    const live = this.liveOf(conversationId)
+    if (!live) return
+    this.pump(live)
+    this.flush(live)
+  }
+
+  // 该阶段日志里是否有等待停止结算后自动发送的消息。
+  queuedAfterStop(stage: ChatStage): boolean {
+    const state = this.items(stage).findLast((item) => item.kind === 'state')
+    return state?.kind === 'state' && state.queue.some((entry) => entry.afterStop === true)
   }
 
   async stopBackground(conversationId: string, itemId: string): Promise<void> {
@@ -1294,7 +1359,8 @@ export class ChatHost {
     }
     const ref = live.driver.activeTurnRef?.()
     const turnStartedAt = ref ? live.driver.items.get(`u:${ref}`)?.at ?? null : null
-    const interruptTurnKey = live.driver.interruptTurnKey?.() ?? null
+    // 未自行提供回合键的 Agent 用当前回合 ref 兜底，普通会话都能校验“停的是哪一轮”。
+    const interruptTurnKey = live.driver.interruptTurnKey?.() ?? (ref ? `turn:${ref}` : null)
     const turnStartChanged = live.turnStartedAt !== turnStartedAt || live.interruptTurnKey !== interruptTurnKey
     live.interruptTurnKey = interruptTurnKey
     live.turnStartedAt = turnStartedAt
@@ -1327,6 +1393,8 @@ export class ChatHost {
     const requests = [...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)].join(' ')
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
+    // 被停止的回合已经结束，或已经开始了新回合：旧的停止请求不能再影响后续消息。
+    if (live.interrupting && !this.stopPending(live)) live.interrupting = false
     const steering = this.steerState(live)
     if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering || turnStartChanged || previousTurn !== live.lastTurn) {
       live.steering = steering

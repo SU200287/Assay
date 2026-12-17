@@ -37,6 +37,8 @@ describe('PullRequestService automation', () => {
   let pullState: 'open' | 'closed'
   let mergedAt: string | null
   let checkRuns: ReturnType<typeof check>[]
+  let reviews: unknown[]
+  let pullMergeable: boolean | null
   let mergeReply: () => Response
   let now: number
   let send: ReturnType<typeof vi.fn<PullRequestChat['send']>>
@@ -70,6 +72,8 @@ describe('PullRequestService automation', () => {
     pullState = 'open'
     mergedAt = null
     checkRuns = []
+    reviews = []
+    pullMergeable = true
     mergeReply = () => {
       pullState = 'closed'
       mergedAt = '2026-12-08T11:00:00Z'
@@ -81,11 +85,11 @@ describe('PullRequestService automation', () => {
       calls.push(call)
       if (call.path === '/repos/flyhero/antumi') return Response.json({ default_branch: 'main', permissions: { push: true } })
       if (call.path === '/repos/flyhero/antumi/pulls/7') {
-        return Response.json(pull({ state: pullState, merged_at: mergedAt, head: { sha: headSha, ref: 'antumi/abc', repo: { owner: { login: 'flyhero' } } } }))
+        return Response.json(pull({ state: pullState, merged_at: mergedAt, mergeable: pullMergeable, head: { sha: headSha, ref: 'antumi/abc', repo: { owner: { login: 'flyhero' } } } }))
       }
       if (call.path.includes('/check-runs')) return Response.json({ check_runs: checkRuns })
       if (call.path.includes('/status')) return Response.json({ statuses: [] })
-      if (call.path.includes('/reviews')) return Response.json([])
+      if (call.path.includes('/reviews')) return Response.json(reviews)
       if (call.path === '/repos/flyhero/antumi/pulls/7/merge' && call.method === 'PUT') return mergeReply()
       return Response.json([])
     }
@@ -160,6 +164,47 @@ describe('PullRequestService automation', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it('hands changes-requested review feedback back once, and keeps auto-merge waiting', async () => {
+    store.put(link())
+    service.setAutomation(task.id, '/repo', { handoffReviews: true, mergeEnabled: true, mergeMethod: 'squash' })
+    checkRuns = [check(1, 'success')]
+    reviews = [{ id: 3, user: { login: 'ann' }, state: 'CHANGES_REQUESTED', body: 'Please add tests', submitted_at: '2026-12-08T10:00:00Z' }]
+
+    await service.refresh(task.id, '/repo', true)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(String(send.mock.calls[0]?.[1])).toContain('Please add tests')
+    expect(automation.state(task.id, '/repo').activity.at(-1)).toMatchObject({ kind: 'handoff', outcome: 'done', headSha: SHA_A })
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(0)
+
+    // 同一 head 与同一组意见不重复回传，也仍不自动合并。
+    await service.refresh(task.id, '/repo', true)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(0)
+
+    // 意见解决后恢复自动合并。
+    reviews = []
+    store.put(link({ status: status({ checks: [{ id: 'check:1', name: 'check 1', state: 'success', url: null, completedAt: null }], reviews: [] }) }))
+    await service.refresh(task.id, '/repo', true)
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('hands merge conflicts to the agent once and keeps auto-merge waiting', async () => {
+    store.put(link())
+    service.setAutomation(task.id, '/repo', { handoffConflicts: true, mergeEnabled: true, mergeMethod: 'squash' })
+    pullMergeable = false
+    checkRuns = [check(1, 'success')]
+
+    await service.refresh(task.id, '/repo', true)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(String(send.mock.calls[0]?.[1])).toContain('合并冲突')
+    expect(automation.state(task.id, '/repo').activity.at(-1)).toMatchObject({ kind: 'handoff', outcome: 'done', headSha: SHA_A })
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(0)
+
+    await service.refresh(task.id, '/repo', true)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(0)
+  })
+
   it('keeps a failed handoff visible and retries it once the agent is free', async () => {
     store.put(link())
     service.setAutomation(task.id, '/repo', { handoffChecks: true })
@@ -198,13 +243,13 @@ describe('PullRequestService automation', () => {
   it('keeps the switches across a restart', () => {
     const file = path.join(dir, 'settings.db')
     const first = new PullRequestAutomationStore(file, () => now)
-    first.save('task', '/repo', { mergeEnabled: true, mergeMethod: 'rebase', handoffChecks: true })
+    first.save('task', '/repo', { mergeEnabled: true, mergeMethod: 'rebase', handoffChecks: true, handoffReviews: true, handoffConflicts: true })
     first.close()
 
     const second = new PullRequestAutomationStore(file, () => now)
     try {
-      expect(second.state('task', '/repo')).toMatchObject({ mergeEnabled: true, mergeMethod: 'rebase', handoffChecks: true })
-      expect(second.state('task', '/missing')).toMatchObject({ mergeEnabled: false, mergeMethod: 'squash', handoffChecks: false })
+      expect(second.state('task', '/repo')).toMatchObject({ mergeEnabled: true, mergeMethod: 'rebase', handoffChecks: true, handoffReviews: true, handoffConflicts: true })
+      expect(second.state('task', '/missing')).toMatchObject({ mergeEnabled: false, mergeMethod: 'squash', handoffChecks: false, handoffReviews: false, handoffConflicts: false })
     } finally {
       second.close()
     }

@@ -33,6 +33,7 @@ import { useShell } from '../app/store'
 import { isEditableEventTarget } from '../app/keybindings'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import { DiffView } from './DiffView'
+import { openBrowserTab } from './browser-focus'
 import type { ReviewFocus } from './ReviewGuide'
 import {
   LazyAgentPanel,
@@ -46,7 +47,7 @@ import {
   preloadDockPanels
 } from './lazy-panels'
 import { deliveryPanelKinds, panelKindsForTab } from './lazy-panel-kinds'
-import { dockItemsOf } from './dock-items'
+import { createDockStageSelector, dockItemsOf } from './dock-items'
 import { deliveryTabDomId, dockPanelDomId, dockTabDomId, nextDockTabIndex, rovingTabIndex } from './dock-tabs'
 import { gitRepoPathFor, gitTargetFor } from './git-target'
 import { gitRepoGroups, isRepoGitAction, repoActionBlocker, repoBranchLabel, type GitRepoGroup, type RepoChangeView } from './multi-repo'
@@ -58,13 +59,19 @@ import {
   forgetClosedView,
   pruneClosedViews,
   rememberClosedView,
-  requestFileRestore,
   useClosedViews,
   type ClosedViewEntry
 } from './closed-views'
 import { toolLabel, toolStatusLabel } from '../ui/tool-label'
 import { ExplorerPanel } from './ExplorerPanel'
+import { ExplorerFilePanel } from './ExplorerFilePanel'
+import { ExplorerFileTabs } from './ExplorerFileTabs'
+import { openExplorerFile } from './explorer-files'
+import { EMPTY_EXPLORER_TABS, filePathFromTabKey, fileTabKey, updateExplorerTabs, useExplorerTabs } from './file-tabs'
+import { parseFileTarget } from './file-target'
+import { useTerminalAttention } from './terminal-attention'
 import { TfsPanel } from './TfsPanel'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 import { Icon } from '../ui/Icon'
 import {
   DELIVERY_VIEWS,
@@ -73,7 +80,7 @@ import {
   type DeliveryView
 } from './delivery-events'
 
-type Tab = 'turn' | 'trace' | 'explorer' | 'files' | 'git' | 'tfs' | 'check' | 'terminal' | 'browser' | 'ports' | 'agents' | 'pr' | 'worktrees' | 'accept'
+type Tab = 'turn' | 'trace' | 'explorer' | 'files' | 'git' | 'tfs' | 'check' | 'terminal' | 'browser' | 'ports' | 'agents' | 'pr' | 'worktrees' | 'accept' | 'file'
 
 // 右栏固定存在的页签；验收页签只在任务会话里可用，由 isDockTab 和当前会话共同判断。
 const DOCK_TABS: readonly Tab[] = ['turn', 'trace', 'explorer', 'files', 'git', 'tfs', 'check', 'terminal', 'browser', 'ports', 'agents', 'pr', 'worktrees']
@@ -84,7 +91,7 @@ function isDockTab(value: string): value is Tab {
 
 // 适合临时占据主视图的页签：查看类内容在窄栏里信息密度不够，放大后才能当工作区用。
 // 浏览器和交付还需要额外的会话/任务条件，由 canFocus 判断。
-const FOCUS_TABS = ['turn', 'files', 'git', 'tfs', 'terminal', 'browser', 'accept'] as const
+const FOCUS_TABS = ['turn', 'files', 'file', 'git', 'tfs', 'terminal', 'browser', 'accept'] as const
 
 function isFocusTab(tab: Tab): boolean {
   return FOCUS_TABS.some((each) => each === tab)
@@ -512,14 +519,36 @@ function ChangedFileTree({
   )
 }
 
+// 只让小徽标订阅未读数量，几 MB 的 RealDock 不因终端输出重渲染。
+function TerminalUnreadBadge() {
+  const count = useTerminalAttention((state) => state.unread.size)
+  if (!count) return null
+  return <span className="badge" title={`${count} 个终端有新输出`}>•</span>
+}
+
 export function RealDock() {
+  const selectDockStage = useMemo(() => createDockStageSelector(), [])
   const rpc = useCore((state) => state.rpc)
   const notify = useShell((state) => state.notify)
   const activeId = useCore((state) => state.activeId)
   const status = useCore((state) => state.status)
   const conversations = useCore((state) => state.conversations)
-  const items = useCore((state) => dockItemsOf(state.activeId, state.itemsByConversation))
+  const dockStage = useCore((state) => selectDockStage(dockItemsOf(state.activeId, state.itemsByConversation)))
   const handoff = useCore((state) => state.handoff)
+  // 当前会话的打开文件列表与活动文件只取需要的部分：文件内容或滚动位置变化不牵动整个右栏重渲染。
+  const activeFilePath = useExplorerTabs((state) => (activeId ? state[activeId]?.active ?? null : null))
+  const fileTabPathsKey = useExplorerTabs((state) =>
+    activeId ? JSON.stringify((state[activeId]?.tabs ?? EMPTY_EXPLORER_TABS.tabs).map((each) => each.path)) : ''
+  )
+  const fileTabPaths = useMemo<string[]>(() => {
+    if (!fileTabPathsKey) return []
+    try {
+      const parsed: unknown = JSON.parse(fileTabPathsKey)
+      return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : []
+    } catch {
+      return []
+    }
+  }, [fileTabPathsKey])
   const [delivery, setDelivery] = useState<DeliveryView>('accept')
   // Git 内层视图默认「更改」：打开页签先看到本轮改动，历史和分支按需切换。
   const [gitView, setGitView] = useState<GitView>('changes')
@@ -531,6 +560,11 @@ export function RealDock() {
       return 'turn'
     }
   })
+  // 终端 xterm 一旦显示就保持挂载；切到文件/Git 时只隐藏，切回来不会重放 daemon 缓冲。
+  const [terminalOpened, setTerminalOpened] = useState(tab === 'terminal')
+  useEffect(() => {
+    if (tab === 'terminal') setTerminalOpened(true)
+  }, [tab])
   const [changes, setChanges] = useState<RepoChangeView[] | null>(null)
   // 聚焦是纯前端视图状态：只改变右栏占用的网格列，不重建内层面板，页签和滚动位置因此留在原地。
   const [focused, setFocused] = useState(false)
@@ -665,12 +699,19 @@ export function RealDock() {
   }, [tab, conversation?.taskId])
 
   useEffect(() => {
+    // 动态文件页签不持久化：重启后文件内容不在内存里，记住上一个固定页签更可靠。
+    if (tab === 'file') return
     try {
       localStorage.setItem('assay.dockTab', tab)
     } catch {
       // The last tab is a convenience; a blocked store only forgets it.
     }
   }, [tab])
+
+  // 最后一个文件标签被关闭、或切到没有打开文件的会话时，退回文件树页签。
+  useEffect(() => {
+    if (tab === 'file' && (!activeId || !activeFilePath)) setTab('files')
+  }, [tab, activeId, activeFilePath])
 
   // 切走页签时清掉折叠区状态：返回时 <details> 默认是关的，不能让旧状态把重面板重新挂载。
   useEffect(() => {
@@ -743,6 +784,37 @@ export function RealDock() {
     window.addEventListener('assay:open-dock-tab', onOpenTab)
     return () => window.removeEventListener('assay:open-dock-tab', onOpenTab)
   }, [conversation?.taskId])
+
+  // 回复、终端和命令面板里的文件链接：读取成功后切到右栏顶部的动态文件页签。
+  useEffect(() => {
+    const onOpenFile = (event: Event) => {
+      if (!(event instanceof CustomEvent) || !activeId) return
+      const detail: unknown = event.detail
+      if (!detail || typeof detail !== 'object' || !('path' in detail) || typeof detail.path !== 'string') return
+      // 路径本身可能带 `:line[:col]`；事件里的 line/col 优先，兼容旧的只传 path 的调用方。
+      const parsed = parseFileTarget(detail.path)
+      const path = parsed?.path ?? detail.path
+      const line =
+        'line' in detail && typeof detail.line === 'number' && Number.isInteger(detail.line) && detail.line > 0
+          ? detail.line
+          : parsed?.line
+      const col =
+        'col' in detail && typeof detail.col === 'number' && Number.isInteger(detail.col) && detail.col > 0
+          ? detail.col
+          : parsed?.col
+      void openExplorerFile(activeId, path, line !== undefined ? { line, col } : undefined).then((result) => {
+        if (!result.ok) {
+          notify(result.error)
+          return
+        }
+        // 请求期间切到别的会话时不要把当前右栏也切走。
+        if (useCore.getState().activeId === activeId) setTab('file')
+      })
+    }
+    window.addEventListener('assay:open-file', onOpenFile)
+    return () => window.removeEventListener('assay:open-file', onOpenFile)
+  }, [activeId, notify])
+
   // Five places work lives; a task adds one delivery tab. Secondary panels hang inside the one
   // they belong to instead of expanding this row: checks/PR/accept in delivery, ports in terminal,
   // worktrees in Git, subagents in this turn.
@@ -757,29 +829,36 @@ export function RealDock() {
     ...(conversation?.taskId ? [{ id: 'accept' as const, label: '交付', group: 3 }] : [])
   ]
 
+  // 固定页签与动态文件页签共用 roving tabindex 和方向键顺序；文件页签用编码后的路径作稳定标识。
+  const activeTabKey = tab === 'file' && activeFilePath ? fileTabKey(activeFilePath) : tab
+  const tabKeys: string[] = [...tabs.map((each) => each.id), ...fileTabPaths.map(fileTabKey)]
   // 当前页签的面板统一带 tabpanel 语义；空态面板也进入 Tab 顺序，键盘用户不会卡在页签上。
   const panelA11y = {
     role: 'tabpanel' as const,
-    id: dockPanelDomId(tab),
-    'aria-labelledby': dockTabDomId(tab),
+    id: dockPanelDomId(activeTabKey),
+    'aria-labelledby': dockTabDomId(activeTabKey),
     tabIndex: 0
   }
 
   // 方向键在页签组内移动焦点并立即选中；Home/End 跳到首尾。焦点先落到目标按钮，
   // 再更新选中页签，读屏和视觉焦点不会短暂错位。
   const moveTabFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const index = nextDockTabIndex(
-      tabs.findIndex((each) => each.id === tab),
-      tabs.length,
-      event.key
-    )
+    const index = nextDockTabIndex(tabKeys.indexOf(activeTabKey), tabKeys.length, event.key)
     if (index === null) return
-    const next = tabs[index]
-    if (!next) return
+    const nextKey = tabKeys[index]
+    if (!nextKey) return
     event.preventDefault()
-    document.getElementById(dockTabDomId(next.id))?.focus()
-    setTab(next.id)
-    if (next.id === 'accept') setDelivery('accept')
+    document.getElementById(dockTabDomId(nextKey))?.focus()
+    const nextPath = filePathFromTabKey(nextKey)
+    if (nextPath !== null && activeId) {
+      updateExplorerTabs(activeId, (state) => ({ ...state, active: nextPath }))
+      setTab('file')
+      return
+    }
+    if (isDockTab(nextKey)) {
+      setTab(nextKey)
+      if (nextKey === 'accept') setDelivery('accept')
+    }
   }
 
   const moveDeliveryFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1250,10 +1329,7 @@ export function RealDock() {
     [rpc, activeId, conversation?.taskId]
   )
 
-  const latestStageId = items.at(-1)?.stageId
-  const currentItems = latestStageId ? items.filter((item) => item.stageId === latestStageId) : items
-  const latestTurn = [...currentItems].reverse().find((item) => item.kind === 'turn')
-  const tools = currentItems.filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
+  const { stageId: latestStageId, latestTurn, tools } = dockStage
   // Lines this turn's agent wrote, for the diff's per-line owner marks. A line a person later
   // changed no longer matches, so it reads as theirs again.
   // raw 保留原始缩进：持久归属按行内容哈希，去掉空白会让缩进代码永远对不上；
@@ -1432,10 +1508,17 @@ export function RealDock() {
     async (entry: ClosedViewEntry): Promise<boolean> => {
       if (!rpc || !activeId || entry.conversationId !== activeId) return false
       if (entry.kind === 'file') {
-        const read = await rpc.call('files.read', { conversationId: activeId, path: entry.path }).catch(() => null)
-        if (!read) return false
-        setTab('files')
-        requestFileRestore(entry)
+        const target =
+          entry.line !== undefined
+            ? { line: entry.line, ...(entry.col !== undefined ? { col: entry.col } : {}) }
+            : undefined
+        const opened = await openExplorerFile(activeId, entry.path, target, {
+          scrollTop: entry.scrollTop,
+          scrollLeft: entry.scrollLeft,
+          source: entry.source
+        })
+        if (!opened.ok) return false
+        setTab('file')
         return true
       }
       const focus = focusForClosedView(entry)
@@ -1489,12 +1572,9 @@ export function RealDock() {
     try {
       for (const entry of candidates) {
         const opened = await reopenClosedView(entry)
-        if (opened) {
-          // 文件标签由 ExplorerPanel 真正读取成功后再清理，避免请求丢失时历史也没了。
-          if (entry.kind !== 'file') forgetClosedView(entry.id)
-          return
-        }
+        // 成功或失败都消费这条历史：失败说明目标已不存在，成功则视图已经打开。
         forgetClosedView(entry.id)
+        if (opened) return
       }
       notify('关闭的文件或 Diff 已不存在，历史已清理。')
     } finally {
@@ -1544,9 +1624,7 @@ export function RealDock() {
   // A check that fell below the last accepted run is a quality regression, even when it passes.
   const regressedChecks = latestChecks.filter((check) => check.baseline?.verdict === 'regressed')
   const canAccept = task?.status === 'review' ? blockingChecks.length === 0 && regressedChecks.length === 0 : canAct
-  const running =
-    conversation?.chat?.turn === 'running' ||
-    currentItems.some((item) => (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
+  const running = conversation?.chat?.turn === 'running' || dockStage.streaming
   const turnLabel = latestTurn
     ? latestTurn.state === 'failed'
       ? '本轮失败'
@@ -1557,6 +1635,8 @@ export function RealDock() {
   // 右栏头部只展示当前工作目录；标题过长时省略，悬停可读完整路径。
   // 任务会话显示 agent 实际工作的 worktree，而不是 Git 目标所在的父仓库。
   const workspacePath = conversation?.workspacePath ?? branches?.[0]?.path ?? '项目'
+  // 文件树和动态文件页签共用同一个项目根；没有可用路径时返回空串，由面板显示空态。
+  const explorerRoot = conversation?.workspacePath ?? branches?.[0]?.path ?? ''
 
   useEffect(() => {
     const onOpenDock = (event: Event) => {
@@ -1608,7 +1688,7 @@ export function RealDock() {
               className="dock-tab"
               aria-selected={tab === each.id}
               aria-controls={dockPanelDomId(each.id)}
-              tabIndex={rovingTabIndex(tab, each.id)}
+              tabIndex={rovingTabIndex(activeTabKey, each.id)}
               onPointerEnter={() => preloadTab(each.id)}
               onFocus={() => preloadTab(each.id)}
               onClick={() => {
@@ -1618,12 +1698,21 @@ export function RealDock() {
             >
               {each.label}
               {each.id === 'git' && changedFiles.length > 0 ? <span className="badge" title={`${changedFiles.length} 个改动文件`}>•</span> : null}
+              {each.id === 'terminal' ? <TerminalUnreadBadge /> : null}
               {each.id === 'accept' && checks && checks.some((check) => check.status === 'failed') ? (
                 <span className="badge warn">!</span>
               ) : null}
             </button>
           </Fragment>
         ))}
+        <ExplorerFileTabs
+          conversationId={activeId}
+          root={explorerRoot}
+          selected={tab === 'file'}
+          selectedPath={activeFilePath}
+          activeKey={activeTabKey}
+          onSelect={() => setTab('file')}
+        />
       </div>
 
       <div className="dock-head">
@@ -1809,11 +1898,22 @@ export function RealDock() {
             {activeId ? (
               <ExplorerPanel
                 conversationId={activeId}
-                root={conversation?.workspacePath ?? branches?.[0]?.path ?? ''}
+                root={explorerRoot}
+                onOpenFileTab={() => setTab('file')}
               />
             ) : (
               <DockState>打开一个会话后查看项目文件。</DockState>
             )}
+          </div>
+        ) : null}
+
+        {tab === 'file' && activeId && activeFilePath ? (
+          <div className="panel explorer-file-panel" data-active="true" {...panelA11y}>
+            <ExplorerFilePanel
+              conversationId={activeId}
+              root={explorerRoot}
+              path={activeFilePath}
+            />
           </div>
         ) : null}
 
@@ -1943,12 +2043,14 @@ export function RealDock() {
                               ) : null}
                               {group.hasWorktree ? (
                                 <div className="repo-commit-bar">
-                                  <input
-                                    className="real-input"
+                                  <AutoGrowTextarea
+                                    className="real-input repo-commit-message"
+                                    rows={2}
                                     value={message}
                                     onChange={(event) => setMessageFor(group.path, event.target.value)}
                                     placeholder={`提交信息：${group.name}`}
                                     aria-label={`提交信息：${group.name}`}
+                                    title="Enter 换行"
                                     disabled={gitBusy}
                                   />
                                   <label className="git-amend">
@@ -2354,21 +2456,36 @@ export function RealDock() {
               }}
               onOpenPr={(url) => {
                 // 与拉取请求面板一致：优先用内置浏览器，不可用时退回系统浏览器。
-                void rpc.call('browser.newTab', { conversationId: activeId, url }).catch(() => window.open(url, '_blank'))
+                void rpc
+                  .call('browser.newTab', { conversationId: activeId, url })
+                  .then((tab) => openBrowserTab(tab.id))
+                  .catch(() => window.open(url, '_blank'))
               }}
             />
           </div>
         ) : null}
 
-        {tab === 'browser' && activeId ? (
+        {tab === 'browser' ? (
           <div className="panel real-browser-panel" data-active="true" {...panelA11y}>
-            <LazyBrowserPanel conversationId={activeId} />
+            <LazyBrowserPanel />
           </div>
         ) : null}
 
-        {tab === 'terminal' ? (
-          <div className="panel real-terminal-panel" data-active="true" {...panelA11y}>
-            <LazyTerminalPanel cwd={conversation?.workspacePath ?? branches?.[0]?.path ?? ''} conversationId={activeId ?? ''} />
+        {terminalOpened ? (
+          <div
+            className="panel real-terminal-panel"
+            data-active={tab === 'terminal' || undefined}
+            role="tabpanel"
+            id={dockPanelDomId('terminal')}
+            aria-labelledby={dockTabDomId('terminal')}
+            tabIndex={tab === 'terminal' ? 0 : -1}
+            hidden={tab !== 'terminal'}
+          >
+            <LazyTerminalPanel
+              cwd={conversation?.workspacePath ?? branches?.[0]?.path ?? ''}
+              conversationId={activeId ?? ''}
+              visible={tab === 'terminal'}
+            />
             {activeId ? (
               <details
                 className="dock-section"
@@ -2501,6 +2618,20 @@ export function RealDock() {
               hidden
             />
           ))}
+        {fileTabPaths
+          .filter((path) => !(tab === 'file' && path === activeFilePath))
+          .map((path) => {
+            const key = fileTabKey(path)
+            return (
+              <div
+                key={key}
+                role="tabpanel"
+                id={dockPanelDomId(key)}
+                aria-labelledby={dockTabDomId(key)}
+                hidden
+              />
+            )
+          })}
       </div>
     </aside>
   )

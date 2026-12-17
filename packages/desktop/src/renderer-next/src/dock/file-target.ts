@@ -2,13 +2,34 @@
 // path 总是屏幕/磁盘上的真实路径，line/col 只是跳转提示，不参与 RPC 参数。
 export type FileTarget = { path: string; line?: number; col?: number }
 
-// 只把绝对路径当作文件：Windows 盘符或 POSIX 根目录，且带扩展名。
-// 与旧实现的 isFilePath 保持一致，额外接受末尾的 `:line[:col]`。
+/** 判断路径是否已经是绝对路径：Windows 盘符、UNC 或 POSIX 根目录。 */
+export function isAbsoluteFilePath(text: string): boolean {
+  const value = text.trim()
+  return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(value)
+}
+
+// 绝对路径（Windows 盘符、UNC 或带目录的 POSIX 根路径）或项目内相对路径（至少一层目录），
+// 且带扩展名；相对路径让回复里的 `Scripts/a.sql` 也能点开，同时避开普通单词与 URL。
 export function isFilePath(text: string): boolean {
   const value = text.trim()
   if (!value || /\s/.test(value)) return false
-  if (!/^(?:[A-Za-z]:[\\/]|\/(?:[\w.-]+\/)+)/.test(value)) return false
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) return false
+  if (isAbsoluteFilePath(value)) {
+    if (!/^(?:[A-Za-z]:[\\/]|\/(?:[^/]+\/)+|\\\\[^\\]+\\[^\\]+\\)/.test(value)) return false
+  } else if (!/^(?:[^\\/:*?"<>|\s]+[\\/])+/.test(value)) {
+    return false
+  }
   return /\.[A-Za-z0-9]{1,8}$/.test(value)
+}
+
+/** 把相对路径按工作区根目录展开成绝对路径；已是绝对路径或缺少根目录时原样返回。 */
+export function resolveFilePath(path: string, root: string | null | undefined): string {
+  const value = path.trim()
+  if (!value || isAbsoluteFilePath(value) || !root) return value
+  const base = root.trim().replace(/[\\/]+$/, '')
+  if (!base) return value
+  const separator = base.includes('\\') ? '\\' : '/'
+  return `${base}${separator}${value.split(/[\\/]+/).filter(Boolean).join(separator)}`
 }
 
 function positiveInteger(value: string | undefined): number | undefined {
@@ -18,25 +39,26 @@ function positiveInteger(value: string | undefined): number | undefined {
 }
 
 /**
- * 解析 Markdown/FileLink 里的 `path:line[:col]`。
+ * 解析 Markdown/FileLink 里的 `path:line[:col]`（也接受 `path:start-end` 行范围，取起始行）。
  *
- * 先按末尾的行列后缀切分，再校验剩下的部分确实是绝对文件路径；这样
- * `C:\repo\a.ts` 的盘符冒号不会被误当成行号，`a.ts:12` 这种相对路径也
- * 不会被当成文件。返回 null 表示这段文本不该变成文件链接。
+ * 先按末尾的行列后缀切分，再校验剩下的部分确实是文件路径；这样
+ * `C:\repo\a.ts` 的盘符冒号不会被误当成行号，`a.ts:12` 这种没有目录的
+ * 文件名也不会被当成文件。返回 null 表示这段文本不该变成文件链接。
  */
 export function parseFileTarget(text: string): FileTarget | null {
   const value = text.trim()
   if (!value) return null
-  const located = /^(.*?):(\d+)(?::(\d+))?$/.exec(value)
+  const located = /^(.*?):(\d+)(?:-(\d+))?(?::(\d+))?$/.exec(value)
   if (located?.[1] !== undefined) {
     const path = located[1]
     if (!isFilePath(path)) return null
     const line = positiveInteger(located[2])
     if (line === undefined) return null
-    const col = positiveInteger(located[3])
-    return located[3] !== undefined && col === undefined
-      ? null
-      : { path, line, ...(col !== undefined ? { col } : {}) }
+    const end = located[3] === undefined ? undefined : positiveInteger(located[3])
+    if (located[3] !== undefined && (end === undefined || end < line)) return null
+    const col = positiveInteger(located[4])
+    if (located[4] !== undefined && col === undefined) return null
+    return { path, line, ...(col !== undefined ? { col } : {}) }
   }
   return isFilePath(value) ? { path: value } : null
 }

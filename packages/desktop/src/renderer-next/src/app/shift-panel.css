@@ -1,0 +1,102 @@
+.status-shift {
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-2);
+  padding: 1px 7px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.status-shift.is-active {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.shift-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 32%);
+}
+
+.shift-panel {
+  width: min(600px, 96vw);
+  max-height: min(720px, 88vh);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  padding: 14px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-1);
+  box-shadow: var(--shadow-float);
+}
+
+.shift-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.shift-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.shift-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shift-controls input[type='time'] {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text-1);
+  padding: 2px 5px;
+  font: inherit;
+}
+
+.shift-summary {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.shift-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shift-spacer {
+  flex: 1 1 auto;
+}
+
+.shift-recommend {
+  color: var(--text-3);
+  font-size: 11px;
+}

@@ -311,6 +311,14 @@ export class ConversationStore {
     return this.get(id)!
   }
 
+  // 记录智能体进程的挂载或退出时不动 updated_at：进程退出不是新的活动，否则一个早已中断的会话
+  // 会因为在后台晚些退出而被顶到最近列表的最前面。活动时间只由真正的消息和回合推进。
+  setSession(id: string, sessionId: string | null, agent?: AgentKind): Conversation {
+    if (agent) this.db.prepare('UPDATE conversations SET agent = ?, session_id = ? WHERE id = ?').run(agent, sessionId, id)
+    else this.db.prepare('UPDATE conversations SET session_id = ? WHERE id = ?').run(sessionId, id)
+    return this.get(id)!
+  }
+
   // Leaves updated_at alone: pinning is not activity, and would reorder the list by recency.
   setPinned(id: string, pinned: boolean): Conversation {
     this.db.prepare('UPDATE conversations SET pinned_at = ? WHERE id = ?').run(pinned ? this.now() : null, id)

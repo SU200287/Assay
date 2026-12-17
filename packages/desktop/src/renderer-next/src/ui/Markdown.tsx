@@ -166,7 +166,7 @@ function linkifyPaths(children: ReactNode): ReactNode {
 // mermaid 只在消息稳定后画图；流式过程中代码块渲染器只输出源码。
 const MarkdownStreaming = createContext(false)
 // 只有聊天视图提供运行终端；文件预览没有这个回调，就不会出现运行按钮。
-const MarkdownRun = createContext<((command: string) => void) | null>(null)
+const MarkdownRun = createContext<((command: string, run: boolean) => void) | null>(null)
 
 // 组件表放在模块级：流式追加时元素类型不变，代码块的复制反馈和折叠状态才不会被重建。
 const COMPONENTS: Components = {
@@ -181,14 +181,15 @@ const COMPONENTS: Components = {
     const streaming = useContext(MarkdownStreaming)
     const run = useContext(MarkdownRun)
     const command = blockCommand(language, text)
+    // 单行命令直接运行；多行只粘贴到终端，让用户检查后再按 Enter。
+    const action =
+      run && !streaming && command
+        ? runsAtOnce(command)
+          ? { onRun: () => run(command, true) }
+          : { onPaste: () => run(command, false) }
+        : {}
     const block = (
-      <CodeBlock
-        language={language}
-        text={text}
-        {...(run && !streaming && command && runsAtOnce(command)
-          ? { onRun: () => run(command) }
-          : {})}
-      >
+      <CodeBlock language={language} text={text} {...action}>
         {children}
       </CodeBlock>
     )
@@ -226,7 +227,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   text: string
   highlight: boolean
   streaming: boolean
-  onRunCommand?: (command: string) => void
+  onRunCommand?: (command: string, run: boolean) => void
 }) {
   return (
     <MarkdownRun.Provider value={onRunCommand ?? null}>
@@ -250,7 +251,7 @@ const MarkdownBody = memo(function MarkdownBody({
 }: {
   text: string
   streaming: boolean
-  onRunCommand?: (command: string) => void
+  onRunCommand?: (command: string, run: boolean) => void
 }) {
   const blocks = useMemo(() => splitStreamingMarkdown(text) ?? [text], [text])
   return (
@@ -291,7 +292,7 @@ export function Markdown({
   /** 消息被可视化拆成多段时不各自折叠，避免一条回复出现多个“展开全文”。 */
   fold?: boolean
   /** 聊天视图提供的终端运行入口；文件预览不传。 */
-  onRunCommand?: (command: string) => void
+  onRunCommand?: (command: string, run: boolean) => void
 }) {
   const root = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)

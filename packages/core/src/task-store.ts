@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { Rejection } from './rejection'
-import { CheckSummary, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
+import { CheckSummary, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskReviewNote, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
@@ -610,7 +610,49 @@ export const MIGRATIONS = [
      head TEXT,
      updated_at INTEGER NOT NULL,
      PRIMARY KEY (repo_path, command)
-   );`
+   );`,
+  // Batch question splitting: each batch's public state and plan, the index from a child
+  // conversation to its batch, the event timeline, and per-project long-lived briefs.
+  `CREATE TABLE IF NOT EXISTS conversation_split_batches (
+     id TEXT PRIMARY KEY,
+     parent_conversation_id TEXT NOT NULL,
+     ref TEXT NOT NULL UNIQUE,
+     created_at INTEGER NOT NULL,
+     data TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS conversation_split_batches_parent ON conversation_split_batches(parent_conversation_id, created_at);
+   CREATE TABLE IF NOT EXISTS conversation_split_children (
+     conversation_id TEXT PRIMARY KEY,
+     batch_id TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS conversation_split_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     batch_id TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     actor TEXT NOT NULL,
+     child_id TEXT,
+     conversation_id TEXT,
+     detail TEXT
+   );
+   CREATE INDEX IF NOT EXISTS conversation_split_events_batch ON conversation_split_events(batch_id, id);
+   CREATE TABLE IF NOT EXISTS conversation_split_project_briefs (
+     project_path TEXT PRIMARY KEY,
+     text TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     source TEXT
+   );`,
+  // 任务复验清单：页面标注写入，按证据核对；未复验项阻止任务验收。
+  `CREATE TABLE task_review_notes (
+     id TEXT PRIMARY KEY,
+     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+     conversation_id TEXT NOT NULL,
+     label TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     verified_by TEXT
+   );
+   CREATE INDEX task_review_notes_task ON task_review_notes(task_id, created_at);`
 ]
 
 
@@ -872,6 +914,28 @@ export class TaskStore {
         ...row,
         summary: row.summary == null ? null : JSON.parse(String(row.summary))
       }))
+  }
+
+  reviewNotes(taskId: string): TaskReviewNote[] {
+    return this.db.prepare(`SELECT id, task_id AS taskId, conversation_id AS conversationId,
+      label, created_at AS createdAt, verified_by AS verifiedBy
+      FROM task_review_notes WHERE task_id = ? ORDER BY created_at ASC, rowid ASC`).all(taskId)
+      .map((row) => TaskReviewNote.parse(row))
+  }
+
+  addReviewNote(taskId: string, conversationId: string, label: string): TaskReviewNote {
+    const id = randomUUID()
+    const createdAt = this.now()
+    this.db.prepare(`INSERT INTO task_review_notes (id, task_id, conversation_id, label, created_at, verified_by)
+      VALUES (?, ?, ?, ?, ?, NULL)`).run(id, taskId, conversationId, label, createdAt)
+    return { id, taskId, conversationId, label, createdAt, verifiedBy: null }
+  }
+
+  setReviewNoteVerified(taskId: string, noteId: string, verifiedBy: string | null): TaskReviewNote | null {
+    const result = this.db.prepare('UPDATE task_review_notes SET verified_by = ? WHERE task_id = ? AND id = ?')
+      .run(verifiedBy, taskId, noteId)
+    if (Number(result.changes) === 0) return null
+    return this.reviewNotes(taskId).find((note) => note.id === noteId) ?? null
   }
 
   // The last accepted check of the same repo and command, used to tell whether a run regressed.

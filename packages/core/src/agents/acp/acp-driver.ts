@@ -820,6 +820,8 @@ export class AcpDriver implements ChatDriver {
     }
     if (frame.method && frame.id !== undefined) { this.reverse(frame, at); return }
     if (frame.method === 'session/update') {
+      // 用户已经停止这一轮：取消后迟到的增量不再显示，等待取消结果或进程退出收尾。
+      if (this.stopping) return
       const update = z.looseObject({ sessionId: z.string(), update: Update }).safeParse(frame.params)
       if (!update.success) return
       if (this.session && update.data.sessionId !== this.session) {

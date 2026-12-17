@@ -6,7 +6,10 @@ import {
   type ManagedWorktree
 } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { useShell } from '../app/store'
 import { confirmAction } from '../ui/confirm'
+import { focusTerminal, keepTerminal } from './terminal-focus'
+import { openWithAppsOf, worktreeConversationId } from './worktree-actions'
 import { cleanOneByOne, cleanedCount, type CleanProgress } from './worktree-cleaning'
 import {
   blockerText,
@@ -96,6 +99,11 @@ function WorktreeRowView({
   cleaning,
   failure,
   reveal,
+  apps,
+  onOpen,
+  onTerminal,
+  onCopyPath,
+  onOpenWith,
   onToggle,
   onClean
 }: {
@@ -106,11 +114,22 @@ function WorktreeRowView({
   cleaning?: RowCleaning
   failure?: string
   reveal: ((path: string) => void) | null
+  apps: readonly { id: string; name: string }[]
+  onOpen: () => void
+  onTerminal: () => void
+  onCopyPath: () => void
+  onOpenWith: (app: string) => void
   onToggle: () => void
   onClean: () => void
 }) {
   const title = rowTitle(row)
   const state = rowState(row)
+  const canOpen = Boolean(
+    row.conversation ||
+    row.task ||
+    row.worktree.conversationId ||
+    row.worktree.agentCall
+  )
   return (
     <li className={`wt-row${cleaning === 'removed' ? ' is-removed' : ''}`}>
       <span className="wt-check">
@@ -145,6 +164,42 @@ function WorktreeRowView({
         <RowStatus row={row} {...(cleaning ? { cleaning } : {})} {...(failure ? { failure } : {})} />
         <span className="wt-actions">
           <span className={`chip ${row.lossless ? 'ok' : 'state-wait'}`}>{row.lossless ? '可无损删除' : '需处理'}</span>
+          <button
+            type="button"
+            className="btn small ghost"
+            disabled={busy || !canOpen}
+            onClick={onOpen}
+            title={canOpen ? '打开任务或会话' : '这个工作树还没有可打开的会话'}
+          >
+            打开
+          </button>
+          <button type="button" className="btn small ghost" disabled={busy} onClick={onTerminal} title="在这个工作树里打开终端">
+            终端
+          </button>
+          <button type="button" className="btn small ghost" disabled={busy} onClick={onCopyPath} title="复制工作树路径">
+            路径
+          </button>
+          {apps.length ? (
+            <select
+              className="wt-app-select"
+              value=""
+              disabled={busy}
+              aria-label="用应用打开工作树"
+              title="用已安装的编辑器或应用打开"
+              onChange={(event) => {
+                const app = event.target.value
+                event.target.value = ''
+                if (app) onOpenWith(app)
+              }}
+            >
+              <option value="">打开方式…</option>
+              {apps.map((app) => (
+                <option key={app.id} value={app.id}>
+                  {app.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {reveal ? (
             <button
               type="button"
@@ -179,8 +234,10 @@ export function WorktreesPanel() {
   const rpc = useCore((state) => state.rpc)
   const tasks = useCore((state) => state.tasks)
   const conversations = useCore((state) => state.conversations)
+  const notify = useShell((state) => state.notify)
   const supported = Boolean(rpc?.features.includes('worktrees'))
   const revealFile = window.antumi?.revealFile
+  const [apps, setApps] = useState<{ id: string; name: string }[]>([])
 
   const [worktrees, setWorktrees] = useState<ManagedWorktree[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -196,6 +253,8 @@ export function WorktreesPanel() {
   const [settingsKnown, setSettingsKnown] = useState(false)
   const [settingsBusy, setSettingsBusy] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
+  const [rootBusy, setRootBusy] = useState(false)
+  const [rootError, setRootError] = useState<string | null>(null)
   const cleaning = useRef(false)
   const seenTasks = useRef(tasks)
 
@@ -355,6 +414,21 @@ export function WorktreesPanel() {
     }
   }
 
+  useEffect(() => {
+    const loadApps = window.antumi?.openWithApps
+    if (!loadApps) return
+    let live = true
+    void loadApps().then(
+      (list) => {
+        if (live) setApps(openWithAppsOf(list))
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [])
+
   const reveal = (path: string) => {
     if (!revealFile) return
     void revealFile([path]).then(
@@ -363,6 +437,56 @@ export function WorktreesPanel() {
       },
       (error: unknown) => setProblem(messageOf(error))
     )
+  }
+
+  const openRow = async (row: WorktreeRow) => {
+    const conversationId = worktreeConversationId(row)
+    if (!conversationId) {
+      if (row.task) {
+        useShell.getState().setBoardOpen(true)
+        return
+      }
+      notify('这个工作树还没有可打开的会话')
+      return
+    }
+    useShell.getState().openChat(conversationId)
+    try {
+      await useCore.getState().select(conversationId)
+    } catch (error) {
+      notify(`无法打开会话：${messageOf(error)}`)
+    }
+  }
+
+  const openTerminal = async (row: WorktreeRow) => {
+    if (!rpc) return
+    try {
+      const opened = await rpc.call('terminals.open', { cwd: row.worktree.path })
+      keepTerminal(opened.id)
+      focusTerminal(opened.id)
+      useShell.getState().setDockTab('terminal')
+    } catch (error) {
+      notify(`无法打开终端：${messageOf(error)}`)
+    }
+  }
+
+  const copyPath = async (path: string) => {
+    try {
+      await navigator.clipboard.writeText(path)
+      notify('已复制工作树路径')
+    } catch (error) {
+      notify(`复制失败：${messageOf(error)}`)
+    }
+  }
+
+  const openWithApp = async (path: string, app: string) => {
+    const bridge = window.antumi?.openWith
+    if (!bridge) return
+    try {
+      const result = await bridge(path, app)
+      if (typeof result === 'string' && result) notify(result)
+    } catch (error) {
+      notify(`打开失败：${messageOf(error)}`)
+    }
   }
 
   const updateAutoClean = async (days: number | null) => {
@@ -375,6 +499,33 @@ export function WorktreesPanel() {
       setSettingsError(messageOf(error))
     } finally {
       setSettingsBusy(false)
+    }
+  }
+
+  const setWorktreeRoot = async (root: string | null) => {
+    if (!rpc || rootBusy) return
+    setRootBusy(true)
+    setRootError(null)
+    try {
+      setSettings(await rpc.call('system.setChatSettings', { worktreeRoot: root }))
+    } catch (error) {
+      setRootError(messageOf(error))
+    } finally {
+      setRootBusy(false)
+    }
+  }
+
+  const chooseWorktreeRoot = async () => {
+    const pick = window.antumi?.pickFolder
+    if (!pick) {
+      notify('当前桌面端不支持选择文件夹')
+      return
+    }
+    try {
+      const picked = await pick(settings?.worktreeRoot ?? undefined, '选择工作树根目录')
+      if (typeof picked === 'string' && picked) await setWorktreeRoot(picked)
+    } catch (error) {
+      setRootError(messageOf(error))
     }
   }
 
@@ -470,6 +621,11 @@ export function WorktreesPanel() {
                             {...(rowCleaning ? { cleaning: rowCleaning } : {})}
                             {...(failure ? { failure } : {})}
                             reveal={revealFile ? reveal : null}
+                            apps={apps}
+                            onOpen={() => void openRow(row)}
+                            onTerminal={() => void openTerminal(row)}
+                            onCopyPath={() => void copyPath(row.worktree.path)}
+                            onOpenWith={(app) => void openWithApp(row.worktree.path, app)}
                             onToggle={() => toggle(row.worktree.path)}
                             onClean={() => void runClean([row.worktree.path])}
                           />
@@ -484,6 +640,47 @@ export function WorktreesPanel() {
           <p className="note">清理只删除工作树目录；分支和提交保留，core 会在删除前按当前状态再次拒绝有风险的项。</p>
         </>
       )}
+
+      <details className="wt-auto">
+        <summary>工作树位置</summary>
+        <div className="wt-auto-body">
+          {!rpc?.features.includes('worktree-root') ? (
+            <p className="note">当前 core 不支持自定义工作树根目录。</p>
+          ) : !settingsKnown ? (
+            <p className="note">正在读取工作树位置…</p>
+          ) : settings ? (
+            <>
+              <p className="wt-root-path" title={settings.worktreeRoot ?? ''}>
+                新工作树放在：{settings.worktreeRoot ?? '项目旁的默认位置'}
+              </p>
+              <div className="wt-root-actions">
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={rootBusy || !window.antumi?.pickFolder}
+                  onClick={() => void chooseWorktreeRoot()}
+                >
+                  {rootBusy ? '保存中…' : '选择文件夹'}
+                </button>
+                {settings.worktreeRoot ? (
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    disabled={rootBusy}
+                    onClick={() => void setWorktreeRoot(null)}
+                  >
+                    恢复默认
+                  </button>
+                ) : null}
+              </div>
+              <p className="note">只影响之后创建的工作树；已有工作树不会被移动。</p>
+              {rootError ? <p className="note real-error">{rootError}</p> : null}
+            </>
+          ) : (
+            <p className="note">无法读取工作树位置。</p>
+          )}
+        </div>
+      </details>
 
       <details className="wt-auto">
         <summary>自动清理</summary>

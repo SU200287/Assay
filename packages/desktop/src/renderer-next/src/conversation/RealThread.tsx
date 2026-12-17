@@ -1,11 +1,12 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, MAX_CHAT_IMAGES, previewRequest, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type TurnEvidence } from '@antumi/protocol'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type TurnEvidence } from '@antumi/protocol'
 import { hasEarlierChatPage, useCore } from '../core/core'
 import { Icon, type IconName } from '../ui/Icon'
 import { AgentMark } from '../ui/AgentMark'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { SelectChip } from '../ui/SelectChip'
 import { modeLabel, RequestDock, RequestReceipt, RequestWaitingLine, type RequestItem } from './RequestDock'
+import { requestContextFor, type RequestContext } from './request-context'
 import { WorkspaceRecovery } from './WorkspaceRecovery'
 import { isMissingWorkspaceError } from './workspace-recovery'
 import { confirmAction } from '../ui/confirm'
@@ -15,11 +16,18 @@ import { RunConfigEditor } from './RunConfigEditor'
 import { ComposerImages, imageFilesOf, useComposerImages } from './ComposerImages'
 import { ComposerFiles, filesFromDrop, useComposerFileUploads } from './composer-file-uploads'
 import { RealDelegation } from './RealDelegation'
+import { ChatBrowserTabs } from './ChatBrowserTabs'
 import { ConversationChanges } from './ConversationChanges'
+import { useConversationBrowserTabs } from './use-browser-tabs'
+import { openBrowserTab } from '../dock/browser-focus'
 import { MessageRail } from './MessageRail'
 import { TurnEvidenceCard, useTurnEvidence } from './TurnEvidenceCard'
+import { compactTokens, turnDelivery, turnUsageCacheRead, turnUsageLabel, workspaceTurnFileChanges, type TurnDelivery } from './turn-delivery'
+import { useTurnWorkspaceChanges } from './use-turn-workspace-changes'
 import {
   clearDraft,
+  draftSaveFailed,
+  subscribeDraftSave,
   flushDraft,
   readDraft,
   settleAcceptedDraft,
@@ -32,7 +40,7 @@ import { fileTarget, matchConversations, matchProjects, mentionLabel, pathTarget
 import { PASTE_AS_FILE_CHARS, attachmentFiles, keepPastedText, lostPastes } from './composer-files'
 import { forgetQueuedEditRecovery, readQueuedEditRecovery, rememberQueuedEditRecovery, type RecoveredQueuedEdit } from './queue-edit-recovery'
 import { takeQueuedForEdit } from './queue-edit'
-import { focusTerminal } from '../dock/terminal-focus'
+import { runInConversationTerminal } from '../dock/terminal-run'
 import { accountSelection, providerSelection } from './composer-options'
 import { createQueueActionGuard, queueBatchSnapshot, queueControlsState } from './queue-controls'
 import { installChatFindRequestListener, subscribeChatFindRequest } from './chat-find-request'
@@ -50,14 +58,24 @@ import {
   type SendAttempt
 } from './send-attempts'
 import { SEND_BUDGET_MS, withinSendBudget } from './send-budget'
+import { cancelWaitingSend, interruptBeforeSend, requestStop, useStopAttempt, useWaitingSend, waitForStop } from './turn-control'
+import { queueRowState } from './queue-row-state'
+import { environmentAdvice, environmentFixPrompt, historyEntry, historyItems, recalledPrompt } from './thread-actions'
+import { environmentChecks, saveEnvironmentCheck } from './environment-history'
 import { chatFindRanges, findChatHits, nextFindIndex, type ChatFindHit } from './chat-find'
 import { needsFreshSession } from './chat-recovery'
 import { readFollowUpBehavior, writeFollowUpBehavior, type FollowUpBehavior } from './follow-up-preference'
 import { alternateSendMode, canInterruptSend } from './send-ways'
 import { promptSuggestionFor } from './prompt-suggestion'
+import { contextUseFor } from './context-meter'
 import { scheduleLabel } from './send-schedule'
 import { ScheduleSendPopover } from './ScheduleSend'
 import { sendToNewConversation } from './send-to-new'
+import { ConversationSplitPanel } from './ConversationSplitPanel'
+import { SplitFollowUpPrompt } from './SplitFollowUpPrompt'
+import { SplitPreview } from './SplitPreview'
+import { conversationSplitSource, splitPlanProblem } from './split-actions'
+import { hasSplitChildren, upsertSplitBatch } from './split-cache'
 import { SubagentFanout } from './SubagentFanout'
 import { DeferredMarkdown } from './DeferredMarkdown'
 import { disclosureKey, readDisclosure, writeDisclosure } from './chat-disclosure'
@@ -79,10 +97,26 @@ import {
 import { rememberChatDefaults } from '../app/chat-defaults'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import { quoteBlockOf, withQuotes, type ReplyQuote } from './message-quote'
+import { chineseDurationLabel, chineseElapsedLabel, durationLabel, elapsedLabel } from './duration-text'
+import {
+  imageMarkerLabel,
+  insertImageMarkers,
+  offsetImageMarkers,
+  removeImageMarkerAndRenumber,
+  splitImageMarkers
+} from './composer-image-markers'
 import '../app/provider-picker.css'
 import './composer.css'
 import './message-actions.css'
 import './thread-loading.css'
+
+// 没有消息时用同一个空数组，让 zustand 的引用比较保持稳定。
+const EMPTY_ITEMS: ChatItem[] = []
+// 任务仓库尚未读到时用同一个空数组：任务会话不能退回工作区路径去猜仓库。
+const EMPTY_REPOS: readonly TaskRepo[] = []
+
+// 挂在每一轮末尾的交付卡数据；只有最新一轮显示任务级的过期检查结果。
+type TurnDeliveryCard = TurnDelivery & { latest: boolean }
 
 // 命令面板可能在会话挂载前就发出查找请求；监听放在模块级，线程挂载后再消费缓存。
 installChatFindRequestListener()
@@ -452,22 +486,6 @@ function retryNoticeIn(items: readonly ChatItem[], stageId: string): RetryNotice
   return null
 }
 
-function compactTokens(count: number): string {
-  if (count >= 100_000) return `${Math.round(count / 1000)}k`
-  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/.0$/, '')}k`
-  return String(count)
-}
-
-function secondsLabel(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000))
-  return seconds < 1 ? '<1s' : `${seconds}s`
-}
-
-// A thought or a running call reads in tenths under a minute, as Antumi's does.
-function elapsedLabel(ms: number): string {
-  return ms < 60_000 ? `${Math.max(0.1, ms / 1000).toFixed(1)}s` : secondsLabel(ms)
-}
-
 // A tool or a thought on the vertical execution line: the node and its content stay visible, as in
 // Antumi. Only the output or the thought body folds; nothing hides the step itself.
 const TimelineItem = memo(function TimelineItem({
@@ -614,7 +632,7 @@ function ActivityGroupView({
         ) : null}
         <span>{fanout ? '' : `${tools.length} 步`}</span>
         <span className="activity-group-sep">·</span>
-        <span className="mono">{secondsLabel(end - start)}</span>
+        <span className="mono">{durationLabel(end - start)}</span>
         {failed ? <span className="activity-group-failed">失败</span> : null}
       </button>
       {open && fanout && !revealed ? (
@@ -684,7 +702,9 @@ function renderItems(
   onOpenRequest?: (id: string) => void,
   turnEvidence?: ReadonlyMap<string, TurnEvidence>,
   onStopTurn?: () => Promise<void>,
-  onStopSubagent?: (itemId: string) => Promise<void>
+  onStopSubagent?: (itemId: string) => Promise<void>,
+  turnDeliveries?: ReadonlyMap<string, TurnDeliveryCard>,
+  firstUnread?: string
 ): ReactNode[] {
   const blocks: ReactNode[] = []
   let group: ActivityItem[] = []
@@ -773,6 +793,13 @@ function renderItems(
     }
     if (pendingTodos) settleTodos()
     else flush(item.at)
+    if (item.id === firstUnread) {
+      blocks.push(
+        <div key={'unread:' + item.id} className="thread-unread-divider" role="separator" aria-label="新消息">
+          新消息
+        </div>
+      )
+    }
     blocks.push(
       <ItemView
         key={item.stageId + ':' + item.id + ':' + item.revision}
@@ -781,6 +808,7 @@ function renderItems(
         thinkingMs={thinking.get(item.stageId)}
         stageReply={item.kind === 'assistant' ? stageReplies.get(item.stageId) : undefined}
         evidence={item.kind === 'turn' ? (turnEvidence?.get(item.id) ?? null) : undefined}
+        delivery={item.kind === 'turn' ? (turnDeliveries?.get(item.id) ?? null) : undefined}
         revealed={reveal?.has(item.id) === true}
         onReply={onReply}
         onOpenRequest={onOpenRequest}
@@ -801,6 +829,7 @@ function renderItems(
 const TranscriptChunkView = memo(
   function TranscriptChunkView({
     chunk,
+    firstUnread,
     agent,
     turnLive,
     reveal,
@@ -808,9 +837,11 @@ const TranscriptChunkView = memo(
     onOpenRequest,
     turnEvidence,
     onStopTurn,
-    onStopSubagent
+    onStopSubagent,
+    turnDeliveries
   }: {
     chunk: TranscriptChunk
+    firstUnread?: string
     agent: string | undefined
     turnLive: boolean
     reveal: ReadonlySet<string>
@@ -819,6 +850,7 @@ const TranscriptChunkView = memo(
     turnEvidence: ReadonlyMap<string, TurnEvidence>
     onStopTurn?: () => Promise<void>
     onStopSubagent?: (itemId: string) => Promise<void>
+    turnDeliveries: ReadonlyMap<string, TurnDeliveryCard>
   }) {
     return (
       <div className="thread-chunk" data-window-chunk={chunk.key}>
@@ -832,13 +864,16 @@ const TranscriptChunkView = memo(
           onOpenRequest,
           turnEvidence,
           onStopTurn,
-          onStopSubagent
+          onStopSubagent,
+          turnDeliveries,
+          firstUnread
         )}
       </div>
     )
   },
   (previous, next) =>
     previous.chunk === next.chunk &&
+    previous.firstUnread === next.firstUnread &&
     previous.agent === next.agent &&
     previous.turnLive === next.turnLive &&
     previous.reveal === next.reveal &&
@@ -846,7 +881,8 @@ const TranscriptChunkView = memo(
     previous.onOpenRequest === next.onOpenRequest &&
     previous.turnEvidence === next.turnEvidence &&
     previous.onStopTurn === next.onStopTurn &&
-    previous.onStopSubagent === next.onStopSubagent
+    previous.onStopSubagent === next.onStopSubagent &&
+    previous.turnDeliveries === next.turnDeliveries
 )
 
 /** 记录距离视口顶部最近的一个已挂载轮次；补挂旧内容时用它保持阅读位置。 */
@@ -1197,7 +1233,7 @@ function StepTimeline({
   const done = visible.filter(({ todo }) => todo.status === 'completed').length
   const first = items[0]?.at
   const last = items.at(-1)?.at
-  const elapsed = first !== undefined ? secondsLabel((live ? now : last ?? now) - first) : null
+  const elapsed = first !== undefined ? durationLabel((live ? now : last ?? now) - first) : null
   return (
     <section className="step-timeline" data-find-id={item.id} aria-label="执行步骤">
       <div className="step-timeline-head">
@@ -1264,7 +1300,7 @@ function StepNode({
   const summary = [runSummary(tools), thoughts ? `思考 ${thoughts}` : ''].filter(Boolean).join(' · ')
   const start = items[0]?.at
   const end = items.at(-1)?.at
-  const duration = start !== undefined ? secondsLabel((active ? now : end ?? now) - start) : null
+  const duration = start !== undefined ? durationLabel((active ? now : end ?? now) - start) : null
   const subagents = tools.filter((tool) => toolLabel(tool.name, tool.display) === '子 Agent')
   const fanout = subagents.length >= 2
   const firstSubagent = fanout ? items.findIndex((item) => item.kind === 'tool' && subagents.some((agent) => agent.id === item.id)) : -1
@@ -1546,15 +1582,30 @@ function referenceTitle(target: ChatReferenceTarget): string {
   }
 }
 
+// 用户正文里的图片位置标记渲染成胶囊，普通文字原样保留；和输入框镜像层共用同一份标记解析。
+function userTextWithImages(text: string, keyPrefix: string): ReactNode[] {
+  if (!text) return []
+  return splitImageMarkers(text).map((part, index) =>
+    typeof part === 'string' ? (
+      part
+    ) : (
+      <span key={`${keyPrefix}:${index}`} className="msg-image-chip" title={`第 ${part.number} 张图片`}>
+        <Icon name="image" size={11} />
+        {imageMarkerLabel(part.number)}
+      </span>
+    )
+  )
+}
+
 // 发送时存的是完整路径/链接；显示时用引用跨度换回短名，和输入框里看到的一致。
 function MentionedUserText({ text, references }: { text: string; references?: readonly ChatReference[] }) {
-  if (!references?.length) return <div className="msg-user-text">{text}</div>
+  if (!references?.length) return <div className="msg-user-text">{userTextWithImages(text, 'img')}</div>
   const sorted = [...references].sort((left, right) => left.start - right.start)
   const parts: ReactNode[] = []
   let at = 0
   for (const reference of sorted) {
     if (reference.start < at || reference.end > text.length) continue
-    if (reference.start > at) parts.push(text.slice(at, reference.start))
+    if (reference.start > at) parts.push(...userTextWithImages(text.slice(at, reference.start), `img:${at}`))
     parts.push(
       <span key={`${reference.start}:${reference.end}`} className="chat-mention" title={referenceTitle(reference.target)}>
         {mentionLabel(reference.target)}
@@ -1562,8 +1613,27 @@ function MentionedUserText({ text, references }: { text: string; references?: re
     )
     at = reference.end
   }
-  if (at < text.length) parts.push(text.slice(at))
+  if (at < text.length) parts.push(...userTextWithImages(text.slice(at), `img:${at}`))
   return <div className="msg-user-text">{parts}</div>
+}
+
+/** 输入框文字镜像层：只给图片标记加胶囊底色，字符宽度与 textarea 完全一致，光标不会错位。 */
+function ComposerTextMirror({ text }: { text: string }) {
+  return (
+    <>
+      {splitImageMarkers(text).map((part, index) =>
+        typeof part === 'string' ? (
+          <span key={index}>{part}</span>
+        ) : (
+          <span key={index} className="composer-image-token">
+            {part.token}
+          </span>
+        )
+      )}
+      {/* 末尾换行时补一个零宽字符，镜像层高度才能和 textarea 保持一致。 */}
+      {text.endsWith('\n') ? '​' : null}
+    </>
+  )
 }
 
 const ItemView = memo(function ItemView({
@@ -1575,7 +1645,8 @@ const ItemView = memo(function ItemView({
   evidence,
   revealed = false,
   onReply,
-  onOpenRequest
+  onOpenRequest,
+  delivery
 }: {
   item: ChatItem
   agent: string | undefined
@@ -1585,6 +1656,8 @@ const ItemView = memo(function ItemView({
   stageReply?: string
   /** core 为这一轮记录的真实证据；没有记录时不渲染证据卡。 */
   evidence?: TurnEvidence | null
+  /** 这一轮的改动文件与浏览器证据；每一轮各自渲染在最末。 */
+  delivery?: TurnDeliveryCard | null
   /** 聊天查找命中这条消息时展开它折叠的正文。 */
   revealed?: boolean
   /** 把这条消息引用到输入框上方。 */
@@ -1608,28 +1681,25 @@ const ItemView = memo(function ItemView({
     replyKind !== undefined && agentDescriptor(replyKind).inlineVisualizations === 'codex'
   const [editing, setEditing] = useState(false)
   const [editText, setEditText] = useState(item.kind === 'user' ? item.text : '')
+  const [editReferences, setEditReferences] = useState(item.kind === 'user' ? item.references ?? [] : [])
   const [restoreFiles, setRestoreFiles] = useState(false)
   const forkConversation = useCore((state) => state.forkConversation)
   const retryTurn = useCore((state) => state.retryTurn)
   const openChat = useShell((state) => state.openChat)
   const notify = useShell((state) => state.notify)
   const insertComposer = useShell((state) => state.insertComposer)
-  // 单行 shell 命令：开一个会话工作目录下的终端标签并选中它，输出对用户可见。
-  const runCommand = useCallback((command: string) => {
+  // 代码块在这个会话的持久 shell 里执行；单行直接运行，多行只粘贴等待用户确认。
+  const runCommand = useCallback((command: string, run = true) => {
     if (!rpc || !activeId || !workspacePath || !rpc.features.includes('terminal-commands')) return
-    void rpc
-      .call('terminals.open', {
-        cwd: workspacePath,
-        command,
-        title: command.length > 80 ? `运行 ${command.slice(0, 77)}…` : `运行 ${command}`
-      })
-      .then((opened) => {
-        focusTerminal(opened.id)
-        useShell.getState().setDockTab('terminal')
-      })
-      .catch((error) => {
-        notify(`运行失败：${error instanceof Error ? error.message : String(error)}`)
-      })
+    void runInConversationTerminal({
+      rpc,
+      conversationId: activeId,
+      cwd: workspacePath,
+      command,
+      run
+    }).catch((error) => {
+      notify(`终端操作失败：${error instanceof Error ? error.message : String(error)}`)
+    })
   }, [rpc, activeId, workspacePath, notify])
   // 只有失败的调用和轮次才关心重试记录；用布尔选择器订阅，记录后到也能刷新按钮，
   // 而不必让每条已稳定的消息随整个 items 数组变化重渲染。
@@ -1654,7 +1724,7 @@ const ItemView = memo(function ItemView({
     }
   }
   const rewind = async () => {
-    if (!rpc || !activeId || !editText.trim()) return
+    if (!rpc || !activeId || item.kind !== 'user' || (!editText.trim() && !item.images?.length)) return
     try {
       const check = await rpc.call('conversations.rewindCheck', { id: activeId, stageId: item.stageId, itemId: item.id })
       if (!check.inPlace) {
@@ -1666,6 +1736,13 @@ const ItemView = memo(function ItemView({
         stageId: item.stageId,
         itemId: item.id,
         text: editText.trim(),
+        ...(item.images?.length ? { images: item.images.map((image) => image.id) } : {}),
+        ...(editReferences.length ? { references: shiftMentions(
+          shiftMentions(editReferences, editText, editText.trimStart(), 0),
+          editText.trimStart(),
+          editText.trim(),
+          null
+        ) } : {}),
         restoreFiles
       })
       setEditing(false)
@@ -1703,16 +1780,31 @@ const ItemView = memo(function ItemView({
       <div className="msg-user-wrap" data-find-id={item.id}>
         {editing ? (
           <div className="msg-edit">
-            <textarea value={editText} onChange={(event) => setEditText(event.target.value)} rows={3} autoFocus />
+            <textarea
+              value={editText}
+              onChange={(event) => {
+                const input = event.currentTarget
+                // 逐次平移引用，改动引用文字本身时取消该引用。
+                setEditReferences(shiftMentions(editReferences, editText, input.value, input.selectionStart))
+                setEditText(input.value)
+              }}
+              rows={3}
+              autoFocus
+            />
+            {item.images?.length ? <span>将保留原消息的 {item.images.length} 张图片</span> : null}
             <label className="msg-edit-restore">
               <input type="checkbox" checked={restoreFiles} onChange={(event) => setRestoreFiles(event.target.checked)} />
               同时把 Agent 之后改过的文件恢复到当时
             </label>
             <div className="msg-edit-actions">
-              <button type="button" className="btn small primary" disabled={!editText.trim()} onClick={() => void rewind()}>
+              <button type="button" className="btn small primary" disabled={!editText.trim() && !item.images?.length} onClick={() => void rewind()}>
                 从这里重发
               </button>
-              <button type="button" className="btn small ghost" onClick={() => { setEditing(false); setEditText(item.text) }}>
+              <button type="button" className="btn small ghost" onClick={() => {
+                setEditing(false)
+                setEditText(item.text)
+                setEditReferences(item.references ?? [])
+              }}>
                 取消
               </button>
             </div>
@@ -1875,24 +1967,21 @@ const ItemView = memo(function ItemView({
     const failed = item.state === 'failed'
     const usage = item.usage
     const models = item.metering?.models ?? []
-    const input = usage && 'input' in usage ? usage.input : models.reduce((sum, model) => sum + model.input, 0)
     const output = usage && 'output' in usage ? usage.output : models.reduce((sum, model) => sum + model.output, 0)
+    const usageLabel = turnUsageLabel(item)
+    const cacheRead = turnUsageCacheRead(item)
     const calls = item.metering?.calls ?? null
     const seconds = item.durationMs === null ? null : item.durationMs / 1000
     const rate = output > 0 && seconds && seconds > 0 ? output / seconds : null
     const date = new Date(item.at)
     const when = `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-    const duration = item.durationMs === null
-      ? null
-      : item.durationMs < 60_000
-        ? `${Math.round(item.durationMs / 1000)}秒`
-        : `${Math.floor(item.durationMs / 60_000)}分${Math.round((item.durationMs % 60_000) / 1000)}秒`
+    const duration = item.durationMs === null ? null : chineseDurationLabel(item.durationMs)
     const parts = [
       when,
       failed ? '失败' : item.state === 'completed' ? '完成' : '中断',
       duration,
-      input > 0 || output > 0 ? `↑${compactTokens(input)} ↓${compactTokens(output)}` : null,
-      thinkingMs && thinkingMs > 0 ? `思考 ${(thinkingMs / 1000).toFixed(1)}秒` : null,
+      usageLabel,
+      thinkingMs && thinkingMs > 0 ? `思考 ${chineseElapsedLabel(thinkingMs)}` : null,
       rate !== null ? `${rate.toFixed(1)} tok/s` : null,
       calls !== null && calls > 0 ? `${calls} 次请求` : null
     ].filter((part): part is string => Boolean(part))
@@ -1905,7 +1994,7 @@ const ItemView = memo(function ItemView({
               <Icon name="check" size={9} />
             </span>
           ) : null}
-          <span className="turn-meta">{parts.join(' · ')}</span>
+          <span className="turn-meta" title={cacheRead > 0 ? `缓存命中 ${compactTokens(cacheRead)} tokens` : undefined}>{parts.join(' · ')}</span>
           <CopyButton
             className="message-action turn-copy"
             text={parts.join(' · ')}
@@ -1929,6 +2018,15 @@ const ItemView = memo(function ItemView({
           ) : null}
         </div>
         {evidence ? <TurnEvidenceCard evidence={evidence} /> : null}
+        {delivery && !evidence ? (
+          <ConversationChanges
+            turn={item}
+            files={delivery.files}
+            evidence={delivery.evidence}
+            projectPath={workspacePath ?? ''}
+            latest={delivery.latest}
+          />
+        ) : null}
       </>
     )
   }
@@ -1937,18 +2035,26 @@ const ItemView = memo(function ItemView({
 
 export function RealThread() {
   const status = useCore((state) => state.status)
-  const itemsByConversation = useCore((state) => state.itemsByConversation)
   const pages = useCore((state) => state.pages)
   const loadEarlier = useCore((state) => state.loadEarlier)
   const loadAround = useCore((state) => state.loadAround)
   const revealRequest = useCore((state) => state.revealRequest)
   const activeId = useCore((state) => state.activeId)
+  // 只订阅当前会话的消息：别的会话在流式输出时，它的每个增量都会换掉整张表，
+  // 若订阅整张表，打开中的新会话会被迫跟着重渲染，切换和输入都会卡住。
+  const items = useCore((state) =>
+    state.activeId ? state.itemsByConversation[state.activeId] ?? EMPTY_ITEMS : EMPTY_ITEMS
+  )
+  // 这个会话此前已经打开过：再切回来时先用已知内容（新会话就是欢迎页），
+  // 不要因为又一次取首屏而整页空着等。
+  const loadedBefore = useCore((state) =>
+    state.activeId ? state.itemsByConversation[state.activeId] !== undefined : false
+  )
   const selectingId = useCore((state) => state.selectingId)
   const selectError = useCore((state) => state.selectError)
   const select = useCore((state) => state.select)
   const conversations = useCore((state) => state.conversations)
   const recentProjects = useCore((state) => state.recentProjects)
-  const stop = useCore((state) => state.stop)
   const rpc = useCore((state) => state.rpc)
   const setOption = useCore((state) => state.setOption)
   const handoffToAgent = useCore((state) => state.handoffToAgent)
@@ -1958,7 +2064,38 @@ export function RealThread() {
   const sendShortcut = useKeybindingLabel('send-message')
   const alternateSendShortcut = useKeybindingLabel('send-alternate')
   const suggestionShortcut = useKeybindingLabel('accept-suggestion')
-  const [environment, setEnvironment] = useState<AppEnvironment | null>(null)
+  const [observedEnvironment, setEnvironment] = useState<AppEnvironment | null>(null)
+  const environment = observedEnvironment?.conversationId === activeId ? observedEnvironment : null
+  const [rechecks, setRechecks] = useState(() => ({
+    id: activeId,
+    entries: activeId ? environmentChecks(activeId) : []
+  }))
+  // 环境修复回合：记录点击时的会话和上一回合，等下一个回合结束后自动重启并复验。
+  const [envRepair, setEnvRepair] = useState<{ conversationId: string; beforeTurn: string | null } | null>(null)
+  useEffect(() => {
+    setRechecks({ id: activeId, entries: activeId ? environmentChecks(activeId) : [] })
+  }, [activeId])
+  const historyCursor = useRef<string | null>(null)
+  // core 的完整用户消息（chat-user-outline），让输入框历史召回覆盖当前已加载窗口之外的消息。
+  const remoteHistory = useRef<{ conversationId: string; items: ChatItem[] } | null>(null)
+  useEffect(() => {
+    if (!rpc || !activeId || !rpc.features.includes('chat-user-outline')) {
+      remoteHistory.current = null
+      return
+    }
+    if (remoteHistory.current?.conversationId === activeId) return
+    remoteHistory.current = { conversationId: activeId, items: [] }
+    let cancelled = false
+    void rpc.call('conversations.userChatItems', { id: activeId }).then((page) => {
+      if (cancelled || remoteHistory.current?.conversationId !== activeId) return
+      remoteHistory.current = { conversationId: activeId, items: page.items }
+    }).catch(() => {
+      if (remoteHistory.current?.conversationId === activeId) remoteHistory.current = null
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [rpc, activeId])
   const [trustHash, setTrustHash] = useState<string | null>(null)
   const [suggestion, setSuggestion] = useState<{ dev: string; url: string | null } | null>(null)
   const [editingConfig, setEditingConfig] = useState(false)
@@ -2038,6 +2175,33 @@ export function RealThread() {
   const [sendError, setSendError] = useState<string | null>(null)
   // 发送结果未知（断线、core 内部错误）时保留这次尝试，让用户显式选择检查或作为新消息。
   const [sendUncertain, setSendUncertain] = useState<SendAttempt | null>(null)
+  // 批量问题拆分预览：分析中 plan 为 null；确认前不改动输入框和会话。
+  const [splitPreview, setSplitPreview] = useState<{
+    plan: SplitPlan | null
+    loading: boolean
+    busy: boolean
+    error: string | null
+    text: string
+    mode?: FollowUpBehavior
+  } | null>(null)
+  const splitPreviewRequest = useRef(0)
+  // 追问路由确认：新消息匹配已有子会话时先让用户确认发送目标。
+  const [followUpPreview, setFollowUpPreview] = useState<{
+    route: SplitFollowUpRoute | null
+    loading: boolean
+    busy: boolean
+    error: string | null
+    text: string
+    mode?: FollowUpBehavior
+  } | null>(null)
+  const followUpRequest = useRef(0)
+  // 切换会话时丢弃未完成的拆分/追问预览，避免把上一条会话的计划带到新会话。
+  useEffect(() => {
+    splitPreviewRequest.current += 1
+    followUpRequest.current += 1
+    setSplitPreview(null)
+    setFollowUpPreview(null)
+  }, [activeId])
   // 回复可以引用多条消息；引用随草稿一起保存，切换聊天或重启后恢复。
   const [replyQuotes, setReplyQuotes] = useState<ReplyQuote[]>(() => {
     const draft = readDraft(activeId)
@@ -2091,16 +2255,62 @@ export function RealThread() {
   const commandsLoadedFor = useRef<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composerSeed = useShell((state) => state.composerSeed)
+  const composerQuoteSeed = useShell((state) => state.composerQuoteSeed)
   useEffect(() => {
     if (!composerSeed) return
     setText((current) => (current.trim() ? `${current.trimEnd()}\n\n${composerSeed.text}` : composerSeed.text))
     useShell.setState({ composerSeed: null })
     requestAnimationFrame(() => textareaRef.current?.focus())
   }, [composerSeed?.nonce])
+  // 终端选区通过全局种子投递到当前聊天；和聊天内引用共用同一套引用块。
+  useEffect(() => {
+    if (!composerQuoteSeed) return
+    addQuote({ author: composerQuoteSeed.author, text: composerQuoteSeed.text })
+    useShell.setState({ composerQuoteSeed: null })
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }, [composerQuoteSeed?.nonce, addQuote])
+  // 窗口回到前台时按游标续订并补齐：后台期间漏掉的流式条目在这里接上
+  //（对应 Orca 在可见时重新订阅、焦点时刷新的做法）。
+  useEffect(() => {
+    if (!activeId) return
+    const catchUp = () => {
+      if (document.visibilityState !== 'visible') return
+      const state = useCore.getState()
+      const id = state.activeId
+      if (!id) return
+      const conversation = state.conversations.find((each) => each.id === id)
+      const items = state.itemsByConversation[id]
+      if (!conversation || !items) return
+      const stage = conversation.lastTurn?.stageId
+      const turn = conversation.chat?.turn
+      if (
+        turn === 'running' ||
+        turn === 'awaiting' ||
+        (stage !== undefined && !items.some((item) => item.stageId === stage))
+      ) {
+        void state.resyncChat(id)
+      }
+    }
+    window.addEventListener('focus', catchUp)
+    document.addEventListener('visibilitychange', catchUp)
+    return () => {
+      window.removeEventListener('focus', catchUp)
+      document.removeEventListener('visibilitychange', catchUp)
+    }
+  }, [activeId])
   const [dragging, setDragging] = useState(false)
+  const mirrorRef = useRef<HTMLDivElement>(null)
+  // 文本被程序改写后同步镜像层滚动位置；用户滚动时由 textarea 的 onScroll 直接同步。
+  useLayoutEffect(() => {
+    if (mirrorRef.current && textareaRef.current) {
+      mirrorRef.current.scrollTop = textareaRef.current.scrollTop
+    }
+  }, [text])
   // 每个会话正在进行的发送请求数。发送被接收后输入框立刻空出，请求在后台继续；
   // 因此不能再用一个全局 sending 锁住按钮：AI 思考时用户仍可继续写、继续发（与 Orca 一致）。
   const sendsInFlight = useRef(new Map<string, number>())
+  // 非乐观发送（带图片/审批/中断等）在请求结束前草稿仍在输入框里，按会话阻止重复提交。
+  const blockingSends = useRef(new Map<string, number>())
   const beginSendRequest = (conversationId: string) => {
     const requests = sendsInFlight.current
     requests.set(conversationId, (requests.get(conversationId) ?? 0) + 1)
@@ -2118,6 +2328,11 @@ export function RealThread() {
   // 已被接受、但还没有进入 core 聊天记录的第一条消息。它先按用户消息显示在会话里，
   // 像 Orca 的 admission：发送不必等 Agent 启动完，输入框立刻空出来，启动状态在下方提示。
   const [pendingSend, setPendingSend] = useState<{ conversationId: string; text: string; ref: string } | null>(null)
+  // 图片被移除（点删除或上传时发现重复）后，同步清掉正文里的位置标记并重排编号。
+  const removeDroppedImageMarker = useCallback((_key: string, index: number) => {
+    const next = removeImageMarkerAndRenumber(textRef.current, index + 1)
+    if (next !== textRef.current) setText(next, { caret: null })
+  }, [setText])
   // 图片随会话草稿保存：切换聊天或重启后，预览和原始文件都能恢复。
   const {
     images,
@@ -2125,10 +2340,11 @@ export function RealThread() {
     remove: removeImage,
     retry: retryImage,
     clear: clearImages,
+    removeKeys: removeImageKeys,
     waitForImages,
     uploading: imagesUploading,
     failed: imagesFailed
-  } = useComposerImages(rpc, notify, { draftId: activeId })
+  } = useComposerImages(rpc, notify, { draftId: activeId, onImageDropped: removeDroppedImageMarker })
   // 文件在后台复制进会话附件目录；成功后才把路径引用插进正文。
   // 用 ref 接住最新的插入函数，避免上传完成时用到旧的正文快照。
   const insertTargetsRef = useRef<(targets: readonly MentionTarget[]) => void>(() => {})
@@ -2141,6 +2357,8 @@ export function RealThread() {
   // 图片在发送时等待；普通文件上传完成后才把引用插进正文，所以两类都在上传期间挡住发送。
   const attachmentsUploading = imagesUploading || fileUploads.uploading
   const attachmentsFailed = imagesFailed || fileUploads.failed
+  const hasAttachments = useRef(false)
+  hasAttachments.current = Boolean(images.length || fileUploads.files.length)
 
   // 发送成功后移除这条草稿；发送期间用户若又输入了新内容，只保留新内容，
   // 不把旧的引用或图片一起留在输入框里。
@@ -2150,7 +2368,8 @@ export function RealThread() {
       const remaining = settleAcceptedDraft(conversationId, {
         text: sent.text,
         quotes: attemptQuotes(sent),
-        images: sent.images ?? 0
+        images: sent.images ?? 0,
+        ...(sent.imageKeys ? { imageKeys: sent.imageKeys } : {})
       })
       if (draftId.current !== conversationId) return
       const quotes = remaining.quotes ?? (remaining.quote ? [remaining.quote] : [])
@@ -2160,10 +2379,11 @@ export function RealThread() {
       referencesRef.current = remaining.references
       setReplyQuotes(quotes)
       replyQuotesRef.current = quotes
-      // 这条消息带的图片已经发出；用户后来新加的图片由上面的剩余草稿保留。
-      if (sent.images) clearImages()
+      // 只移除这条消息带的图片；发送期间新贴的图片保留。旧记录没有键时才退回整体清空。
+      if (sent.imageKeys?.length) removeImageKeys(sent.imageKeys)
+      else if (sent.images) clearImages()
     },
-    [clearImages]
+    [clearImages, removeImageKeys]
   )
 
   // 乐观接收在发送那一刻就清空了草稿；结果未确认或没送达时把它放回空输入框，
@@ -2199,7 +2419,8 @@ export function RealThread() {
           const remaining = settleAcceptedDraft(conversationId, {
             text: saved.text,
             quotes: attemptQuotes(saved),
-            images: saved.images ?? 0
+            images: saved.images ?? 0,
+            ...(saved.imageKeys ? { imageKeys: saved.imageKeys } : {})
           })
           if (draftId.current === conversationId) {
             const quotes = remaining.quotes ?? (remaining.quote ? [remaining.quote] : [])
@@ -2210,7 +2431,8 @@ export function RealThread() {
             setReplyQuotes(quotes)
             replyQuotesRef.current = quotes
             // 这条旧尝试带了图片才清；恢复草稿时新贴的图片属于下一条消息。
-            if (saved.images) clearImages()
+            if (saved.imageKeys?.length) removeImageKeys(saved.imageKeys)
+            else if (saved.images) clearImages()
             setSendUncertain(null)
             setSendError(null)
             delivered = true
@@ -2235,7 +2457,7 @@ export function RealThread() {
       }
       if (delivered && draftId.current === conversationId) notify('上一条消息已送达，没有重复发送。')
     },
-    [rpc, notify, clearImages, restoreAttemptText]
+    [rpc, notify, clearImages, removeImageKeys, restoreAttemptText]
   )
   const scroll = useRef<HTMLDivElement>(null)
   const column = useRef<HTMLDivElement>(null)
@@ -2282,7 +2504,6 @@ export function RealThread() {
     conversationId: null,
     id: null
   })
-  const items = activeId ? (itemsByConversation[activeId] ?? []) : []
   // 已切到目标会话、首屏还没到时显示骨架；有缓存时保留内容，只在顶部显示细进度条。
   const opening = Boolean(activeId && selectingId === activeId)
   // 正式的 user 条目到了才撤掉临时气泡；这条消息在启动期间一直看得见。
@@ -2318,7 +2539,12 @@ export function RealThread() {
     }
   }, [items, activeId, clearAcceptedDraft])
   // 全量查找：新 core 在全部 stage 里找，返回 itemId + occurrence；尚未返回时先用已加载内容。
-  const [remoteFind, setRemoteFind] = useState<{ query: string; hits: ChatFindHit[] } | null>(null)
+  const [remoteFind, setRemoteFind] = useState<{
+    id: string
+    query: string
+    hits: ChatFindHit[]
+    truncated: boolean
+  } | null>(null)
   useEffect(() => {
     if (!findOpen || !activeId || !rpc || !rpc.features.includes('chat-search')) {
       setRemoteFind(null)
@@ -2333,7 +2559,13 @@ export function RealThread() {
     const timer = window.setTimeout(() => {
       void rpc.call('conversations.searchChatItems', { id: activeId, query, limit: 500 })
         .then((result) => {
-          if (!cancelled) setRemoteFind({ query, hits: result.hits.map((hit) => ({ itemId: hit.itemId, occurrence: hit.occurrence })) })
+          if (cancelled) return
+          setRemoteFind({
+            id: activeId,
+            query,
+            hits: result.hits.map((hit) => ({ itemId: hit.itemId, occurrence: hit.occurrence })),
+            truncated: result.truncated
+          })
         })
         .catch(() => {
           if (!cancelled) setRemoteFind(null)
@@ -2347,13 +2579,52 @@ export function RealThread() {
   const findHits = useMemo(() => {
     if (!findOpen) return []
     const query = findQuery.trim()
-    return remoteFind?.query === query ? remoteFind.hits : findChatHits(items, query)
-  }, [findOpen, items, findQuery, remoteFind])
+    return remoteFind?.id === activeId && remoteFind.query === query ? remoteFind.hits : findChatHits(items, query)
+  }, [findOpen, items, findQuery, remoteFind, activeId])
+  const incompleteSearch = remoteFind?.id === activeId && remoteFind.query === findQuery.trim() && remoteFind.truncated
   const findCount = findHits.length
   const findPosition = findCount > 0 ? Math.min(findIndex, findCount - 1) : 0
   const findHit = findHits[findPosition] ?? null
   const hasEarlier = Boolean(activeId && hasEarlierChatPage(pages[activeId]))
   const conversation = conversations.find((each) => each.id === activeId)
+  useEffect(() => {
+    if (!envRepair || envRepair.conversationId !== activeId || !rpc) return
+    if (conversation?.starting || conversation?.chat?.turn === 'running' || conversation?.chat?.turn === 'awaiting') return
+    const lastTurn = conversation?.lastTurn
+    if (!lastTurn || lastTurn.id === envRepair.beforeTurn) return
+    const target = envRepair.conversationId
+    setEnvRepair(null)
+    void (async () => {
+      try {
+        const next = await rpc.call('environments.start', { id: target })
+        const result = next.status === 'running' || next.status === 'failed' ? next.status : 'unknown'
+        const record = saveEnvironmentCheck(target, result)
+        if (useCore.getState().activeId !== target) return
+        setEnvironment(next)
+        setRechecks({ id: target, entries: record.entries })
+        if (!record.saved) notify('复验记录未能保存到本机')
+        notify(result === 'running'
+          ? '修复回合结束，项目已重新启动并复验通过'
+          : result === 'failed' ? '修复回合结束，项目仍未启动' : '修复回合结束，服务状态未确认')
+      } catch (error) {
+        const record = saveEnvironmentCheck(target, 'failed')
+        if (useCore.getState().activeId === target) setRechecks({ id: target, entries: record.entries })
+        notify(`修复后复验失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+    })()
+  }, [activeId, conversation?.starting, conversation?.chat?.turn, conversation?.lastTurn, envRepair, notify, rpc])
+  const stopAttempt = useStopAttempt(conversation)
+  const waitingSend = useWaitingSend(activeId)
+  const saveFailed = useSyncExternalStore(subscribeDraftSave, () => draftSaveFailed(activeId))
+  const canForceStop = Boolean(
+    rpc?.features.includes('chat-interrupt-recovery') && conversation?.sessionId &&
+    conversation.chat?.interruptTurnKey && !conversation.starting && !conversation.chat.betweenTurns
+  )
+  const browserTabs = useConversationBrowserTabs(conversation?.id ?? null)
+  // 已加载过且不是正在回合中的会话，可以在重新取首屏时先按已知内容显示；
+  // 正在运行或等待回答的会话内容已经过时，仍等 core 的尾页。
+  const reopenedIdle =
+    loadedBefore && conversation?.chat?.turn !== 'running' && conversation?.chat?.turn !== 'awaiting'
   // 任务回合证据按 turnId 索引；最新回合结束（lastTurn 变化）时重新读取，core 会补上结束记录。
   const turnEvidence = useTurnEvidence(
     conversation?.taskId ?? null,
@@ -2361,6 +2632,66 @@ export function RealThread() {
       ? `${conversation.lastTurn.stageId}:${conversation.lastTurn.id}:${conversation.lastTurn.state}`
       : null
   )
+  // 每轮工作区实际改动（Git/TFVC 前后快照）由 core 记录；有记录时优先用它，脚本生成的文件也会列出。
+  const workspaceTurnChanges = useTurnWorkspaceChanges(
+    activeId ?? null,
+    conversation?.lastTurn ? `${conversation.lastTurn.stageId}:${conversation.lastTurn.id}:${conversation.lastTurn.state}` : null
+  )
+  // 每一轮的交付物按 turn 预先算好，供渲染时各自的轮次末尾挂交付卡；
+  // 同一 stage 可能连续多轮，turnFileChanges 只统计该轮自己的工具调用。
+  const activeTask = useCore((state) => {
+    const current = state.conversations.find((each) => each.id === state.activeId)
+    return current?.taskId ? (state.tasks.find((each) => each.id === current.taskId) ?? null) : null
+  })
+  const taskRepos = conversation?.taskId ? (activeTask?.repos ?? EMPTY_REPOS) : null
+  const projectPath = conversation?.workspacePath ?? ''
+  // 每轮交付卡的数据只在轮次本身变化时重建：流式输出不断追加当前 stage 的条目，
+  // 若每次增量都换新表引用，已挂载的所有轮次块都会跟着重渲染。
+  const deliveryCache = useRef<{ signature: string; map: Map<string, TurnDeliveryCard> }>({
+    signature: '',
+    map: new Map()
+  })
+  const turnDeliveries = useMemo(() => {
+    const turns: Array<Extract<ChatItem, { kind: 'turn' }>> = []
+    const parts = [
+      projectPath,
+      taskRepos === null ? 'free' : taskRepos.map((repo) => repo.worktreePath ?? repo.path).join('|')
+    ]
+    let start = 0
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index]
+      if (item?.kind !== 'turn') continue
+      let revisions = 0
+      for (let cursor = start; cursor < index; cursor++) revisions += items[cursor]?.revision ?? 0
+      parts.push(`${start}:${index}:${item.id}:${item.revision}:${revisions}`)
+      turns.push(item)
+      start = index + 1
+    }
+    const latestId = turns.at(-1)?.id ?? ''
+    parts.push(latestId)
+    // 工作区改动记录晚于 turn 项到达；把已记录回合的标识并入缓存签名，收到通知后重建交付卡。
+    parts.push(
+      [...workspaceTurnChanges.values()]
+        .map((change) => `${change.turnId}:${change.settledAt}:${change.files.length}`)
+        .sort()
+        .join(',')
+    )
+    const signature = parts.join(';')
+    if (deliveryCache.current.signature === signature) return deliveryCache.current.map
+    const map = new Map<string, TurnDeliveryCard>()
+    for (const turn of turns) {
+      const delivery = turnDelivery(items, turn, projectPath, taskRepos)
+      const workspace = workspaceTurnChanges.get(turn.id)
+      map.set(turn.id, {
+        ...delivery,
+        // 有工作区记录时以真实改动为准（含脚本生成文件）；没有记录（旧回合/旧 core）退回工具 diff。
+        files: workspace ? workspaceTurnFileChanges(workspace, projectPath, taskRepos) : delivery.files,
+        latest: turn.id === latestId
+      })
+    }
+    deliveryCache.current = { signature, map }
+    return map
+  }, [items, projectPath, taskRepos, workspaceTurnChanges])
   // 输入、滚动等本组件状态变化不重建消息元素；只有消息数组或 Agent 真正变化时才重新分组。
   // 等待审批/回答时这一轮也还没结束，步骤仍应保持展开和计时。
   const turnLive =
@@ -2554,11 +2885,16 @@ export function RealThread() {
     const effort = conversation.chatOptions?.effort ?? ''
     if (!model && !effort) return
     const supported = models.find((each) => each.id === model)
-    rememberChatDefaults(conversation.agent, {
-      model,
-      effort: supported && !supported.efforts.includes(effort) ? '' : effort
-    })
-  }, [conversation?.agent, conversation?.chatOptions?.model, conversation?.chatOptions?.effort, models])
+    // 按会话实际运行的 Provider 路由记录，否则换 Provider 后新会话读到的是另一条路由的旧选择。
+    rememberChatDefaults(
+      conversation.agent,
+      {
+        model,
+        effort: supported && !supported.efforts.includes(effort) ? '' : effort
+      },
+      conversation.modelProvider ?? null
+    )
+  }, [conversation?.agent, conversation?.modelProvider, conversation?.chatOptions?.model, conversation?.chatOptions?.effort, models])
 
   useEffect(() => {
     if (!rpc || !conversation) return
@@ -2585,11 +2921,15 @@ export function RealThread() {
       return
     }
     let disposed = false
+    let updated = false
     void rpc.call('environments.status', { id: activeId }).then((next) => {
-      if (!disposed) setEnvironment(next)
+      if (!disposed && !updated) setEnvironment(next)
     }).catch(() => {})
     const off = rpc.on('environments.changed', ({ environment: next }) => {
-      if (!disposed && next.conversationId === activeId) setEnvironment(next)
+      if (!disposed && next.conversationId === activeId) {
+        updated = true
+        setEnvironment(next)
+      }
     })
     return () => {
       disposed = true
@@ -2603,6 +2943,7 @@ export function RealThread() {
     // 上一条草稿可能还有防抖中的修改；切走前立即落盘，回来时才是最新内容。
     const previous = draftId.current
     if (previous && previous !== activeId) flushDraft(previous)
+    historyCursor.current = null
     draftId.current = activeId
     const restored = readDraft(activeId)
     setTextState(restored.text)
@@ -2664,7 +3005,9 @@ export function RealThread() {
     const content = shortenMentionedText({ text: entry.text, mentions: entry.references })
     const base = readDraft(activeId)
     const prefix = base.text ? `${base.text}\n` : ''
-    const merged = prefix + content.text
+    // 当前草稿已有图片时，取回的排队图片会接在后面，标记编号要同步后移。
+    const carriedOffset = files.length ? images.length : 0
+    const merged = prefix + offsetImageMarkers(content.text, carriedOffset)
     const references = [
       ...base.references,
       ...content.mentions.map((mention) => ({
@@ -2675,7 +3018,7 @@ export function RealThread() {
     ]
     setText(merged, { references })
     if (files.length) addFiles(files)
-  }, [activeId, addFiles, setText])
+  }, [activeId, addFiles, images.length, setText])
 
   useEffect(() => {
     if (!activeId || !rpc) return
@@ -2717,7 +3060,18 @@ export function RealThread() {
   const startEnvironment = async () => {
     if (!rpc || !activeId) return
     try {
-      setEnvironment(await rpc.call('environments.start', { id: activeId }))
+      const next = await rpc.call('environments.start', { id: activeId })
+      // 记录本次探测返回值，后续停止服务不会改写此前的复验结论。
+      if (environment?.status === 'failed' && next.conversationId === activeId) {
+        const result = next.status === 'running' || next.status === 'failed' ? next.status : 'unknown'
+        const record = saveEnvironmentCheck(activeId, result)
+        if (useCore.getState().activeId === activeId) {
+          setRechecks({ id: activeId, entries: record.entries })
+          if (!record.saved) notify('复验记录未能保存到本机')
+        }
+      }
+      if (useCore.getState().activeId !== activeId || next.conversationId !== activeId) return
+      setEnvironment(next)
       setTrustHash(null)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -2788,9 +3142,13 @@ export function RealThread() {
 
   const openEnvironment = async () => {
     if (!rpc || !activeId || !environment?.url) return
-    await rpc.call('browser.newTab', { conversationId: activeId, url: environment.url }).catch((error) =>
-      notify(`打开失败：${error instanceof Error ? error.message : String(error)}`)
-    )
+    const tab = await rpc
+      .call('browser.newTab', { conversationId: activeId, url: environment.url })
+      .catch((error: unknown) => {
+        notify(`打开失败：${error instanceof Error ? error.message : String(error)}`)
+        return null
+      })
+    if (tab) openBrowserTab(tab.id)
   }
 
   const modelValue = conversation?.chatOptions?.model ?? models.find((each) => each.isDefault)?.id ?? models[0]?.id ?? ''
@@ -2910,7 +3268,7 @@ export function RealThread() {
     conversation?.chat?.turn === 'running' ||
     conversation?.chat?.turn === 'awaiting' ||
     items.some((item) =>
-      (item.kind === 'tool' && item.status === 'running') ||
+      (item.kind === 'tool' && item.status === 'running' && !item.background) ||
       ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming)
     )
   // 插话能力同样按回合判断：长时间的工具调用期间没有流式文本，若只看 busy，
@@ -2936,6 +3294,16 @@ export function RealThread() {
       ),
     [items]
   )
+  // 提问前 Agent 写的设计/说明，供问题卡片的全文阅读窗口使用；只在有提问时计算。
+  const requestContexts = useMemo(() => {
+    const contexts = new Map<string, RequestContext>()
+    for (const item of pendingRequests) {
+      if (item.kind !== 'question') continue
+      const context = requestContextFor(items, item.id)
+      if (context) contexts.set(item.id, context)
+    }
+    return contexts
+  }, [items, pendingRequests])
   // 请求全部处理完后把焦点还给输入框，用户可以直接继续写。
   const hadPendingRequests = useRef(false)
   useEffect(() => {
@@ -2948,7 +3316,16 @@ export function RealThread() {
     requestAnimationFrame(() => textareaRef.current?.focus())
   }, [pendingRequests.length])
   const [queueOpen, setQueueOpen] = useState(true)
-  const [queueInterrupting, setQueueInterrupting] = useState(false)
+  const [interruptingIds, setInterruptingIds] = useState(new Set<string>())
+  const queueInterrupting = Boolean(activeId && interruptingIds.has(activeId))
+  const markInterrupting = (id: string, pending: boolean) => {
+    setInterruptingIds((current) => {
+      const next = new Set(current)
+      if (pending) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
   const [followUpBehavior, setFollowUpBehavior] = useState<FollowUpBehavior>(readFollowUpBehavior)
   // Agent 预测的下一句只作为 ghost placeholder；Esc 收起后同一条建议不再出现。
   const [dismissedPromptSuggestion, setDismissedPromptSuggestion] = useState<string | null>(null)
@@ -3076,12 +3453,8 @@ export function RealThread() {
       ? '当前 core 还不能定时发送图片'
       : null
   // 上下文刻度只使用 core 已上报的数据；窗口未知时不猜测，整条刻度直接不出现。
-  // 最新 state 可能在失败后被清空 context；回退到最近一条仍带上下文的 state，
-  // 再回退到会话持久化的读数，避免模型/强度切换后刻度消失。
-  const contextUse =
-    latestChatState(items, (item) => item.context !== null)?.context ??
-    conversation?.context ??
-    null
+  // 与 Orca 的 context-clear boundary 一致：/clear 之后刻度留空等下一次请求。
+  const contextUse = contextUseFor(items, conversation?.context ?? null)
   const contextWindow =
     contextUse?.window ?? models.find((each) => each.id === modelValue)?.contextWindow ?? null
   const contextPercent =
@@ -3312,7 +3685,8 @@ export function RealThread() {
   }
 
   const changeText = (value: string, caret: number | null) => {
-    setText(value)
+    historyCursor.current = null
+    setText(value, { caret })
     setSendError(null)
     triggerDismissed.current = false
     syncTrigger(value, caret, true)
@@ -3430,6 +3804,27 @@ export function RealThread() {
       element?.setSelectionRange(placed.caret, placed.caret)
     })
   }
+  // 粘贴/添加图片时，把编号标记插到当前光标处；发送后标记留在正文里，历史记录才能看出图片位置。
+  const insertImageMarkersAtCaret = (numbers: readonly number[]) => {
+    if (!numbers.length) return
+    const element = textareaRef.current
+    const current = textRef.current
+    const from = element ? element.selectionStart : current.length
+    const to = element ? element.selectionEnd : from
+    const placed = insertImageMarkers(current, from, Math.max(from, to), numbers)
+    setText(placed.text, { caret: placed.caret })
+    requestAnimationFrame(() => {
+      element?.focus()
+      element?.setSelectionRange(placed.caret, placed.caret)
+    })
+  }
+
+  // 用户主动添加图片：先加入待发送列表拿到编号，再把标记写进正文。取回草稿/排队消息不走这里。
+  const attachImages = (files: readonly File[]) => {
+    const added = addFiles(files)
+    if (added.length) insertImageMarkersAtCaret(added.map((image) => image.number))
+    return added
+  }
   // 文件上传完成时用的是最新一次渲染的正文和引用，而不是发起上传时的快照。
   useEffect(() => {
     insertTargetsRef.current = insertMentionTargets
@@ -3492,7 +3887,7 @@ export function RealThread() {
     const all = [...(data.files ?? [])]
     const images = imageFilesOf(data)
     const files = all.filter((file) => !images.includes(file))
-    if (images.length) addFiles(images)
+    if (images.length) attachImages(images)
     if (files.length) void attachFiles(files)
     if (all.length) return true
     const paths = data
@@ -3512,56 +3907,64 @@ export function RealThread() {
     return paths.length > 0
   }
 
-  const commandQuery = trigger?.kind === 'command' ? trigger.query.trim().toLowerCase() : ''
-  // 用户置顶的提示词命令：只在这一会话的项目里可选，排在 Agent 命令前面。
-  const pinnedSaved = savedCommands
-    .filter((command) => command.pinnedAt != null)
-    .filter((command) =>
-      !command.projectPath ||
-      conversation?.projectPaths.includes(command.projectPath) ||
-      command.projectPath === conversation?.workspacePath
-    )
-    .sort((left, right) => (left.pinnedAt ?? 0) - (right.pinnedAt ?? 0))
-  const pinnedByName = new Map(pinnedSaved.map((command) => [command.name, command]))
-  const pinnedEntries: ChatCommand[] = pinnedSaved.map((command) => ({
-    name: command.name,
-    description: command.description,
-    argumentHint: null
-  }))
-  const pinnedNames = new Set(pinnedEntries.map((command) => command.name))
-  const allCommands = [
-    ...pinnedEntries,
-    ...commands.filter((command) => !pinnedByName.has(command.name))
-  ]
-  const matchingCommands = allCommands
-    .map((command) => ({ command, rank: commandMatchRank(command, commandQuery) }))
-    .filter((entry) => entry.rank >= 0)
-    .sort((left, right) =>
-      left.rank - right.rank || left.command.name.localeCompare(right.command.name)
-    )
-    .map((entry) => entry.command)
-  const commandGroups: Array<{ title: string; items: ChatCommand[] }> = []
-  if (commandQuery) {
-    // 搜索时只按“名字命中优先、说明命中靠后”排一张表，技能和命令不再分开，避免分组打乱顺序。
-    if (matchingCommands.length) commandGroups.push({ title: '匹配结果', items: matchingCommands })
-  } else {
-    // 没有过滤词时置顶命令最前，其次最近用过，其余按命令/技能分组。
-    if (pinnedEntries.length) commandGroups.push({ title: '置顶命令', items: pinnedEntries })
-    const recentItems = recentCommands
-      .map((name) => commands.find((command) => command.name === name))
-      .filter((command): command is ChatCommand =>
-        command !== undefined && !pinnedNames.has(command.name))
-    const recentNames = new Set(recentItems.map((command) => command.name))
-    const remainingCommands = matchingCommands.filter(
-      (command) => !recentNames.has(command.name) && !pinnedNames.has(command.name)
-    )
-    if (recentItems.length) commandGroups.push({ title: '最近使用', items: recentItems })
-    const plainCommands = remainingCommands.filter((command) => command.kind !== 'skill')
-    const skillCommands = remainingCommands.filter((command) => command.kind === 'skill')
-    if (plainCommands.length) commandGroups.push({ title: '命令', items: plainCommands })
-    if (skillCommands.length) commandGroups.push({ title: '技能', items: skillCommands })
-  }
-  const menuCommands = commandGroups.flatMap((group) => group.items)
+  const commandQuery = trigger?.kind === 'command' ? trigger.query.trim().toLowerCase() : null
+  // 流式回复会频繁重渲染输入区；命令列表只在命令数据、项目或搜索词变化时重新筛选排序。
+  const pinnedSaved = useMemo(
+    () => savedCommands
+      .filter((command) => command.pinnedAt != null)
+      .filter((command) =>
+        !command.projectPath ||
+        conversation?.projectPaths.includes(command.projectPath) ||
+        command.projectPath === conversation?.workspacePath
+      )
+      .sort((left, right) => (left.pinnedAt ?? 0) - (right.pinnedAt ?? 0)),
+    [savedCommands, conversation?.projectPaths, conversation?.workspacePath]
+  )
+  const pinnedByName = useMemo(
+    () => new Map(pinnedSaved.map((command) => [command.name, command])),
+    [pinnedSaved]
+  )
+  const { commandGroups, menuCommands } = useMemo(() => {
+    // 关闭菜单时跳过匹配，空字符串仍表示用户刚输入斜杠，需要展示完整列表。
+    if (commandQuery === null) return { commandGroups: [], menuCommands: [] }
+    const pinnedEntries: ChatCommand[] = pinnedSaved.map((command) => ({
+      name: command.name,
+      description: command.description,
+      argumentHint: null
+    }))
+    const allCommands = [
+      ...pinnedEntries,
+      ...commands.filter((command) => !pinnedByName.has(command.name))
+    ]
+    const matchingCommands = allCommands
+      .map((command) => ({ command, rank: commandMatchRank(command, commandQuery) }))
+      .filter((entry) => entry.rank >= 0)
+      .sort((left, right) =>
+        left.rank - right.rank || left.command.name.localeCompare(right.command.name)
+      )
+      .map((entry) => entry.command)
+    const groups: Array<{ title: string; items: ChatCommand[] }> = []
+    if (commandQuery) {
+      // 搜索时按命中优先级展示，技能与命令共用一张排序表。
+      if (matchingCommands.length) groups.push({ title: '匹配结果', items: matchingCommands })
+    } else {
+      if (pinnedEntries.length) groups.push({ title: '置顶命令', items: pinnedEntries })
+      const recentItems = recentCommands
+        .map((name) => commands.find((command) => command.name === name))
+        .filter((command): command is ChatCommand =>
+          command !== undefined && !pinnedByName.has(command.name))
+      const recentNames = new Set(recentItems.map((command) => command.name))
+      const remainingCommands = matchingCommands.filter(
+        (command) => !recentNames.has(command.name) && !pinnedByName.has(command.name)
+      )
+      if (recentItems.length) groups.push({ title: '最近使用', items: recentItems })
+      const plainCommands = remainingCommands.filter((command) => command.kind !== 'skill')
+      const skillCommands = remainingCommands.filter((command) => command.kind === 'skill')
+      if (plainCommands.length) groups.push({ title: '命令', items: plainCommands })
+      if (skillCommands.length) groups.push({ title: '技能', items: skillCommands })
+    }
+    return { commandGroups: groups, menuCommands: groups.flatMap((group) => group.items) }
+  }, [pinnedSaved, pinnedByName, commands, commandQuery, recentCommands])
   // @ 菜单：文件、项目、其他会话、Agent、小队共用一个列表；短名和引用目标一起插入。
   const mentionOptions = useMemo(() => {
     if (trigger?.kind !== 'file') return []
@@ -3787,7 +4190,7 @@ export function RealThread() {
       if (event.isComposing || event.defaultPrevented) return
       if (matchesKeybindingAction('find-in-chat', event)) {
         const target = event.target
-        if (target instanceof Element && target.closest('[role="dialog"], dialog, .xterm')) return
+        if (target instanceof Element && target.closest('[role="dialog"], dialog, .xterm, .real-terminal-manager, .real-terminal-menu')) return
         event.preventDefault()
         openFind()
         return
@@ -3855,7 +4258,8 @@ export function RealThread() {
   ): Promise<void> {
     if (!rpc) return
     const started = Date.now()
-    for (;;) {
+    // 避免失联会话无限轮询，也不在仍在执行时强行切换权限。
+    while (Date.now() - started < 10 * 60_000) {
       await new Promise((resolve) => setTimeout(resolve, 1000))
       let current
       try {
@@ -3874,6 +4278,7 @@ export function RealThread() {
       }
       return
     }
+    notify('规划超过 10 分钟，已停止自动恢复，请在结束后检查会话权限模式')
   }
 
   // 正文和引用一起展开：输入框里是短名，发给 core 的是完整路径/链接；
@@ -3938,11 +4343,12 @@ export function RealThread() {
     const conversationId = activeId
     const draft = text
     const quotes = replyQuotesRef.current
-    const imageCount = images.length
+    const imageKeys = images.map((image) => image.key)
+    const imageCount = imageKeys.length
     alternateSendBusy.current = true
     try {
-      const imageIds = images.length
-        ? await waitForImages(images.map((image) => image.key))
+      const imageIds = imageCount
+        ? await waitForImages(imageKeys)
         : []
       const created = await withinSendBudget(sendToNewConversation(rpc, conversation, {
         text: outgoing.sendText,
@@ -3958,7 +4364,12 @@ export function RealThread() {
             : state.recentProjects
       }))
       // 先清掉原会话草稿，再切过去；打开失败时消息仍已发送，不会诱导用户重发。
-      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes, images: imageCount }))
+      clearAcceptedDraft(conversationId, newSendAttempt({
+        text: draft,
+        quotes,
+        images: imageCount,
+        ...(imageKeys.length ? { imageKeys } : {})
+      }))
       notify('已在新会话发送')
       try {
         await useCore.getState().select(created.id)
@@ -4004,11 +4415,12 @@ export function RealThread() {
     const conversationId = activeId
     const draft = text
     const quotes = replyQuotesRef.current
-    const imageCount = images.length
+    const imageKeys = images.map((image) => image.key)
+    const imageCount = imageKeys.length
     alternateSendBusy.current = true
     try {
-      const imageIds = images.length
-        ? await waitForImages(images.map((image) => image.key))
+      const imageIds = imageCount
+        ? await waitForImages(imageKeys)
         : []
       await withinSendBudget(rpc.call('schedules.create', {
         target: {
@@ -4022,7 +4434,12 @@ export function RealThread() {
         },
         notBefore
       }))
-      clearAcceptedDraft(conversationId, newSendAttempt({ text: draft, quotes, images: imageCount }))
+      clearAcceptedDraft(conversationId, newSendAttempt({
+        text: draft,
+        quotes,
+        images: imageCount,
+        ...(imageKeys.length ? { imageKeys } : {})
+      }))
       notify(`已安排${scheduleLabel(notBefore)}`)
       return true
     } catch (error) {
@@ -4033,10 +4450,227 @@ export function RealThread() {
     }
   }
 
+  // 批量问题拆分：只对纯文本、空闲/排队发送且命中多问题启发式的消息请求 core 分类。
+  async function openSplitPreview(input: { text: string; mode?: FollowUpBehavior }) {
+    if (!rpc || !activeId) return
+    const conversationId = activeId
+    const requestId = ++splitPreviewRequest.current
+    setSplitPreview({
+      plan: null,
+      loading: true,
+      busy: false,
+      error: null,
+      text: input.text,
+      ...(input.mode ? { mode: input.mode } : {})
+    })
+    try {
+      const plan = await rpc.call('conversations.splitPlan', {
+        source: conversationSplitSource(conversationId),
+        text: input.text
+      })
+      if (splitPreviewRequest.current !== requestId) return
+      if (useCore.getState().activeId !== conversationId) {
+        setSplitPreview(null)
+        return
+      }
+      if (!plan.needsSplit) {
+        setSplitPreview(null)
+        take(input.mode, { skipSplit: true })
+        return
+      }
+      setSplitPreview({
+        plan,
+        loading: false,
+        busy: false,
+        error: null,
+        text: input.text,
+        ...(input.mode ? { mode: input.mode } : {})
+      })
+    } catch {
+      if (splitPreviewRequest.current !== requestId) return
+      // 当前 Agent 不支持小模型快速请求或分类失败时，回退为普通发送，不阻塞用户。
+      setSplitPreview(null)
+      if (useCore.getState().activeId === conversationId) take(input.mode, { skipSplit: true })
+    }
+  }
+
+  async function confirmSplitPreview() {
+    if (!rpc || !activeId || !splitPreview?.plan || splitPreview.busy) return
+    const conversationId = activeId
+    const plan = splitPreview.plan
+    const problem = splitPlanProblem(plan)
+    if (problem) {
+      setSplitPreview((current) => (current ? { ...current, error: problem } : current))
+      return
+    }
+    const previewText = splitPreview.text
+    setSplitPreview((current) => (current ? { ...current, busy: true, error: null } : current))
+    try {
+      const batch = await rpc.call('conversations.splitApply', {
+        ref: crypto.randomUUID(),
+        source: conversationSplitSource(conversationId),
+        plan
+      })
+      upsertSplitBatch(batch)
+      // 只清掉本次拆分发送的原文；拆分期间新输入的内容仍留在输入框。
+      clearAcceptedDraft(conversationId, newSendAttempt({ text: previewText, quotes: [], images: 0 }))
+      setSplitPreview(null)
+      const partial =
+        batch.children.some((child) => child.state === 'pending' && child.error !== null) ||
+        (batch.main.groupId !== null && !batch.main.sent && batch.main.error !== null)
+      if (partial) {
+        notify('已创建部分会话，但有发送失败；可在会话上方拆分面板重试', { tone: 'error' })
+      } else {
+        notify(batch.children.length > 0 ? `已拆分到 ${batch.children.length} 个会话` : '已发送到主会话')
+      }
+      if (useCore.getState().activeId === conversationId) void useCore.getState().resyncChat(conversationId)
+    } catch (error) {
+      setSplitPreview((current) =>
+        current
+          ? { ...current, busy: false, error: `拆分失败：${error instanceof Error ? error.message : String(error)}` }
+          : current
+      )
+    }
+  }
+
+  const cancelSplitPreview = () => {
+    splitPreviewRequest.current += 1
+    setSplitPreview(null)
+  }
+
+  const refreshSplitPreview = () => {
+    if (!splitPreview || splitPreview.loading || splitPreview.busy) return
+    void openSplitPreview({
+      text: splitPreview.text,
+      ...(splitPreview.mode ? { mode: splitPreview.mode } : {})
+    })
+  }
+
+  const sendWithoutSplit = () => {
+    if (!splitPreview || splitPreview.loading || splitPreview.busy) return
+    const mode = splitPreview.mode
+    splitPreviewRequest.current += 1
+    setSplitPreview(null)
+    take(mode, { skipSplit: true })
+  }
+
+  // 已有拆分子会话时，先让 core 小模型判断新消息是否指向其中某个子会话。
+  async function openFollowUpCheck(input: { text: string; mode?: FollowUpBehavior }) {
+    if (!rpc || !activeId) return
+    const conversationId = activeId
+    const requestId = ++followUpRequest.current
+    setFollowUpPreview({
+      route: null,
+      loading: true,
+      busy: false,
+      error: null,
+      text: input.text,
+      ...(input.mode ? { mode: input.mode } : {})
+    })
+    try {
+      const route = await rpc.call('conversations.splitFollowUpPlan', {
+        id: conversationId,
+        text: input.text
+      })
+      if (followUpRequest.current !== requestId) return
+      if (useCore.getState().activeId !== conversationId) {
+        setFollowUpPreview(null)
+        return
+      }
+      if (!route) {
+        setFollowUpPreview(null)
+        take(input.mode, { skipFollowUp: true })
+        return
+      }
+      setFollowUpPreview({
+        route,
+        loading: false,
+        busy: false,
+        error: null,
+        text: input.text,
+        ...(input.mode ? { mode: input.mode } : {})
+      })
+    } catch {
+      if (followUpRequest.current !== requestId) return
+      setFollowUpPreview(null)
+      if (useCore.getState().activeId === conversationId) take(input.mode, { skipFollowUp: true })
+    }
+  }
+
+  async function confirmFollowUp() {
+    if (!rpc || !activeId || !followUpPreview?.route || followUpPreview.busy) return
+    const parentId = activeId
+    const preview = followUpPreview
+    const route = preview.route
+    if (!route) return
+    setFollowUpPreview((current) => (current ? { ...current, busy: true, error: null } : current))
+    try {
+      const batch = await rpc.call('conversations.splitFollowUpSend', {
+        id: parentId,
+        childId: route.childId,
+        text: preview.text,
+        ref: crypto.randomUUID(),
+        expectedVersion: route.version
+      })
+      upsertSplitBatch(batch)
+      clearAcceptedDraft(parentId, newSendAttempt({ text: preview.text, quotes: [], images: 0 }))
+      setFollowUpPreview(null)
+      notify(`已发送到子会话「${route.title}」`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      // 批次版本可能因其他子会话状态变化而过期：重新取一次路由与版本，让用户确认后重试。
+      try {
+        const fresh = await rpc.call('conversations.splitFollowUpPlan', {
+          id: parentId,
+          text: preview.text
+        })
+        if (fresh) {
+          setFollowUpPreview((current) =>
+            current
+              ? { ...current, route: fresh, busy: false, error: `状态已更新，请确认后重试：${message}` }
+              : current
+          )
+          return
+        }
+      } catch {
+        // 刷新失败时仍展示原错误。
+      }
+      setFollowUpPreview((current) =>
+        current ? { ...current, busy: false, error: `发送失败：${message}` } : current
+      )
+    }
+  }
+
+  const cancelFollowUp = () => {
+    followUpRequest.current += 1
+    setFollowUpPreview(null)
+  }
+
+  const sendFollowUpToMain = () => {
+    if (!followUpPreview || followUpPreview.busy) return
+    const mode = followUpPreview.mode
+    followUpRequest.current += 1
+    setFollowUpPreview(null)
+    take(mode, { skipFollowUp: true })
+  }
+
   const take = (
     mode?: FollowUpBehavior | 'interrupt',
-    options?: { fresh?: boolean; text?: string; planPrevious?: string; references?: readonly ChatReference[] }
+    options?: {
+      fresh?: boolean
+      skipSplit?: boolean
+      skipFollowUp?: boolean
+      text?: string
+      planPrevious?: string
+      references?: readonly ChatReference[]
+      /** 发送失败时要放回输入框的原文与引用（/plan 命令去掉前缀发送时保留原命令）。 */
+      restoreText?: string
+      restoreReferences?: readonly ChatReference[]
+    }
   ) => {
+    // 拆分/追问预览打开时忽略再次提交；对应按钮带 skip 标记绕开。
+    if (splitPreview && !options?.skipSplit) return
+    if (followUpPreview && !options?.skipFollowUp) return
     if (pastingTextRef.current) {
       notify('正在保存粘贴的文本，请稍候')
       return
@@ -4049,8 +4683,18 @@ export function RealThread() {
       notify('附件正在上传，请稍候再发送')
       return
     }
+    if (waitingSend || queueInterrupting || (mode === 'interrupt' && (sending || stopping))) {
+      notify('请等待本次中断完成，草稿已保留')
+      return
+    }
+    if (activeId && (blockingSends.current.get(activeId) ?? 0) > 0) {
+      notify('上一条消息还在发送，请稍候再试')
+      return
+    }
     const draft = options?.text ?? text
     const draftReferences = options?.references ?? referencesRef.current
+    const restoreText = options?.restoreText ?? draft
+    const restoreReferences = options?.restoreReferences ?? draftReferences
     const body = draft.trim()
     const quotes = replyQuotes
     // 只有图片或引用也能发送；core 接受不带文字的图片消息。
@@ -4058,6 +4702,17 @@ export function RealThread() {
     // 问题必须在上方卡片里回答。审批不必先点卡片：发送一条消息就等于拒绝它并改变方向。
     if (pendingQuestion) {
       notify('先在上方回答 Agent 的问题，或取消这个请求')
+      return
+    }
+    const afterStop = stopping && Boolean(conversation)
+    // 新 core 把停止期间的消息写进持久队列，停止结算后自动发送；旧 core 仍走本地等待。
+    const holdByCore = Boolean(afterStop && rpc.features.includes('chat-hold-until-settled'))
+    if (afterStop && hasAttachments.current && !holdByCore) {
+      notify('请在停止后确认附件再发送，草稿已保留')
+      return
+    }
+    if (afterStop && (queuePaused || queued.length || pendingRequests.length || sending)) {
+      notify('请先处理已有队列或请求，草稿已保留')
       return
     }
     const approvals = pendingRequests.filter((item) => item.kind === 'approval')
@@ -4089,8 +4744,46 @@ export function RealThread() {
       take(undefined, {
         text: rest,
         references: planReferences,
+        restoreText: draft,
+        restoreReferences: draftReferences,
         ...(previous !== 'plan' ? { planPrevious: previous } : {})
       })
+      return
+    }
+    // 已有拆分子会话时，先判断新消息是否应路由为某个子会话的追问。
+    if (
+      !options?.skipFollowUp &&
+      !planPrevious &&
+      (mode === undefined || mode === 'queue') &&
+      !body.startsWith('/') &&
+      !afterStop &&
+      !stopping &&
+      pendingRequests.length === 0 &&
+      images.length === 0 &&
+      quotes.length === 0 &&
+      draftReferences.length === 0 &&
+      rpc.features.includes('conversation-split') &&
+      hasSplitChildren(conversationId)
+    ) {
+      void openFollowUpCheck({ text: draft, ...(mode === 'queue' ? { mode } : {}) })
+      return
+    }
+    // 纯文本多问题先走拆分预览；带图片、引用、审批或停止中的消息保持原有发送行为。
+    if (
+      !options?.skipSplit &&
+      !planPrevious &&
+      (mode === undefined || mode === 'queue') &&
+      !body.startsWith('/') &&
+      !afterStop &&
+      !stopping &&
+      pendingRequests.length === 0 &&
+      images.length === 0 &&
+      quotes.length === 0 &&
+      draftReferences.length === 0 &&
+      rpc.features.includes('conversation-split') &&
+      looksLikeMultipleQuestions(body)
+    ) {
+      void openSplitPreview({ text: draft, ...(mode === 'queue' ? { mode } : {}) })
       return
     }
     // 短名在发送时展开成完整路径/链接；正文和引用一起提交，消息里才能显示回短名。
@@ -4098,17 +4791,35 @@ export function RealThread() {
     // 上一次结果未知的发送，只要草稿内容没变就沿用同一 ref/attempt：
     // core 已收下时这次是 no-op，不会变成两条消息。用户明确选择“作为新消息”时才换 ref。
     const saved = options?.fresh ? null : readSendAttempt(conversationId)
-    const reuse = saved && saved.text === draft && sameQuotes(attemptQuotes(saved), quotes) ? saved : null
+    const imageKeys = images.map((image) => image.key)
+    const sameImages =
+      (saved?.images ?? 0) === images.length &&
+      (!saved?.imageKeys ||
+        (saved.imageKeys.length === imageKeys.length &&
+          saved.imageKeys.every((key, index) => key === imageKeys[index])))
+    const reuse = saved && saved.text === draft && sameQuotes(attemptQuotes(saved), quotes) && sameImages ? saved : null
     if (options?.fresh && saved) forgetSendAttempt(conversationId, saved.ref)
-    const attempt = reuse ?? newSendAttempt({ text: draft, quotes, images: images.length })
+    const attempt = reuse ?? newSendAttempt({
+      text: draft,
+      quotes,
+      images: images.length,
+      ...(imageKeys.length ? { imageKeys } : {})
+    })
     // 先落这次发送，再清草稿：即使启动期间应用退出，重开也能按同一 ref 核对并恢复。
+    historyCursor.current = null
     rememberSendAttempt(conversationId, attempt)
     // 用户主动发送时回到最新一侧；窗口上限可能已经把最新块卸掉，否则消息发出去了却看不见。
     setWindowStart(null)
     // 纯文本消息按 Orca 的 admission 处理：气泡立刻出现、输入框立刻空出，发送请求在后台完成。
     // 正在跑的一轮同样适用：用户边看 AI 思考边补一句，不该被一个发送锁挡住。
     // 带图片的消息仍等上传与 core 接受后再清；审批先拒绝卡片，也不乐观显示，避免重复。
-    const optimistic = images.length === 0 && body.length > 0 && pendingRequests.length === 0
+    if (mode === 'interrupt') markInterrupting(conversationId, true)
+    const optimistic = !afterStop && mode !== 'interrupt' && images.length === 0 && body.length > 0 && pendingRequests.length === 0
+    // 非乐观发送在请求返回前仍保留草稿，期间阻止同一会话再次提交，避免重复发送或清了新图片。
+    const blocking = !optimistic
+    if (blocking) {
+      blockingSends.current.set(conversationId, (blockingSends.current.get(conversationId) ?? 0) + 1)
+    }
     if (optimistic) {
       setPendingSend({ conversationId, text: withQuotes(quotes, body), ref: attempt.ref })
       clearDraft(conversationId)
@@ -4134,10 +4845,10 @@ export function RealThread() {
         const here = draftId.current === conversationId
         const stored = here ? null : readDraft(conversationId)
         const current = here ? textRef.current : (stored?.text ?? '')
-        const merged = current.trim() ? `${draft}\n\n${current}` : draft
+        const merged = current.trim() ? `${restoreText}\n\n${current}` : restoreText
         const mergedReferences = current.trim()
-          ? shiftMentions(draftReferences, draft, merged, null)
-          : [...draftReferences]
+          ? shiftMentions(restoreReferences, restoreText, merged, null)
+          : [...restoreReferences]
         const currentQuotes = here
           ? replyQuotesRef.current
           : (stored?.quotes ?? (stored?.quote ? [stored.quote] : []))
@@ -4162,14 +4873,49 @@ export function RealThread() {
         planApplied = false
         void rpc.call('conversations.setOption', { id: conversationId, option: 'permissionMode', value: planPrevious }).catch(() => {})
       }
-      // /plan 的正文是单独送进发送流程的；失败时它不在草稿状态里，需要放回输入框。
+      // /plan 的正文是单独送进发送流程的；失败时把原始命令与引用放回输入框。
       const restoreCommandText = () => {
-        if (options?.text && !optimistic && draftId.current === conversationId) setText(draft)
+        if (!options?.text || optimistic) return
+        const here = draftId.current === conversationId
+        const stored = here ? null : readDraft(conversationId)
+        const current = here ? textRef.current : (stored?.text ?? '')
+        const merged = current.trim() ? `${restoreText}\n\n${current}` : restoreText
+        const mergedReferences = current.trim()
+          ? [
+              ...shiftMentions(restoreReferences, restoreText, merged, null),
+              ...shiftMentions(here ? referencesRef.current : (stored?.references ?? []), current, merged, null)
+            ]
+          : [...restoreReferences]
+        writeDraftContent(conversationId, { text: merged, references: mergedReferences })
+        if (!here) return
+        setTextState(merged)
+        setReferences(mergedReferences)
+        textRef.current = merged
+        referencesRef.current = mergedReferences
       }
       try {
+        if (afterStop && conversation && !holdByCore) {
+          await waitForStop(rpc, conversation)
+          // 空闲通知与实际发送之间仍可能切换进程。自动发送不能为过期草稿新启动 Agent。
+          const current = await rpc.call('conversations.get', { id: conversationId })
+          const live = useCore.getState()
+          if (
+            live.rpc !== rpc || live.activeId !== conversationId || current.sessionId !== conversation.sessionId ||
+            current.starting || current.chat?.turn !== 'idle'
+          ) {
+            throw new Error('会话已变化，草稿已保留')
+          }
+          // 等待期间改过输入或切换会话时，保留当前草稿供用户确认。
+          if (
+            draftId.current !== conversationId || textRef.current !== draft || hasAttachments.current ||
+            referencesRef.current !== draftReferences || !sameQuotes(replyQuotesRef.current, quotes)
+          ) {
+            throw new Error('会话或草稿已变化，请检查后发送')
+          }
+        }
         // 延迟创建的空会话没有 model/effort；先落盘界面显示的模型，避免 CLI 回退到本机配置。
         const chatOptions = conversation?.chatOptions
-        if (!chatOptions?.model && modelValue) {
+        if (!afterStop && !chatOptions?.model && modelValue) {
           await setOption('model', modelValue)
           if (chatOptions?.effort) await setOption('effort', chatOptions.effort)
         }
@@ -4184,7 +4930,8 @@ export function RealThread() {
           : []
         // Starting in plan must not revoke a bypass the conversation already had.
         const bypass = planPrevious === 'bypass' || conversation?.chatOptions?.permissionMode === 'bypass'
-        await ensureAgentStarted(conversationId, bypass)
+        // 停止中已有进程时直接送回 core 入队；进程已退出时这里负责重新拉起 Agent。
+        if (!afterStop || holdByCore) await ensureAgentStarted(conversationId, bypass)
         // 带审批发送：先拒绝上方请求；回合可能因此结束，所以后面仍带上 queue，
         // core 会在空闲时立即发送，回合还在时排队或插入。
         for (const request of approvals) {
@@ -4202,17 +4949,14 @@ export function RealThread() {
         const interrupting = mode === 'interrupt'
         // “中断并发送”不插入旧回合：先让回合 settle，再把消息作为下一轮发出。
         if (interrupting) {
-          try {
-            await rpc.call('conversations.interrupt', { id: conversationId, settle: true })
-          } catch {
-            // 回合可能已经结束；发送本身会给出最终结果。
-          }
+          if (!conversation) throw new Error('会话状态已变化，消息仍保留在输入框')
+          await interruptBeforeSend(rpc, conversation)
           // stop 之后 Agent 可能已经退出；需要时重新启动，否则 send 会没有可用的会话。
           await ensureAgentStarted(conversationId, bypass)
         }
         const desired = interrupting ? 'queue' : (mode ?? (running && steerable ? followUpBehavior : 'queue'))
         // 带审批发送时，即使用户默认排队，也要把消息送进等待中的回合去改变方向。
-        const steer = !interrupting && steerable && (approvals.length > 0 || desired === 'steer')
+        const steer = !stopping && !interrupting && steerable && (approvals.length > 0 || desired === 'steer')
         // core 比界面更清楚 agent 是否还在跑；总是带 queue，空闲时会立即发送，忙时等待而不是报错。
         // 同时带 steer 时 core 只在真的运行中插入，空闲则直接开会话，不会卡在队列里。
         // ref/deliveryAttempt 让同一次发送在回复丢失后仍可安全重试。
@@ -4224,17 +4968,21 @@ export function RealThread() {
           text: sendText,
           ...(sendReferences.length ? { references: sendReferences } : {}),
           ...(imageIds.length ? { images: imageIds } : {}),
-          ...(steer ? { steer: true, queue: true } : { queue: true }),
+          ...(interrupting || (afterStop && !holdByCore) ? {} : steer ? { steer: true, queue: true } : { queue: true }),
           ref: attempt.ref,
           deliveryAttempt: attempt.attempt
         }), SEND_BUDGET_MS)
         forgetSendAttempt(conversationId, attempt.ref)
         clearAcceptedDraft(conversationId, attempt)
+        // 发送被接受即确认这个会话仍有实时订阅：watchChat 会重新登记订阅，
+        // 之前的通知若漏过，尾页补拉把用户消息和早期条目接回来。
+        void useCore.getState().resyncChat(conversationId)
         if (planApplied && planPrevious) {
           planApplied = false
           void restorePlanAfterTurn(conversationId, planPrevious, lastTurnBefore)
         }
-        if (interrupting) notify('已中断当前回合并发送')
+        if (afterStop) notify(holdByCore ? '已加入队列，停止后自动发送' : '上一轮已停止，消息已发送')
+        else if (interrupting) notify('已中断当前回合并发送')
         else if (approvals.length) notify(steer ? '已拒绝上方请求并插入当前轮' : '已拒绝上方请求，消息已排队')
         else if (steer) notify('已插入当前一轮')
         else if (busy || conversation?.chat?.turn === 'running') notify('已排队，当前一轮结束后发送')
@@ -4312,6 +5060,12 @@ export function RealThread() {
         }
       } finally {
         restorePlanNow()
+        if (mode === 'interrupt') markInterrupting(conversationId, false)
+        if (blocking) {
+          const left = (blockingSends.current.get(conversationId) ?? 1) - 1
+          if (left > 0) blockingSends.current.set(conversationId, left)
+          else blockingSends.current.delete(conversationId)
+        }
         endSendRequest(conversationId)
       }
     })()
@@ -4576,37 +5330,51 @@ export function RealThread() {
     const id = activeId
     if (!rpc || !id) return
     await runQueueAction(id, 'interrupt-send', async () => {
-      setQueueInterrupting(true)
+      markInterrupting(id, true)
       try {
-        await rpc.call('conversations.interrupt', { id, settle: true })
+        if (!conversation) throw new Error('会话状态已变化，排队消息仍保留')
+        await interruptBeforeSend(rpc, conversation)
         await rpc.call('conversations.sendQueued', { id, ref: head.ref, now: true })
       } catch (error) {
         notify(`中断并发送失败：${error instanceof Error ? error.message : String(error)}`)
       } finally {
-        setQueueInterrupting(false)
+        markInterrupting(id, false)
       }
     })
   }
 
-  const escapingStop = useRef(false)
+  // 按点击瞬间的回合操作。重连期间即使换轮，也不能把原操作转给新回合。
+  const stopping = Boolean(stopAttempt && stopAttempt.phase !== 'failed')
+  const backgroundWork = items.filter((item) =>
+    item.kind === 'tool' && item.status === 'running' && (item.background || item.stoppable)
+  )
+  const unreadAnchor = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    unreadAnchor.current = null
+  }, [activeId])
+  useLayoutEffect(() => {
+    if (!awayFromBottom) unreadAnchor.current = null
+    else if (!unreadAnchor.current) unreadAnchor.current = items.at(-1)?.id ?? null
+  }, [awayFromBottom, items, activeId])
+  const unreadIndex = awayFromBottom && unreadAnchor.current
+    ? items.findLastIndex((item) => item.id === unreadAnchor.current)
+    : -1
+  const unread = unreadIndex < 0 ? [] : items.slice(unreadIndex + 1).filter(
+    (item) => item.kind === 'assistant' || item.kind === 'question' || item.kind === 'approval'
+  )
+  const unreadCount = unread.length
+  const firstUnread = unread[0]?.id
   const stopOnEscape = useCallback(async () => {
-    if (escapingStop.current) return
-    escapingStop.current = true
-    try {
-      // 断开时先重连：否则“执行中”和停止按钮都只会在没有连接的会话上失败。
-      const current = useCore.getState()
-      if (!current.rpc) {
-        notify('正在重新连接 core…')
-        await current.connect(5)
-        if (!useCore.getState().rpc) throw new Error('core 仍未连接')
-      }
-      await stop()
-    } catch (error) {
-      notify(`停止失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      escapingStop.current = false
+    if (!conversation) return
+    if (!conversation.chat || conversation.chat.turn === 'idle') {
+      // 流式条目与回合通知可能错序。刷新状态后由用户确认，避免误停新一轮。
+      notify('正在刷新回合状态，若仍在运行请再次停止')
+      void useCore.getState().resyncChat(conversation.id)
+      return
     }
-  }, [stop, notify])
+    await requestStop(conversation)
+  }, [conversation])
+
   // 只停一个后台子 Agent：ConversationService 转给 live driver。Claude 用 stop_task
   // 停掉 task_started 给出的 task_id；Codex 的 spawnAgent 从不被标记 stoppable，
   // 因为 app-server 没有面向客户端的单子 Agent 停止请求，只能随父回合停止。
@@ -4626,7 +5394,7 @@ export function RealThread() {
       if (findOpen || trigger || agentHandoff || editingConfig) return
       if (document.querySelector('.select-menu, .agent-picker-menu, [role="menu"]')) return
       const target = event.target
-      if (target instanceof Element && target.closest('[role="dialog"], [role="listbox"], .composer-menu, .explorer-editor-host')) return
+      if (target instanceof Element && target.closest('[role="dialog"], [role="listbox"], .composer-menu, .explorer-editor-host, .xterm, .real-terminal-manager')) return
       event.preventDefault()
       void stopOnEscape()
     }
@@ -4787,6 +5555,7 @@ export function RealThread() {
             />
             <span className="chat-find-count" role="status" aria-live="polite">
               {findCount ? `${findPosition + 1} / ${findCount}` : '0 / 0'}
+              {incompleteSearch ? '+' : null}
             </span>
             <button
               type="button"
@@ -4818,6 +5587,9 @@ export function RealThread() {
               <Icon name="plus" size={12} />
             </button>
           </div>
+          {incompleteSearch ? (
+            <div className="chat-find-note" role="status">历史记录较多，结果可能不完整。</div>
+          ) : null}
         </div>
       ) : null}
       <div
@@ -4887,6 +5659,9 @@ export function RealThread() {
         }}
       >
         <div className="column" ref={column}>
+          {rpc && activeId && conversation && canReuseConversation(conversation) ? (
+            <ConversationSplitPanel rpc={rpc} conversationId={activeId} />
+          ) : null}
           {effectiveStart > 0 ? (
             // 已挂载窗口之前还有本地轮次：补挂一页，视口锚点由 expandOlder 保持。
             <div className="thread-window-more" ref={windowGuard}>
@@ -4930,7 +5705,7 @@ export function RealThread() {
           ) : null}
           {status === 'error' ? <div className="empty-thread">core 连接失败：请检查后端是否启动</div> : null}
           {status === 'connected' &&
-          !opening &&
+          (!opening || reopenedIdle) &&
           !selectError &&
           !items.some((item) => item.kind !== 'state') &&
           !conversation?.lastTurn &&
@@ -4985,6 +5760,7 @@ export function RealThread() {
             <TranscriptChunkView
               key={chunk.key}
               chunk={chunk}
+              firstUnread={firstUnread}
               agent={conversation?.agent}
               // 只有最新的这一轮可能还在跑；更早的阶段即使没收尾，也不该跟着新回合计时。
               turnLive={turnLive && chunk === chunks.at(-1)}
@@ -4994,6 +5770,7 @@ export function RealThread() {
               turnEvidence={turnEvidence}
               onStopTurn={stopOnEscape}
               onStopSubagent={stopSubagent}
+              turnDeliveries={turnDeliveries}
             />
           ))}
           {pendingSend &&
@@ -5001,7 +5778,7 @@ export function RealThread() {
           !items.some((item) => item.kind === 'user' && (item.id === `u:${pendingSend.ref}` || item.text === pendingSend.text)) ? (
             <div className="msg-user-wrap" data-pending="true" aria-live="polite">
               <div className="msg-user">
-                <div className="msg-user-text">{pendingSend.text}</div>
+                <MentionedUserText text={pendingSend.text} />
               </div>
             </div>
           ) : null}
@@ -5028,9 +5805,6 @@ export function RealThread() {
                 <span />
               </div>
             </div>
-          ) : null}
-          {activeId && conversation && !(conversation.taskId && conversation.lastTurn && turnEvidence.has(conversation.lastTurn.id)) ? (
-            <ConversationChanges items={items} projectPath={conversation.workspacePath ?? ''} />
           ) : null}
           {rpc && activeId ? (
             <RealDelegation rpc={rpc} conversationId={activeId} parentAgent={conversation?.agent ?? 'claude'} />
@@ -5067,9 +5841,36 @@ export function RealThread() {
         <button type="button" className="back-to-latest" onClick={toBottom}>
           <Icon name="down" size={12} />
           回到最新
+          {unreadCount > 0 ? <span role="status"> · {unreadCount} 条新消息</span> : null}
         </button>
       ) : null}
 
+      {firstUnread ? (
+        <button type="button" className="queued-header-action" onClick={() => void revealChatItem(firstUnread)}>
+          定位第一条新消息
+        </button>
+      ) : null}
+      {backgroundWork.length ? (
+        <details className="queued-bar">
+          <summary>后台运行 · {backgroundWork.length} 项</summary>
+          {backgroundWork.map((item) => item.kind === 'tool' ? (
+            <div key={item.id} className="queued-header">
+              <button type="button" className="queued-header-action" onClick={() => void revealChatItem(item.id)}>
+                {toolLabel(item.name, item.display)} · 定位
+              </button>
+              {item.stoppable ? (
+                <button
+                  type="button"
+                  className="queued-header-action"
+                  onClick={() => void stopSubagent(item.id).catch((error) => notify(String(error)))}
+                >
+                  停止此项
+                </button>
+              ) : <span>由 Agent 管理</span>}
+            </div>
+          ) : null)}
+        </details>
+      ) : null}
       {queued.length || queuePaused ? (
         <div
           className={`queued-bar${queuePaused ? ' is-paused' : ''}`}
@@ -5151,13 +5952,23 @@ export function RealThread() {
                 (message.options.permissionMode &&
                   message.options.permissionMode !== conversation?.chatOptions?.permissionMode))
             )
+            const row = queueRowState({
+              message,
+              paused: queuePaused,
+              pauseReason: queuePauseReason,
+              stopping,
+              connected: Boolean(rpc),
+              busy: queueBusy,
+              editBusy: queueEditBusy.current,
+              running,
+              steerable
+            })
             return (
-            <div className={`queued-row${optionDiff ? ' is-different' : ''}`} key={message.ref}>
+            <div className={`queued-row${optionDiff ? ' is-different' : ''}`} key={message.ref} data-queue-state={row.status}>
               <span className="queued-grip" aria-hidden="true"><Icon name="dots" size={11} /></span>
               <span className="queued-main">
-                <span className="queued-text" title={message.text}>
-                  {message.held ? '暂缓 · ' : ''}
-                  {message.text || '图片消息'}
+                <span className="queued-text" title={`${row.description}\n${message.text}`}>
+                  {row.label} · {message.text || '图片消息'}
                 </span>
                 {message.images.length || message.options || message.at ? (
                   <span className="queued-meta">
@@ -5226,8 +6037,8 @@ export function RealThread() {
                   type="button"
                   className="icon-btn tiny"
                   aria-label="取回这条排队消息编辑"
-                  title="编辑"
-                  disabled={!rpc || !activeId || queueEditBusy.current}
+                  title={row.edit.reason ?? '编辑'}
+                  disabled={!activeId || row.edit.disabled}
                   onClick={() => void editQueued(message)}
                 >
                   <Icon name="pencil" size={11} />
@@ -5236,8 +6047,8 @@ export function RealThread() {
                   type="button"
                   className="icon-btn tiny"
                   aria-label="取消这条排队消息"
-                  title="删除"
-                  disabled={!rpc || !activeId || queueBusy}
+                  title={row.cancel.reason ?? '删除'}
+                  disabled={!activeId || row.cancel.disabled}
                   onClick={() => {
                     if (rpc && activeId) void rpc.call('conversations.cancelQueued', { id: activeId, ref: message.ref })
                   }}
@@ -5247,8 +6058,8 @@ export function RealThread() {
                 <button
                   type="button"
                   className="queued-send-now"
-                  title={running && !steerable ? '当前 Agent 不支持把消息插入运行中的回合' : '不等本轮结束，立即发送'}
-                  disabled={!rpc || !activeId || queueBusy || (running && !steerable)}
+                  title={row.sendNow.reason ?? '不等本轮结束，立即发送'}
+                  disabled={!activeId || row.sendNow.disabled}
                   onClick={() => void sendQueueNow(message.ref)}
                 >
                   <Icon name="send" size={10} />
@@ -5284,6 +6095,18 @@ export function RealThread() {
                 ? `启动失败：${environment.lastError ?? '查看日志'}`
                 : '项目未运行'}
         </span>
+        {rechecks.id === activeId && rechecks.entries.length > 0 ? (
+          <details>
+            <summary>复验记录（{rechecks.entries.length}）</summary>
+            {rechecks.entries.map((check, index) => (
+              <div key={check.at + ':' + index}>
+                {new Date(check.at).toLocaleString()} · {check.result === 'running'
+                  ? '服务已就绪'
+                  : check.result === 'failed' ? '启动失败' : '状态未确认'}
+              </div>
+            ))}
+          </details>
+        ) : null}
         {environment?.status === 'running' ? (
           <>
             <button type="button" className="tool-btn" onClick={() => void openEnvironment()}>
@@ -5300,6 +6123,21 @@ export function RealThread() {
           </>
         ) : environment?.status === 'starting' ? null : (
           <>
+            {environment.status === 'failed' ? (
+              <button
+                type="button"
+                className="tool-btn"
+                title={`${environmentAdvice(environment.lastError ?? '')}（发送后回合结束会自动重新启动并复验）`}
+                onClick={() => {
+                  const prompt = environmentFixPrompt(environmentAdvice(environment.lastError ?? ''))
+                  setText((draft) => draft ? draft + '\n\n' + prompt : prompt)
+                  if (activeId) setEnvRepair({ conversationId: activeId, beforeTurn: conversation?.lastTurn?.id ?? null })
+                  textareaRef.current?.focus()
+                }}
+              >
+                诊断并起草修复
+              </button>
+            ) : null}
             <button type="button" className="tool-btn" onClick={() => setEditingConfig(true)}>
               编辑配置
             </button>
@@ -5313,7 +6151,7 @@ export function RealThread() {
               </button>
             ) : (
               <button type="button" className="tool-btn" onClick={() => void startEnvironment()}>
-                启动项目
+                {environment.status === 'failed' ? '重新启动并复验' : '启动项目'}
               </button>
             )}
           </>
@@ -5332,7 +6170,47 @@ export function RealThread() {
         />
       ) : null}
 
+      {splitPreview ? (
+        <SplitPreview
+          plan={splitPreview.plan}
+          loading={splitPreview.loading}
+          busy={splitPreview.busy}
+          error={splitPreview.error}
+          onChange={(plan) => setSplitPreview((current) => (current ? { ...current, plan, error: null } : current))}
+          onConfirm={() => void confirmSplitPreview()}
+          onSendWithout={sendWithoutSplit}
+          onCancel={cancelSplitPreview}
+          onRefresh={refreshSplitPreview}
+          onSaveProjectBrief={async (briefText, expectedVersion) => {
+            if (!rpc) throw new Error('core 未连接')
+            const projectPath =
+              splitPreview.plan?.projectBrief?.projectPath ??
+              splitPreview.plan?.projects[0]?.path
+            if (!projectPath) throw new Error('没有项目，无法保存项目背景')
+            return rpc.call('conversations.splitProjectBriefSave', {
+              projectPath,
+              text: briefText,
+              expectedVersion,
+              source: 'split-preview'
+            })
+          }}
+        />
+      ) : null}
+
+      {followUpPreview ? (
+        <SplitFollowUpPrompt
+          route={followUpPreview.route}
+          loading={followUpPreview.loading}
+          busy={followUpPreview.busy}
+          error={followUpPreview.error}
+          onConfirm={() => void confirmFollowUp()}
+          onSendToMain={sendFollowUpToMain}
+          onCancel={cancelFollowUp}
+        />
+      ) : null}
+
       <div className="composer-wrap">
+        <ChatBrowserTabs tabs={browserTabs} />
         {workspaceError && rpc && conversation ? (
           <WorkspaceRecovery
             rpc={rpc}
@@ -5362,6 +6240,7 @@ export function RealThread() {
             onActiveKey={setActiveRequestKey}
             onStop={() => void stopOnEscape()}
             notify={notify}
+            contexts={requestContexts}
             enabled={!findOpen && !agentHandoff && !editingConfig}
           />
         ) : null}
@@ -5397,7 +6276,7 @@ export function RealThread() {
               void filesFromDrop(event.dataTransfer).then((dropped) => {
                 const pictures = dropped.filter((file) => file.type.startsWith('image/'))
                 const others = dropped.filter((file) => !file.type.startsWith('image/'))
-                if (pictures.length) addFiles(pictures)
+                if (pictures.length) attachImages(pictures)
                 if (others.length) attachFiles(others)
               })
               return
@@ -5429,6 +6308,66 @@ export function RealThread() {
               ))}
             </div>
           ) : null}
+          {queueInterrupting ? <div role="status">正在停止，确认本轮结束后发送…</div> : null}
+          {waitingSend && activeId ? (
+            <div role="status" className="turn-feedback">
+              停止后自动发送
+              <button type="button" className="composer-error-retry" onClick={() => cancelWaitingSend(activeId)}>
+                撤回并保留草稿
+              </button>
+            </div>
+          ) : null}
+          {stopAttempt && conversation ? (
+            <div className="composer-error turn-feedback" role="status">
+              <span>
+                {stopAttempt.phase === 'failed'
+                  ? '停止失败，' + stopAttempt.error
+                  : stopAttempt.phase === 'slow'
+                    ? '仍在等待 Agent 停止，可重试中断'
+                    : stopAttempt.phase === 'forcing'
+                      ? '正在结束当前 Agent 进程…'
+                      : '正在停止，等待本轮结束…'}
+              </span>
+              {stopAttempt.phase === 'slow' || stopAttempt.phase === 'failed' ? (
+                <>
+                  <button type="button" className="composer-error-retry" onClick={() => void requestStop(conversation, 'retry')}>
+                    重试中断
+                  </button>
+                  {canForceStop ? (
+                    <button
+                      type="button"
+                      className="composer-error-retry"
+                      title="结束当前 Agent 进程，未完成的操作可能中断"
+                      onClick={() => void requestStop(conversation, 'force')}
+                    >
+                      强制停止进程
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+          ) : null}
+          {saveFailed && activeId ? (
+            <div className="composer-error" role="alert">
+              <span>草稿未能保存到本机，关窗前请复制文字</span>
+              <button type="button" className="composer-error-retry" onClick={() => flushDraft(activeId)}>
+                重试保存
+              </button>
+              <button
+                type="button"
+                className="composer-error-retry"
+                disabled={!text && !replyQuotes.length}
+                onClick={() => {
+                  void navigator.clipboard.writeText(withQuotes(replyQuotes, text)).then(
+                    () => notify('已复制草稿文字和引用'),
+                    () => notify('复制失败，请选中文字手动复制')
+                  )
+                }}
+              >
+                复制草稿文字
+              </button>
+            </div>
+          ) : null}
           <ComposerFiles
             files={fileUploads.files}
             disabled={attachmentsLocked}
@@ -5442,113 +6381,148 @@ export function RealThread() {
             onRetry={retryImage}
           />
           <div className="composer-input">
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={text}
-              onChange={(event) => changeText(event.target.value, event.target.selectionStart)}
-              onSelect={(event) => {
-                syncTriggerFromCaret()
-                writeDraftCaret(activeId, event.currentTarget.selectionStart)
-              }}
-              onCompositionStart={() => {
-                composing.current = true
-              }}
-              onCompositionEnd={(event) => {
-                composing.current = false
-                triggerDismissed.current = false
-                syncTrigger(event.currentTarget.value, event.currentTarget.selectionStart, true)
-              }}
-              onKeyDown={(event) => {
-                // An IME uses Enter to pick a candidate; sending here would cut a Chinese word in half.
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                if (trigger) {
-                  if (event.key === 'Escape') {
+            <div className="composer-field">
+              {/* 镜像层负责显示文字与图片标记胶囊；textarea 文字透明但保留真实光标和选区。 */}
+              <div ref={mirrorRef} className="composer-mirror" aria-hidden="true">
+                <ComposerTextMirror text={text} />
+              </div>
+              <textarea
+                ref={textareaRef}
+                className="composer-textarea-mirrored"
+                rows={2}
+                value={text}
+                onScroll={(event) => {
+                  if (mirrorRef.current) mirrorRef.current.scrollTop = event.currentTarget.scrollTop
+                }}
+                onChange={(event) => changeText(event.target.value, event.target.selectionStart)}
+                onSelect={(event) => {
+                  syncTriggerFromCaret()
+                  writeDraftCaret(activeId, event.currentTarget.selectionStart)
+                }}
+                onCompositionStart={() => {
+                  composing.current = true
+                }}
+                onCompositionEnd={(event) => {
+                  composing.current = false
+                  triggerDismissed.current = false
+                  syncTrigger(event.currentTarget.value, event.currentTarget.selectionStart, true)
+                }}
+                onKeyDown={(event) => {
+                  // An IME uses Enter to pick a candidate; sending here would cut a Chinese word in half.
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (trigger) {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      dismissTrigger()
+                      return
+                    }
+                    if (event.key === 'ArrowDown' && menuCount > 0) {
+                      event.preventDefault()
+                      setActiveIndex((index) => (index + 1) % menuCount)
+                      return
+                    }
+                    if (event.key === 'ArrowUp' && menuCount > 0) {
+                      event.preventDefault()
+                      setActiveIndex((index) => (index - 1 + menuCount) % menuCount)
+                      return
+                    }
+                    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+                      // 菜单打开时 Enter 只用于插入，绝不发送半条命令。
+                      event.preventDefault()
+                      if (trigger.kind === 'command' && activeCommand) chooseCommand(activeCommand)
+                      else if (trigger.kind === 'file' && activeMention) insertMentionTarget(activeMention.target)
+                      else dismissTrigger()
+                      return
+                    }
+                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                      dismissTrigger()
+                      return
+                    }
+                    // 退格交给浏览器；触发符被删掉后 onChange 会自然关闭菜单。
+                  }
+                  // 仅在空草稿进入历史浏览，附件、引用、选区和输入法优先。
+                  if (
+                    !trigger && !sending && !pastingText && !images.length &&
+                    (!replyQuotes.length || historyCursor.current !== null) &&
+                    !fileUploads.files.length && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+                    event.currentTarget.selectionStart === event.currentTarget.selectionEnd &&
+                    (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+                  ) {
+                    const historySource = historyItems(
+                      remoteHistory.current?.conversationId === activeId ? remoteHistory.current.items : null,
+                      items
+                    )
+                    const entry = historyEntry(historySource, historyCursor.current, text, event.key === 'ArrowUp' ? -1 : 1)
+                    if (entry !== undefined) {
+                      event.preventDefault()
+                      historyCursor.current = entry?.id ?? null
+                      triggerDismissed.current = true
+                      const recalled = entry
+                        ? recalledPrompt(entry)
+                        : { text: '', references: [], quotes: [] }
+                      setText(recalled.text, { references: recalled.references })
+                      setQuotes(recalled.quotes)
+                      return
+                    }
+                  }
+                  // 空输入框里的建议：Tab/→ 接受，Esc 收起；建议只在没有候选菜单时出现。
+                  if (promptSuggestion && matchesKeybindingAction('accept-suggestion', event)) {
                     event.preventDefault()
-                    dismissTrigger()
+                    acceptPromptSuggestion()
                     return
                   }
-                  if (event.key === 'ArrowDown' && menuCount > 0) {
+                  if (promptSuggestion && event.key === 'Escape') {
                     event.preventDefault()
-                    setActiveIndex((index) => (index + 1) % menuCount)
+                    setDismissedPromptSuggestion(promptSuggestion)
                     return
                   }
-                  if (event.key === 'ArrowUp' && menuCount > 0) {
+                  // 三个发送动作都从注册表匹配；触发菜单打开时上面的分支已经消费了 Enter。
+                  // Cmd/Ctrl+Shift+Enter 把队首插进当前回合；没有可插的回合或 Agent 不支持时说明原因。
+                  if (matchesKeybindingAction('steer-queued', event)) {
                     event.preventDefault()
-                    setActiveIndex((index) => (index - 1 + menuCount) % menuCount)
+                    void steerQueuedHead()
                     return
                   }
-                  if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-                    // 菜单打开时 Enter 只用于插入，绝不发送半条命令。
+                  const alternate = matchesKeybindingAction('send-alternate', event)
+                  if (alternate || matchesKeybindingAction('send-message', event)) {
                     event.preventDefault()
-                    if (trigger.kind === 'command' && activeCommand) chooseCommand(activeCommand)
-                    else if (trigger.kind === 'file' && activeMention) insertMentionTarget(activeMention.target)
-                    else dismissTrigger()
+                    // Plain Enter follows the chosen follow-up; the alternate chord does the other
+                    // thing, matching Orca's queue/steer pair. An agent that takes no steer uses that
+                    // chord to stop and send instead.
+                    take(
+                      alternate
+                        ? alternateSendMode({
+                            steerable,
+                            interruptSendable,
+                            followUp: followUpBehavior
+                          })
+                        : undefined
+                    )
+                  }
+                }}
+                onPaste={(event) => {
+                  if (attachmentsLocked) return
+                  if (pasteFiles(event.clipboardData)) {
+                    event.preventDefault()
                     return
                   }
-                  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                    dismissTrigger()
-                    return
+                  const pasted = event.clipboardData.getData('text/plain')
+                  if (pasted.length > PASTE_AS_FILE_CHARS) {
+                    event.preventDefault()
+                    void savePastedText(pasted)
                   }
-                  // 退格交给浏览器；触发符被删掉后 onChange 会自然关闭菜单。
+                }}
+                placeholder={
+                  pendingQuestion
+                    ? '先在上方回答问题；也可以继续写这条草稿'
+                    : pendingApprovals.length > 0
+                      ? '输入消息：发送会拒绝上方请求并改变方向'
+                      : promptSuggestion ?? '描述改动，/ 命令、@ 文件，Enter 发送'
                 }
-                // 空输入框里的建议：Tab/→ 接受，Esc 收起；建议只在没有候选菜单时出现。
-                if (promptSuggestion && matchesKeybindingAction('accept-suggestion', event)) {
-                  event.preventDefault()
-                  acceptPromptSuggestion()
-                  return
-                }
-                if (promptSuggestion && event.key === 'Escape') {
-                  event.preventDefault()
-                  setDismissedPromptSuggestion(promptSuggestion)
-                  return
-                }
-                // 三个发送动作都从注册表匹配；触发菜单打开时上面的分支已经消费了 Enter。
-                // Cmd/Ctrl+Shift+Enter 把队首插进当前回合；没有可插的回合或 Agent 不支持时说明原因。
-                if (matchesKeybindingAction('steer-queued', event)) {
-                  event.preventDefault()
-                  void steerQueuedHead()
-                  return
-                }
-                const alternate = matchesKeybindingAction('send-alternate', event)
-                if (alternate || matchesKeybindingAction('send-message', event)) {
-                  event.preventDefault()
-                  // Plain Enter follows the chosen follow-up; the alternate chord does the other
-                  // thing, matching Orca's queue/steer pair. An agent that takes no steer uses that
-                  // chord to stop and send instead.
-                  take(
-                    alternate
-                      ? alternateSendMode({
-                          steerable,
-                          interruptSendable,
-                          followUp: followUpBehavior
-                        })
-                      : undefined
-                  )
-                }
-              }}
-              onPaste={(event) => {
-                if (attachmentsLocked) return
-                if (pasteFiles(event.clipboardData)) {
-                  event.preventDefault()
-                  return
-                }
-                const pasted = event.clipboardData.getData('text/plain')
-                if (pasted.length > PASTE_AS_FILE_CHARS) {
-                  event.preventDefault()
-                  void savePastedText(pasted)
-                }
-              }}
-              placeholder={
-                pendingQuestion
-                  ? '先在上方回答问题；也可以继续写这条草稿'
-                  : pendingApprovals.length > 0
-                    ? '输入消息：发送会拒绝上方请求并改变方向'
-                    : promptSuggestion ?? '描述改动，/ 命令、@ 文件，Enter 发送'
-              }
-              aria-label="继续这个聊天"
-              aria-autocomplete={trigger ? 'list' : 'none'}
-            />
+                aria-label="继续这个聊天"
+                aria-autocomplete={trigger ? 'list' : 'none'}
+              />
+            </div>
             {sendError ? (
               <div className="composer-error" role="alert">
                 <span className="composer-error-text" title={sendError}>
@@ -5561,16 +6535,16 @@ export function RealThread() {
                       className="composer-error-retry"
                       onClick={() => void checkPendingSend()}
                     >
-                      检查状态
+                      查看已发送
                     </button>
                     <button
                       type="button"
                       className="composer-error-retry"
-                      title="只在确认需要再次执行时使用；可能产生重复消息"
+                      title="上一条可能已经送达，请先查看发送结果"
                       disabled={!hasOutgoing}
                       onClick={() => take(undefined, { fresh: true })}
                     >
-                      作为新消息
+                      再发一次（可能重复）
                     </button>
                   </>
                 ) : (
@@ -5734,7 +6708,7 @@ export function RealThread() {
                 event.target.value = ''
                 const images = files.filter((file) => file.type.startsWith('image/'))
                 const others = files.filter((file) => !file.type.startsWith('image/'))
-                if (images.length) addFiles(images)
+                if (images.length) attachImages(images)
                 if (others.length) void attachFiles(others)
               }}
             />
@@ -5845,6 +6819,22 @@ export function RealThread() {
                   </span>
                 )
               })()}
+              {turnRunning ? (
+                <button
+                  type="button"
+                  className="send stop"
+                  aria-label={stopping ? '正在停止' : '停止'}
+                  title={stopping ? '正在停止…' : '停止这一轮'}
+                  onClick={() => void stopOnEscape()}
+                  disabled={stopping}
+                >
+                  {stopping ? (
+                    <span className="step-spinner send-spinner" aria-hidden="true" />
+                  ) : (
+                    <Icon name="stop" size={12} />
+                  )}
+                </button>
+              ) : null}
               <div className="send-anchor">
                 {hasOutgoing ? (
                   <div className="send-options" role="group" aria-label="发送方式">
@@ -5937,14 +6927,9 @@ export function RealThread() {
                     ) : null}
                   </div>
                 ) : null}
-                {turnRunning && !hasOutgoing ? (
-                  <button type="button" className="send stop" aria-label="停止" title="停止这一轮" onClick={() => void stopOnEscape()}>
-                    <Icon name="stop" size={12} />
-                  </button>
-                ) : (
+                {!turnRunning || hasOutgoing ? (
                   <button
                     type="button"
-                    // Orca: while working, a draft turns Stop into Send; Enter queues it after the turn.
                     // 文字发送被乐观接收后，按钮立刻回到可用状态，不再被“发送中”锁住。
                     className={`send ${sendInProgress ? 'is-sending' : hasOutgoing ? 'is-ready' : 'is-empty'}`}
                     aria-label={
@@ -5992,7 +6977,7 @@ export function RealThread() {
                       <Icon name="send" size={14} />
                     )}
                   </button>
-                )}
+                ) : null}
               </div>
             </div>
           </div>

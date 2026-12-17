@@ -5,6 +5,7 @@ import { AgentMark } from '../ui/AgentMark'
 import { Icon } from '../ui/Icon'
 import { DelegationDetailSheet } from './DelegationDetail'
 import { selectedCall } from './delegation-detail'
+import { durationLabel } from './duration-text'
 
 function callColor(call: AgentCall): 'live' | 'done' | 'failed' {
   if (call.state === 'completed') return 'done'
@@ -102,7 +103,7 @@ export function RealDelegation({
           {calls.map((call) => {
             const state = callColor(call)
             const end = call.endedAt ?? now
-            const seconds = Math.max(0, Math.round((end - call.createdAt) / 1000))
+            const elapsed = durationLabel(end - call.createdAt)
             return (
               <button
                 key={call.id}
@@ -126,7 +127,7 @@ export function RealDelegation({
                 )}
                 <span className="agent-name">{call.profile.name}</span>
                 <span className="agent-task">{call.instruction}</span>
-                <span className="agent-time">{seconds}s</span>
+                <span className="agent-time">{elapsed}</span>
                 <Icon name="chevron" size={10} className="delegation-card-chevron" />
               </button>
             )

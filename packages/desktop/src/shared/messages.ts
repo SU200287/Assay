@@ -5314,6 +5314,7 @@ export const MESSAGES = {
   "DiscussionView.discussThisDraft": {"zh": "围绕这份稿子讨论", "en": "Discuss this draft"},
   "DiscussionView.discussThisDraftTopic": {"zh": "围绕下面这份稿子讨论：它有什么问题、怎么落地。\n\n{text}", "en": "Discuss the draft below: what is wrong with it, and how to carry it out.\n\n{text}"},
   "DiscussionView.createTaskFromDraft": {"zh": "从定稿新建任务", "en": "Create a task from the draft"},
+  "DiscussionView.createTaskForTeam": {"zh": "转为任务并交给团队", "en": "Create a task for a team"},
   "DiscussionView.reviewProgress": {"zh": "评审进度", "en": "Review progress"},
   "DiscussionView.passedCount": {"zh": "通过 {passed}/{total}", "en": "{passed}/{total} passed"},
   "DiscussionView.changeCount": {"zh": "需修改 {count}/{total}", "en": "{count}/{total} want changes"},
@@ -10056,6 +10057,10 @@ export const MESSAGES = {
   "Squads.instructionsForTheLeader": {
     "zh": "发给队长的指令",
     "en": "Instructions for the team lead"
+  },
+  "Squads.autoReview": {
+    "zh": "开发完成后自动让只读成员交叉评审，要求修改时派回原开发成员修复",
+    "en": "Automatically have a read-only member review finished development work and send requested changes back to the developer"
   },
   "Squads.noneTheLeaderAssignsWorkBasedOnThe": {
     "zh": "没有写。队长按任务和各成员的职责说明分工。",

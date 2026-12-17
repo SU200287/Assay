@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { browserMockMatches, type BrowserCaptureMode, type BrowserConsole, type BrowserHandoff, type BrowserMockRule, type BrowserStatus, type BrowserTab, type RpcConnection } from '@antumi/protocol'
+import { browserMockMatches, type BrowserCaptureMode, type BrowserConsole, type BrowserHandoff, type BrowserMockRule, type BrowserStatus, type BrowserTab, type BrowserViewport } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { updateReviewNotes } from '../conversation/review-notes'
 import { useShell } from '../app/store'
 import { Icon } from '../ui/Icon'
 import { readAttachmentFile, useAttachmentImageUrl } from '../ui/attachment-data'
+import { browserAddressUrl, displayBrowserAddress } from './browser-address'
 import { browserAnnotationBlockText, browserAnnotationGate, browserOwnership, browserOwnershipText } from './browser-capabilities'
+import { BrowserBookmarksPanel, useBrowserBookmarks } from './BrowserBookmarks'
+import { activeDownloadCount } from './browser-downloads'
+import { BrowserDownloadsPanel, useBrowserDownloads } from './BrowserDownloads'
+import { subscribeBrowserTabFocus, takePendingBrowserTab } from './browser-focus'
+import { BrowserHistoryPanel, useBrowserHistory } from './BrowserHistory'
+import { browserTabLabel, browserTabOwner, pickBrowserTab } from './browser-tabs'
+import { BROWSER_VIEWPORTS, viewportFromKey, viewportKey } from './browser-viewport'
 import './browser-design.css'
 
 // 只有 Agent 声明了页面条件时才会自动继续；无论是否自动，用户仍可点「完成，继续」。
@@ -59,22 +68,34 @@ function insertImageIntoComposer(file: File): boolean {
   return true
 }
 
-export function BrowserPanel({ conversationId }: { conversationId: string }) {
+type BrowserAux = 'network' | 'downloads' | 'bookmarks' | 'history' | null
+
+export function BrowserPanel() {
   const rpc = useCore((state) => state.rpc)
+  const conversations = useCore((state) => state.conversations)
   const insertComposer = useShell((state) => state.insertComposer)
   const [tabs, setTabs] = useState<BrowserTab[]>([])
   const [currentId, setCurrentId] = useState<string | null>(null)
-  const [url, setUrl] = useState('https://example.com')
+  const [address, setAddress] = useState('')
+  const [editing, setEditing] = useState(false)
   const [status, setStatus] = useState<BrowserStatus | null>(null)
   const [imageId, setImageId] = useState<string | null>(null)
   // 截图和消息图片共用同一个 LRU：组件在时持有 URL，卸载或换图后按上限回收。
   const shotImage = useAttachmentImageUrl(imageId)
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [closing, setClosing] = useState<string | null>(null)
+  const [focusedTab, setFocusedTab] = useState<string | null>(null)
   const [capturing, setCapturing] = useState<BrowserCaptureMode | null>(null)
-  // 网络调试抽屉：记录复用 browser.userConsole，mock 规则由宿主执行。
-  const [netOpen, setNetOpen] = useState(false)
+  // Design Mode / 批量批注：每次标注先收进列表，确认后一次插入输入框并写入复验清单。
+  const [batchMode, setBatchMode] = useState(false)
+  const [batchAnnotations, setBatchAnnotations] = useState<Array<{ id: string; file: File; note: string }>>([])
+  const [batchSending, setBatchSending] = useState(false)
+  // 一次只开一个辅助抽屉：网络、下载、收藏、历史。
+  const [aux, setAux] = useState<BrowserAux>(null)
+  const netOpen = aux === 'network'
   const [netView, setNetView] = useState<'traffic' | 'mock'>('traffic')
+  const [suggestIndex, setSuggestIndex] = useState(-1)
   const [consoleData, setConsoleData] = useState<BrowserConsole | null>(null)
   const [rules, setRules] = useState<BrowserMockRule[]>([])
   const [netError, setNetError] = useState<string | null>(null)
@@ -84,54 +105,118 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
   const [mockBody, setMockBody] = useState('{\n  "ok": true\n}')
   const [mockBusy, setMockBusy] = useState(false)
   const netFetching = useRef(false)
-  const current = tabs.find((tab) => tab.id === currentId) ?? tabs[0] ?? null
+  const current = tabs.find((tab) => tab.id === currentId) ?? tabs.find((tab) => tab.active) ?? tabs[0] ?? null
   const currentTabId = current?.id ?? null
   const autoResumes = current?.handoff ? handoffAutoResumes(current.handoff) : false
-  const loading = useRef(false)
+  const downloads = useBrowserDownloads()
+  const activeDownloads = activeDownloadCount(downloads.downloads)
+  const bookmarks = useBrowserBookmarks()
+  const bookmarkForCurrent = bookmarks.bookmarks.find((bookmark) => bookmark.url === current?.url) ?? null
+  const canBookmark = bookmarks.supported && Boolean(current && /^https?:\/\//i.test(current.url))
+  const collaborationSupported = rpc?.features.includes('browser-collaboration') ?? false
+  const addressDiffers = address.trim() !== '' && address !== displayBrowserAddress(current?.url)
+  const suggesting = editing && addressDiffers
+  const historySuggestions = useBrowserHistory(address.trim(), { limit: 6, wanted: suggesting })
+  const suggestionItems = suggesting ? historySuggestions ?? [] : []
+  const shotSeq = useRef(0)
   const frame = useRef<HTMLDivElement>(null)
+  const addressRef = useRef<HTMLInputElement>(null)
+  const tabsRef = useRef<BrowserTab[]>([])
+  const currentRef = useRef<string | null>(null)
+  const pendingFocus = useRef<string | null>(null)
+  // A list response that lost a race with a tab event must not put the old list back.
+  const tabsRevision = useRef(0)
   // The pick belongs to the tab it started on, even if the user switches tabs meanwhile. The
   // sequence number drops a result that a cancel has already answered.
   const captureSeq = useRef(0)
   const captureTab = useRef<string | null>(null)
 
+  const selectTab = useCallback((id: string | null) => {
+    currentRef.current = id
+    setCurrentId(id)
+  }, [])
+
+  const commitTabs = useCallback((next: BrowserTab[]) => {
+    tabsRevision.current += 1
+    const previous = currentRef.current
+    tabsRef.current = next
+    setTabs(next)
+    const wanted = pendingFocus.current
+    const selected = pickBrowserTab(next, previous, wanted)
+    if (wanted && next.some((tab) => tab.id === wanted)) pendingFocus.current = null
+    if (previous && !next.some((tab) => tab.id === previous)) setEditing(false)
+    if (!selected) setImageId(null)
+    selectTab(selected)
+  }, [selectTab])
+
+  const applyTab = useCallback((tab: BrowserTab) => {
+    const next = tabsRef.current.some((each) => each.id === tab.id)
+      ? tabsRef.current.map((each) => (each.id === tab.id ? tab : each))
+      : [...tabsRef.current, tab]
+    commitTabs(next)
+  }, [commitTabs])
+
+  useEffect(() => {
+    tabsRef.current = tabs
+  }, [tabs])
+
+  useEffect(() => {
+    currentRef.current = currentId
+  }, [currentId])
+
   const shot = async (tab: BrowserTab) => {
-    if (!rpc || loading.current) return
+    if (!rpc) return
     // While the user drives, a screenshot is both useless and risky; the live view is the page.
     if (tab.handoff && tab.handoff.state !== 'done') return
-    loading.current = true
+    // An Agent-owned page is changing under our feet; the native view already shows it.
+    if (tab.agentActing) return
+    const seq = ++shotSeq.current
     setBusy(true)
     try {
-      const screenshot = await rpc.call('browser.screenshot', { conversationId, tabId: tab.id })
-      setImageId(screenshot.image.id)
+      const screenshot = await rpc.call('browser.userScreenshot', { tabId: tab.id })
+      if (seq !== shotSeq.current || currentRef.current !== tab.id) return
+      setImageId(screenshot.id)
       setNote(null)
     } catch (error) {
-      setNote(`无法读取页面：${error instanceof Error ? error.message : String(error)}`)
+      if (seq === shotSeq.current) {
+        setNote(`无法读取页面：${error instanceof Error ? error.message : String(error)}`)
+      }
     } finally {
-      loading.current = false
-      setBusy(false)
+      if (seq === shotSeq.current) setBusy(false)
     }
   }
+
+  const reloadTabs = useCallback(async () => {
+    if (!rpc) return
+    const revision = tabsRevision.current
+    try {
+      const next = await rpc.call('browser.watchAll', {})
+      if (tabsRevision.current === revision) commitTabs(next)
+    } catch {
+      // The status note explains a browser that is not running; a failed list needs no second one.
+    }
+  }, [rpc, commitTabs])
 
   useEffect(() => {
     if (!rpc) return
     let disposed = false
     const offTabs = rpc.on('browser.tabsChanged', ({ tabs: next }) => {
-      if (!disposed) setTabs(next)
+      if (!disposed) commitTabs(next)
     })
     const offStatus = rpc.on('browser.changed', ({ status: next }) => {
-      if (!disposed) setStatus(next)
+      if (disposed) return
+      setStatus(next)
+      if (next.state === 'ready') setNote(null)
     })
     void (async () => {
       const now = await rpc.call('browser.status', {}).catch(() => null)
-      if (!disposed) setStatus(now)
+      if (disposed) return
+      setStatus(now)
       if (now?.state !== 'ready') {
         setNote(now?.message ?? '浏览器还没启动；打开一次页面会重试。')
-        return
       }
-      const next = await rpc.call('browser.watchAll', {}).catch(() => [])
-      if (disposed) return
-      setTabs(next)
-      if (next[0]) setCurrentId(next[0].id)
+      // Watch even before the host is ready: core allows tabs to be opened only while watched.
+      await reloadTabs()
     })()
     return () => {
       disposed = true
@@ -139,7 +224,54 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
       offStatus()
       void rpc.call('browser.unwatchAll', {}).catch(() => {})
     }
-  }, [rpc])
+  }, [rpc, commitTabs, reloadTabs])
+
+  // The panel can open before the host is ready; the first ready status loads the tabs.
+  useEffect(() => {
+    if (status?.state === 'ready' && tabsRef.current.length === 0) void reloadTabs()
+  }, [status?.state, reloadTabs])
+
+  useEffect(() => {
+    const pending = takePendingBrowserTab()
+    if (pending) {
+      pendingFocus.current = pending
+      if (tabsRef.current.some((tab) => tab.id === pending)) {
+        pendingFocus.current = null
+        selectTab(pending)
+      }
+    }
+    return subscribeBrowserTabFocus((id) => {
+      pendingFocus.current = id
+      if (tabsRef.current.some((tab) => tab.id === id)) {
+        pendingFocus.current = null
+        selectTab(id)
+      }
+    })
+  }, [selectTab])
+
+  useEffect(() => {
+    const off = window.antumi?.onBrowserFocused?.((event) => {
+      if (!event || typeof event !== 'object') return
+      const tabId = Reflect.get(event, 'tabId')
+      const focused = Reflect.get(event, 'focused') === true
+      if (typeof tabId !== 'string') return
+      setFocusedTab((current) => (focused ? tabId : current === tabId ? null : current))
+    })
+    return () => off?.()
+  }, [])
+
+  // The address shows the page unless the person is typing.
+  useEffect(() => {
+    if (!editing) setAddress(displayBrowserAddress(current?.url))
+  }, [current?.id, current?.url, editing])
+
+  useEffect(() => {
+    setSuggestIndex(-1)
+  }, [address])
+
+  useEffect(() => {
+    setSuggestIndex((current) => Math.min(current, suggestionItems.length - 1))
+  }, [suggestionItems.length])
 
   useEffect(() => {
     const element = frame.current
@@ -200,34 +332,43 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
     return () => clearInterval(timer)
   }, [netOpen, rpc, currentTabId, refreshDiagnostics])
 
-  const closeCurrent = async () => {
-    if (!rpc || !current) return
-    setBusy(true)
+  const closeTab = async (tab: BrowserTab) => {
+    if (!rpc || closing || capturing) return
+    setClosing(tab.id)
     try {
-      if (current.conversationId) {
-        await rpc.call('browser.close', { conversationId: current.conversationId, tabId: current.id })
-      } else {
-        await rpc.call('browser.closeTab', { tabId: current.id })
+      await rpc.call('browser.closeTab', { tabId: tab.id })
+      const index = tabsRef.current.findIndex((each) => each.id === tab.id)
+      const remaining = tabsRef.current.filter((each) => each.id !== tab.id)
+      if (currentRef.current === tab.id) {
+        selectTab(remaining[Math.min(index, remaining.length - 1)]?.id ?? null)
+        setEditing(false)
+        setImageId(null)
       }
-      setTabs((tabs) => tabs.filter((tab) => tab.id !== current.id))
-      setCurrentId(null)
-      setImageId(null)
+      tabsRef.current = remaining
+      setTabs(remaining)
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      setClosing(null)
     }
   }
 
-  const open = async () => {
-    if (!rpc) return
-    const target = /^[a-z]+:\/\//i.test(url) ? url : `https://${url}`
+  const newTab = async (target?: string) => {
+    if (!rpc || busy || capturing) return
     setBusy(true)
     try {
-      const tab = await rpc.call('browser.newTab', { conversationId, url: target })
-      setTabs((tabs) => [...tabs.filter((each) => each.id !== tab.id), tab])
-      setCurrentId(tab.id)
+      const tab = await rpc.call('browser.newTab', target ? { url: target } : {})
+      commitTabs([...tabsRef.current.filter((each) => each.id !== tab.id), tab])
+      selectTab(tab.id)
+      setAddress(target ? displayBrowserAddress(target) : '')
+      setEditing(!target)
       setNote(null)
+      if (!target) {
+        requestAnimationFrame(() => {
+          addressRef.current?.focus()
+          addressRef.current?.select()
+        })
+      }
     } catch (error) {
       setNote(`无法打开：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -235,8 +376,63 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
     }
   }
 
+  const navigateTo = async (target: string) => {
+    if (!rpc || busy || capturing) return
+    const url = browserAddressUrl(target)
+    if (!url) return
+    if (!current) {
+      await newTab(url)
+      return
+    }
+    setEditing(false)
+    setBusy(true)
+    try {
+      const tab = await rpc.call('browser.userNavigate', { tabId: current.id, to: { url } })
+      applyTab(tab)
+      setAddress(displayBrowserAddress(tab.url))
+      await shot(tab)
+    } catch (error) {
+      setNote(`导航失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitAddress = () => {
+    if (capturing) return
+    const url = browserAddressUrl(address)
+    if (!url) return
+    if (!current) {
+      void newTab(url)
+      return
+    }
+    if (url === current.url) void history('reload')
+    else void navigateTo(url)
+  }
+
+  async function history(step: 'back' | 'forward' | 'reload'): Promise<void> {
+    if (!rpc || !current || busy || capturing) return
+    setEditing(false)
+    setBusy(true)
+    try {
+      const tab = await rpc.call('browser.userNavigate', { tabId: current.id, to: { history: step } })
+      applyTab(tab)
+      setAddress(displayBrowserAddress(tab.url))
+      await shot(tab)
+    } catch (error) {
+      setNote(`导航失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const capture = async (mode: BrowserCaptureMode) => {
     if (!rpc || !current) return
+    const gate = browserAnnotationGate(current, { status, capturing: capturing !== null, busy })
+    if (!gate.allowed) {
+      setNote(browserAnnotationBlockText[gate.reason])
+      return
+    }
     const tabId = current.id
     const seq = ++captureSeq.current
     captureTab.current = tabId
@@ -281,7 +477,13 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
   // 只有拿到图片才把图片和备注一起塞进聊天输入框；截图失败时明确报错，不插入假的标注内容。
   const annotate = async () => {
     if (!rpc || !current) return
+    const gate = browserAnnotationGate(current, { status, capturing: capturing !== null, busy })
+    if (!gate.allowed) {
+      setNote(browserAnnotationBlockText[gate.reason])
+      return
+    }
     const tabId = current.id
+    const owner = useCore.getState().activeId
     const seq = ++captureSeq.current
     captureTab.current = tabId
     setCapturing('region')
@@ -299,7 +501,13 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         return
       }
       const file = await readAttachmentFile(rpc, context.image.id, '浏览器标注截图')
-      if (seq !== captureSeq.current) return
+      if (seq !== captureSeq.current || owner !== useCore.getState().activeId) return
+      if (batchMode) {
+        const noteText = context.note?.trim() ?? ''
+        setBatchAnnotations((current) => [...current, { id: crypto.randomUUID(), file, note: noteText }])
+        setNote(`已加入批量批注（共 ${batchAnnotations.length + 1} 条），点「发送全部」统一发给 Agent`)
+        return
+      }
       if (!insertImageIntoComposer(file)) {
         setNote('没有找到聊天输入框，无法插入标注截图')
         return
@@ -307,6 +515,27 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
       // 备注单独追加在图片之后；空备注不留下多余空行。
       const noteText = context.note?.trim()
       if (noteText) insertComposer(noteText)
+      const ownerChat = owner ? conversations.find((item) => item.id === owner) : undefined
+      if (owner && ownerChat?.taskId) {
+        const label = noteText?.slice(0, 160) || '检查本次标注截图'
+        if (rpc.features.includes('task-review-notes')) {
+          try {
+            await rpc.call('tasks.addReviewNote', { id: ownerChat.taskId, conversationId: owner, label })
+            setNote('已插入标注并加入任务复验清单')
+          } catch (error) {
+            setNote(`已插入标注，但复验清单保存失败：${error instanceof Error ? error.message : String(error)}`)
+          }
+          return
+        }
+        const saved = updateReviewNotes(owner, (notes) => [...notes, {
+          id: crypto.randomUUID(),
+          label,
+          createdAt: Date.now(),
+          verifiedBy: null
+        }])
+        setNote(saved ? '已插入标注并加入任务复验清单' : '已插入标注，复验清单保存失败')
+        return
+      }
       setNote(noteText ? '已把标注截图和备注插入输入框' : '已把标注截图插入输入框')
     } catch (error) {
       if (seq === captureSeq.current) {
@@ -317,6 +546,55 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         captureTab.current = null
         setCapturing(null)
       }
+    }
+  }
+
+  const sendBatchAnnotations = async () => {
+    if (!rpc || !batchAnnotations.length || batchSending) return
+    if (!document.querySelector<HTMLTextAreaElement>('textarea[aria-label="继续这个聊天"]')) {
+      setNote('没有找到聊天输入框，批量批注还未发送')
+      return
+    }
+    setBatchSending(true)
+    try {
+      const entries = [...batchAnnotations]
+      for (const entry of entries) {
+        insertImageIntoComposer(entry.file)
+        if (entry.note) insertComposer(entry.note)
+      }
+      const owner = useCore.getState().activeId
+      const ownerChat = owner ? conversations.find((item) => item.id === owner) : undefined
+      let reviewFailure: string | null = null
+      if (owner && ownerChat?.taskId) {
+        const labels = entries.map((entry) => entry.note.slice(0, 160) || '检查本次标注截图')
+        if (rpc.features.includes('task-review-batch')) {
+          try {
+            await rpc.call('tasks.addReviewNotes', { id: ownerChat.taskId, conversationId: owner, labels })
+          } catch (error) {
+            reviewFailure = error instanceof Error ? error.message : String(error)
+          }
+        } else if (rpc.features.includes('task-review-notes')) {
+          for (const label of labels) {
+            try {
+              await rpc.call('tasks.addReviewNote', { id: ownerChat.taskId, conversationId: owner, label })
+            } catch (error) {
+              reviewFailure = error instanceof Error ? error.message : String(error)
+              break
+            }
+          }
+        } else {
+          const saved = updateReviewNotes(owner, (notes) => [...notes, ...labels.map((label) => ({
+            id: crypto.randomUUID(), label, createdAt: Date.now(), verifiedBy: null
+          }))])
+          if (!saved) reviewFailure = '本地保存失败'
+        }
+      }
+      setBatchAnnotations([])
+      setNote(reviewFailure
+        ? `已把 ${entries.length} 条批量批注插入输入框，但复验清单保存失败：${reviewFailure}`
+        : `已把 ${entries.length} 条批量批注插入输入框${ownerChat?.taskId ? '并加入复验清单' : ''}`)
+    } finally {
+      setBatchSending(false)
     }
   }
 
@@ -411,17 +689,77 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
     }
   }
 
-  const go = async (to: { url: string } | { history: 'back' | 'forward' | 'reload' }) => {
+  const toggleBookmark = async () => {
+    if (!current || !canBookmark) return
+    try {
+      if (bookmarkForCurrent) await bookmarks.remove(bookmarkForCurrent.id)
+      else await bookmarks.add(current.url, current.title.slice(0, 500))
+    } catch (error) {
+      setNote(`收藏失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const chooseViewport = async (key: string) => {
+    if (!rpc || !current || busy) return
+    const viewport = viewportFromKey(key)
+    if (viewport === undefined) return
+    try {
+      applyTab(await rpc.call('browser.userViewport', { tabId: current.id, viewport }))
+    } catch (error) {
+      setNote(`设置页面尺寸失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const openDevtools = async () => {
     if (!rpc || !current) return
+    try {
+      await rpc.call('browser.devtools', { tabId: current.id })
+    } catch (error) {
+      setNote(`打开开发者工具失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const setUserControl = async (take: boolean) => {
+    if (!rpc || !current || busy) return
     setBusy(true)
     try {
-      await rpc.call('browser.navigate', { conversationId, tabId: current.id, to })
-      await shot({ ...current, url: 'url' in to ? to.url : current.url })
+      await rpc.call(take ? 'browser.takeControl' : 'browser.handBack', { tabId: current.id })
+      applyTab({ ...current, userDriving: take })
     } catch (error) {
-      setNote(`导航失败：${error instanceof Error ? error.message : String(error)}`)
+      setNote(`${take ? '接管' : '交还'}失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setBusy(false)
     }
+  }
+
+  const shareCurrent = async (conversationId: string) => {
+    if (!rpc || !current) return
+    try {
+      applyTab(
+        await rpc.call('browser.shareTab', {
+          tabId: current.id,
+          conversationId: conversationId || null
+        })
+      )
+    } catch (error) {
+      setNote(`共享标签失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const openHistoryUrl = (url: string) => {
+    void newTab(url)
+    setAux(null)
+  }
+
+  const chooseSuggestion = (url: string) => {
+    setSuggestIndex(-1)
+    setEditing(false)
+    void navigateTo(url)
+  }
+
+  const toggleAux = (next: Exclude<BrowserAux, null>) => {
+    setAux((current) => (current === next ? null : next))
+    if (next === 'network') setNetView('traffic')
   }
 
   const network = consoleData?.network ?? []
@@ -437,41 +775,159 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
   return (
     <div className="real-browser">
       <div className="browser-bar">
-        <button type="button" className="icon-btn tiny" title="后退" aria-label="后退" onClick={() => void go({ history: 'back' })}>
+        <button type="button" className="icon-btn tiny" title="后退" aria-label="后退" disabled={!current || busy || capturing !== null} onClick={() => void history('back')}>
           ‹
         </button>
-        <button type="button" className="icon-btn tiny" title="前进" aria-label="前进" onClick={() => void go({ history: 'forward' })}>
+        <button type="button" className="icon-btn tiny" title="前进" aria-label="前进" disabled={!current || busy || capturing !== null} onClick={() => void history('forward')}>
           ›
         </button>
-        <button type="button" className="icon-btn tiny" title="刷新" aria-label="刷新" onClick={() => void go({ history: 'reload' })}>
+        <button type="button" className="icon-btn tiny" title="刷新" aria-label="刷新" disabled={!current || busy || capturing !== null} onClick={() => void history('reload')}>
           <Icon name="refresh" size={12} />
         </button>
-        <input
-          className="real-input"
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') void open()
+        <form
+          className="browser-address"
+          onSubmit={(event) => {
+            event.preventDefault()
+            submitAddress()
           }}
-          placeholder="输入网址，Enter 打开"
-          aria-label="网址"
-        />
-        <button type="button" className="btn small" disabled={busy} onClick={() => void open()}>
-          打开
-        </button>
-        <button type="button" className="icon-btn tiny" title="关闭标签" aria-label="关闭标签" disabled={!current || busy} onClick={() => void closeCurrent()}>
-          ×
-        </button>
+        >
+          <input
+            ref={addressRef}
+            className="real-input"
+            value={address}
+            onChange={(event) => {
+              setAddress(event.target.value)
+              setSuggestIndex(-1)
+            }}
+            onFocus={(event) => {
+              setEditing(true)
+              setSuggestIndex(-1)
+              event.currentTarget.select()
+            }}
+            onBlur={() =>
+              requestAnimationFrame(() => {
+                if (document.activeElement !== addressRef.current) setEditing(false)
+              })
+            }
+            onKeyDown={(event) => {
+              if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && suggestionItems.length) {
+                event.preventDefault()
+                setSuggestIndex((current) => {
+                  const step = event.key === 'ArrowDown' ? 1 : -1
+                  return Math.max(0, Math.min(suggestionItems.length - 1, current + step))
+                })
+                return
+              }
+              if (event.key === 'Enter' && suggestIndex >= 0) {
+                const chosen = suggestionItems[suggestIndex]
+                if (chosen) {
+                  event.preventDefault()
+                  chooseSuggestion(chosen.url)
+                  return
+                }
+              }
+              if (event.key !== 'Escape') return
+              event.preventDefault()
+              setEditing(false)
+              setSuggestIndex(-1)
+              setAddress(displayBrowserAddress(current?.url))
+              event.currentTarget.blur()
+            }}
+            placeholder={current ? '输入网址，Enter 在当前标签打开' : '输入网址，Enter 打开你自己的标签'}
+            aria-label="网址"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          {bookmarks.supported ? (
+            <button
+              type="button"
+              className="browser-star"
+              aria-label={bookmarkForCurrent ? '取消收藏当前页' : '收藏当前页'}
+              aria-pressed={bookmarkForCurrent !== null}
+              title={bookmarkForCurrent ? '取消收藏' : '收藏当前页'}
+              disabled={!canBookmark}
+              onClick={() => void toggleBookmark()}
+            >
+              {bookmarkForCurrent ? '★' : '☆'}
+            </button>
+          ) : null}
+          <button type="submit" className="btn small" disabled={busy || capturing !== null || !address.trim()}>
+            打开
+          </button>
+        </form>
       </div>
 
+      {suggestionItems.length ? (
+        <div className="browser-suggestions" role="listbox" aria-label="历史建议">
+          {suggestionItems.map((entry, index) => (
+            <button
+              key={`${entry.conversationId ?? ''}\u0000${entry.url}`}
+              type="button"
+              role="option"
+              aria-selected={index === suggestIndex}
+              className="browser-suggestion"
+              title={entry.url}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => chooseSuggestion(entry.url)}
+            >
+              <span className="browser-suggestion-title">{entry.title || entry.url}</span>
+              <span className="browser-suggestion-url">{entry.url}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {batchAnnotations.length > 0 ? (
+        <div className="browser-batch" role="region" aria-label="批量批注">
+          <span className="browser-batch-title">批量批注（{batchAnnotations.length}）</span>
+          <div className="browser-batch-list">
+            {batchAnnotations.map((entry, index) => (
+              <span className="browser-batch-item" key={entry.id} title={entry.note || '标注截图'}>
+                {index + 1}. {entry.note || '标注截图'}
+                <button
+                  type="button"
+                  aria-label={`移除第 ${index + 1} 条批量批注`}
+                  onClick={() => setBatchAnnotations((current) => current.filter((each) => each.id !== entry.id))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <button type="button" className="btn small primary" disabled={batchSending} onClick={() => void sendBatchAnnotations()}>
+            {batchSending ? '发送中…' : `发送全部（${batchAnnotations.length}）`}
+          </button>
+          <button type="button" className="btn small ghost" disabled={batchSending} onClick={() => setBatchAnnotations([])}>
+            清空
+          </button>
+        </div>
+      ) : null}
       <div className="browser-actions">
-        <button type="button" className="btn small" disabled={!current || capturing !== null} onClick={() => void capture('element')}>
+        <button
+          type="button"
+          className="btn small"
+          disabled={!annotationGate.allowed}
+          title={annotationGate.allowed ? undefined : browserAnnotationBlockText[annotationGate.reason]}
+          onClick={() => void capture('element')}
+        >
           {capturing === 'element' ? '点选…' : '取元素'}
         </button>
-        <button type="button" className="btn small" disabled={!current || capturing !== null} onClick={() => void capture('selection')}>
+        <button
+          type="button"
+          className="btn small"
+          disabled={!annotationGate.allowed}
+          title={annotationGate.allowed ? undefined : browserAnnotationBlockText[annotationGate.reason]}
+          onClick={() => void capture('selection')}
+        >
           取选区
         </button>
-        <button type="button" className="btn small" disabled={!current || capturing !== null} onClick={() => void capture('page')}>
+        <button
+          type="button"
+          className="btn small"
+          disabled={!annotationGate.allowed}
+          title={annotationGate.allowed ? undefined : browserAnnotationBlockText[annotationGate.reason]}
+          onClick={() => void capture('page')}
+        >
           取页面
         </button>
         <button
@@ -484,6 +940,16 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         >
           {capturing === 'region' ? '标注中…' : '标注'}
         </button>
+        <button
+          type="button"
+          className="btn small browser-annotate-toggle"
+          disabled={batchMode ? false : !annotationGate.allowed}
+          title="Design Mode：每次标注先收集到下方列表，最后一次性发送给 Agent"
+          aria-pressed={batchMode}
+          onClick={() => setBatchMode((current) => !current)}
+        >
+          {batchMode ? `批量批注 · 开${batchAnnotations.length ? ` (${batchAnnotations.length})` : ''}` : 'Design Mode'}
+        </button>
         {capturing ? (
           <button type="button" className="btn small" onClick={() => void cancelCapture()}>
             取消选择
@@ -491,15 +957,101 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         ) : null}
         <button
           type="button"
-          className="btn small browser-net-toggle"
+          className="btn small browser-aux-toggle browser-net-toggle"
           aria-pressed={netOpen}
-          onClick={() => {
-            setNetOpen(!netOpen)
-            setNetView('traffic')
-          }}
+          onClick={() => toggleAux('network')}
         >
           网络
         </button>
+        {downloads.supported ? (
+          <button
+            type="button"
+            className="btn small browser-aux-toggle"
+            aria-pressed={aux === 'downloads'}
+            onClick={() => toggleAux('downloads')}
+          >
+            下载{activeDownloads ? ` · ${activeDownloads}` : ''}
+          </button>
+        ) : null}
+        {bookmarks.supported ? (
+          <button
+            type="button"
+            className="btn small browser-aux-toggle"
+            aria-pressed={aux === 'bookmarks'}
+            onClick={() => toggleAux('bookmarks')}
+          >
+            收藏
+          </button>
+        ) : null}
+        {rpc?.features.includes('browser-history') ? (
+          <button
+            type="button"
+            className="btn small browser-aux-toggle"
+            aria-pressed={aux === 'history'}
+            onClick={() => toggleAux('history')}
+          >
+            历史
+          </button>
+        ) : null}
+        {current ? (
+          <select
+            className="browser-viewport-select"
+            aria-label="页面尺寸"
+            value={viewportKey(current.viewport)}
+            disabled={busy || capturing !== null}
+            onChange={(event) => void chooseViewport(event.target.value)}
+          >
+            {BROWSER_VIEWPORTS.map((preset) => (
+              <option key={preset.id} value={viewportKey(preset.viewport)}>
+                {preset.label}
+              </option>
+            ))}
+            {current.viewport &&
+            !BROWSER_VIEWPORTS.some((preset) => viewportKey(preset.viewport) === viewportKey(current.viewport)) ? (
+              <option value={viewportKey(current.viewport)}>
+                自定义 {current.viewport.width}×{current.viewport.height}
+              </option>
+            ) : null}
+          </select>
+        ) : null}
+        {collaborationSupported && current ? (
+          <>
+            <button
+              type="button"
+              className="btn small"
+              aria-pressed={current.debugging === true}
+              disabled={current.agentActing}
+              title="打开或聚焦页面的开发者工具"
+              onClick={() => void openDevtools()}
+            >
+              DevTools
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={() => void setUserControl(!current.userDriving)}
+            >
+              {current.userDriving ? '交还 Agent' : '接管'}
+            </button>
+            {current.userOwned ? (
+              <select
+                className="browser-share-select"
+                aria-label="共享标签给会话"
+                value={current.conversationId ?? ''}
+                disabled={busy}
+                onChange={(event) => void shareCurrent(event.target.value)}
+              >
+                <option value="">自己使用</option>
+                {conversations.map((conversation) => (
+                  <option key={conversation.id} value={conversation.id}>
+                    共享给 {conversation.title || '未命名会话'}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {ownership !== 'idle' ? (
@@ -508,23 +1060,50 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
         </div>
       ) : null}
 
-      {tabs.length ? (
-        <div className="browser-tabs" role="tablist" aria-label="浏览器标签页">
-          {tabs.map((tab) => (
-            <button
+      <div className={`browser-tabs${tabs.length ? '' : ' is-empty'}`} role="tablist" aria-label="浏览器标签页">
+        {tabs.map((tab) => {
+          const owner = browserTabOwner(tab, conversations)
+          return (
+            <div
               key={tab.id}
-              type="button"
-              role="tab"
-              className="browser-tab"
-              aria-selected={tab.id === current?.id}
-              title={tab.url}
-              onClick={() => setCurrentId(tab.id)}
+              className="browser-tab-shell"
+              data-active={tab.id === current?.id || undefined}
+              data-loading={tab.loading || undefined}
             >
-              {tab.title || tab.url || '新标签页'}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              <button
+                type="button"
+                role="tab"
+                className="browser-tab"
+                disabled={capturing !== null}
+                aria-selected={tab.id === current?.id}
+                title={`${owner.title} · ${tab.url}`}
+                onClick={() => {
+                  setEditing(false)
+                  selectTab(tab.id)
+                }}
+              >
+                {tab.loading ? <span className="browser-tab-loading" aria-hidden="true" /> : null}
+                <span className="browser-tab-name">{browserTabLabel(tab)}</span>
+                <span className="browser-tab-owner">{owner.short}</span>
+                {focusedTab === tab.id ? <span className="browser-tab-focused" title="页面已获得焦点" /> : null}
+              </button>
+              <button
+                type="button"
+                className="browser-tab-close"
+                aria-label={`关闭 ${browserTabLabel(tab)}`}
+                title="关闭标签"
+                disabled={closing !== null || capturing !== null}
+                onClick={() => void closeTab(tab)}
+              >
+                ×
+              </button>
+            </div>
+          )
+        })}
+        <button type="button" className="browser-tab-add" title="新标签页（我的）" aria-label="新标签页" disabled={busy || capturing !== null} onClick={() => void newTab()}>
+          +
+        </button>
+      </div>
 
       {netOpen ? (
         <section className="browser-net" aria-label="网络调试">
@@ -540,7 +1119,7 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
             <button type="button" className="icon-btn tiny" title="刷新记录" aria-label="刷新记录" onClick={() => void refreshDiagnostics()}>
               <Icon name="refresh" size={12} />
             </button>
-            <button type="button" className="icon-btn tiny" title="收起网络调试" aria-label="收起网络调试" onClick={() => setNetOpen(false)}>
+            <button type="button" className="icon-btn tiny" title="收起网络调试" aria-label="收起网络调试" onClick={() => setAux(null)}>
               ×
             </button>
           </div>
@@ -669,6 +1248,50 @@ export function BrowserPanel({ conversationId }: { conversationId: string }) {
               </section>
             </div>
           )}
+        </section>
+      ) : null}
+
+      {aux === 'downloads' ? (
+        <section className="browser-drawer" aria-label="下载">
+          <div className="browser-drawer-head">
+            <strong>下载</strong>
+            <button type="button" className="icon-btn tiny" aria-label="收起下载" onClick={() => setAux(null)}>
+              ×
+            </button>
+          </div>
+          <BrowserDownloadsPanel downloads={downloads.downloads} onError={setNote} />
+        </section>
+      ) : null}
+
+      {aux === 'bookmarks' ? (
+        <section className="browser-drawer" aria-label="收藏">
+          <div className="browser-drawer-head">
+            <strong>收藏</strong>
+            <button type="button" className="icon-btn tiny" aria-label="收起收藏" onClick={() => setAux(null)}>
+              ×
+            </button>
+          </div>
+          <BrowserBookmarksPanel
+            bookmarks={bookmarks.bookmarks}
+            onOpen={openHistoryUrl}
+            onDelete={(id) => {
+              void bookmarks.remove(id).catch((error: unknown) =>
+                setNote(`删除收藏失败：${error instanceof Error ? error.message : String(error)}`)
+              )
+            }}
+          />
+        </section>
+      ) : null}
+
+      {aux === 'history' ? (
+        <section className="browser-drawer" aria-label="浏览历史">
+          <div className="browser-drawer-head">
+            <strong>历史</strong>
+            <button type="button" className="icon-btn tiny" aria-label="收起历史" onClick={() => setAux(null)}>
+              ×
+            </button>
+          </div>
+          <BrowserHistoryPanel onOpen={openHistoryUrl} onError={setNote} />
         </section>
       ) : null}
 

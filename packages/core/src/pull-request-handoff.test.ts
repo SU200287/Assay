@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Task, type PullRequestComment, type PullRequestLink, type PullRequestStatus } from '@antumi/protocol'
 import { GitHubClient } from './github-client'
-import { actionsRun, checksPrompt, failedJob, gitlabJob, reviewsPrompt } from './pull-request-handoff'
+import { actionsRun, automaticFeedback, checksPrompt, failedJob, gitlabJob, reviewsPrompt } from './pull-request-handoff'
 import { PullRequestService, type PullRequestChat } from './pull-request-service'
 import { PullRequestStore } from './pull-request-store'
 import { TaskStore } from './task-store'
@@ -56,6 +56,23 @@ describe('checksPrompt', () => {
     expect(actionsRun('https://github.com/o/r/actions/runs/99/job/1')).toBe('99')
     expect(actionsRun('https://ci.example.com/build/99')).toBeNull()
     expect(actionsRun(null)).toBeNull()
+  })
+})
+
+describe('automaticFeedback', () => {
+  it('selects changes-requested reviews and unresolved diff comments only', () => {
+    const feedback = automaticFeedback({
+      reviews: [
+        { id: 'review:ok', author: 'a', state: 'approved', body: '', submittedAt: 1 },
+        { id: 'review:change', author: 'b', state: 'changes_requested', body: 'fix', submittedAt: 2 }
+      ],
+      comments: [
+        { id: 'diff:open', author: 'c', path: 'a.ts', line: 1, body: 'typo', url: 'u', resolved: null, createdAt: 3 },
+        { id: 'diff:done', author: 'c', path: 'a.ts', line: 2, body: 'ok', url: 'u', resolved: true, createdAt: 4 },
+        { id: 'issue:talk', author: 'd', path: null, line: null, body: 'hi', url: 'u', resolved: null, createdAt: 5 }
+      ]
+    })
+    expect(feedback.map((item) => item.id)).toEqual(['review:change', 'diff:open'])
   })
 })
 

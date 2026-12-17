@@ -2,7 +2,7 @@ import { useShortcutHint } from '../keyboard-shortcuts'
 import { localized, t, tr } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { checkDiscussionAction, checkDiscussionMention, checkEditDiscussionProjects, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ReviewStep, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
+import { checkDiscussionAction, checkDiscussionMention, checkEditDiscussionProjects, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, discussionSpec, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ReviewStep, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
 import { openDiscussionDraft, openDiscussionDraftWith, openOverview, perform, selectDiscussion, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionProjectsSupported, useDiscussionTopicsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, newDiscussionTopic, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, mentionedMembers, postToDiscussion, renameDiscussion, useDiscussionPosts } from '../discussions'
 import { agentLabel, messageTime, reasonText } from '../labels'
@@ -67,11 +67,31 @@ const KIND_LABEL: Partial<Record<DiscussionPost['kind'], string>> = localized(()
 // What a summary sums up: the topic it closes, and in how many of that topic's rounds.
 type Topic = { text: string; rounds: number }
 
-// The summary as a task's details, for the conclusion to be carried out.
+// The summary as a structured spec, for the conclusion to be carried out.
 async function taskFromSummary(discussion: Discussion, topic: string, summary: DiscussionPost): Promise<void> {
-  const details = [t('DiscussionView.conclusionsFromGroupChat', { value1: discussion.title }), '', t('DiscussionView.discussionTopic'), topic, '', summary.text].join('\n').slice(0, MAX_DETAILS_LENGTH)
+  const details = discussionSpec(discussion, topic, summary.text).slice(0, MAX_DETAILS_LENGTH)
   const task = await perform((rpc) => rpc.call('tasks.create', { title: discussion.title, details, repos: discussion.projectPaths }))
   if (task) selectTask(task.id)
+}
+
+// Hand the spec to the most recently updated active development squad; the user can change squad
+// or launch options on the task page before starting.
+async function teamFromSummary(discussion: Discussion, topic: string, summary: DiscussionPost): Promise<void> {
+  const squads = Object.values(useCore.getState().squads).filter((squad) => squad.archivedAt === null).sort((a, b) => b.updatedAt - a.updatedAt)
+  const squad = squads[0]
+  if (!squad) {
+    await taskFromSummary(discussion, topic, summary)
+    return
+  }
+  const details = discussionSpec(discussion, topic, summary.text).slice(0, MAX_DETAILS_LENGTH)
+  const task = await perform((rpc) => rpc.call('tasks.create', { title: discussion.title, details, repos: discussion.projectPaths, squadId: squad.id }))
+  if (task) selectTask(task.id)
+}
+
+function TeamTaskButton({ discussion, topic, summary }: { discussion: Discussion; topic: string; summary: DiscussionPost }) {
+  const hasTeam = useCore((state) => Object.values(state.squads).some((squad) => squad.archivedAt === null))
+  if (!hasTeam) return null
+  return <button type="button" className="link-button" onClick={() => void teamFromSummary(discussion, topic, summary)}>{t('DiscussionView.createTaskForTeam')}</button>
 }
 
 // A member's answer to the user as a task's details: what was asked, and what it answered. Named
@@ -240,6 +260,7 @@ function Post({ post, discussion, topic, question }: { post: DiscussionPost; dis
               <span className="discussion-summary-actions">
                 <DraftFromThis discussion={discussion} text={post.text} />
                 <button type="button" className="link-button" onClick={() => void taskFromSummary(discussion, topic.text, post)}>{t('DiscussionView.createTaskFromConclusions')}</button>
+                <TeamTaskButton discussion={discussion} topic={topic.text} summary={post} />
               </span>
             </div>
           </div>
@@ -295,6 +316,7 @@ function FinalDraft({ post, discussion, member, topic }: { post: DiscussionPost;
           <div className="discussion-summary-foot">
             <button type="button" className="link-button" onClick={() => openDiscussionDraftWith(discussion, t('DiscussionView.discussThisDraftTopic', { text: post.text }), 'roundtable')}>{t('DiscussionView.discussThisDraft')}</button>
             <button type="button" className="link-button" onClick={() => void taskFromSummary(discussion, topic.text, post)}>{t('DiscussionView.createTaskFromDraft')}</button>
+            <TeamTaskButton discussion={discussion} topic={topic.text} summary={post} />
           </div>
         </div>
         <PostActions text={post.text} />

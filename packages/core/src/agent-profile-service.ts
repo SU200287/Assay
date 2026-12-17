@@ -441,6 +441,44 @@ export class AgentProfileService {
     })
   }
 
+  // 串行操作内封住回传后才允许同轮强停跳过重复取消。换轮或释放锁后立即失效。
+  private cancellingParent: { id: string; current: () => boolean } | null = null
+
+  parentInterruptInProgress(id: string): boolean {
+    return this.cancellingParent?.id === id && this.cancellingParent.current()
+  }
+
+  /** 仅供有回合标识的中断使用。先封住旧委派的回传，再发父中断，子任务并行收尾。 */
+  async interruptParent(id: string, current: () => boolean, interrupt: () => Promise<void>): Promise<void> {
+    await this.serially(async () => {
+      if (!current()) return
+      const calls = this.store.calls(id).filter((call) => agentCallOpen(call) || !call.delivered)
+      for (const call of calls) {
+        if (!call.delivered) this.patch(call.id, { delivered: true })
+      }
+      // 只处理进入本次操作时的快照，防止慢子任务把下一轮的新委派也取消。
+      const parent = interrupt()
+      const children = calls.filter(agentCallOpen).map(async (call) => {
+        try {
+          await this.stopChild(call)
+          await this.end(call.id, { state: 'cancelled', delivered: true })
+        } catch (error) {
+          // 保持未停止的委派可见、可重试，绝不把失败记为已取消。
+          throw new Error(call.profile.name + ' 停止失败：' + (error instanceof Error ? error.message : String(error)))
+        }
+      })
+      this.cancellingParent = { id, current }
+      try {
+        const results = await Promise.allSettled([parent, ...children])
+        for (const result of results) {
+          if (result.status === 'rejected') throw result.reason
+        }
+      } finally {
+        this.cancellingParent = null
+      }
+    })
+  }
+
   async cancelForParent(id: string, stillCurrent?: () => boolean): Promise<void> {
     await this.serially(async () => {
       if (stillCurrent?.() === false) return

@@ -40,11 +40,14 @@ const Stored = z.object({
   mergeEnabled: z.boolean(),
   mergeMethod: PullRequestMergeMethod,
   handoffChecks: z.boolean(),
+  handoffReviews: z.boolean().default(false),
+  handoffConflicts: z.boolean().default(false),
   updatedAt: z.number(),
   // The head an automatic merge was last tried for, so a failed attempt is not repeated on every
   // poll. A changed switch or method clears it.
   lastMergeHeadSha: z.string().nullable(),
-  // The failed checks last handed back, so they are not sent again while the same head fails.
+  // The failed checks or review feedback last handed back, so they are not sent again while the
+  // same set is still waiting.
   lastHandoffKey: z.string().nullable()
 })
 export type PullRequestAutomationSettings = z.infer<typeof Stored>
@@ -53,12 +56,16 @@ export type PullRequestAutomationPatch = {
   mergeEnabled?: boolean
   mergeMethod?: PullRequestMergeMethod
   handoffChecks?: boolean
+  handoffReviews?: boolean
+  handoffConflicts?: boolean
 }
 
 const defaults = (): PullRequestAutomationSettings => ({
   mergeEnabled: false,
   mergeMethod: DEFAULT_METHOD,
   handoffChecks: false,
+  handoffReviews: false,
+  handoffConflicts: false,
   updatedAt: 0,
   lastMergeHeadSha: null,
   lastHandoffKey: null
@@ -95,6 +102,8 @@ export class PullRequestAutomationStore {
       mergeEnabled: stored.mergeEnabled,
       mergeMethod: stored.mergeMethod,
       handoffChecks: stored.handoffChecks,
+      handoffReviews: stored.handoffReviews,
+      handoffConflicts: stored.handoffConflicts,
       updatedAt: stored.updatedAt,
       activity: this.events(taskId, repoPath)
     }
@@ -106,6 +115,8 @@ export class PullRequestAutomationStore {
       mergeEnabled: patch.mergeEnabled ?? before.mergeEnabled,
       mergeMethod: patch.mergeMethod ?? before.mergeMethod,
       handoffChecks: patch.handoffChecks ?? before.handoffChecks,
+      handoffReviews: patch.handoffReviews ?? before.handoffReviews,
+      handoffConflicts: patch.handoffConflicts ?? before.handoffConflicts,
       updatedAt: this.now(),
       lastMergeHeadSha: before.lastMergeHeadSha,
       lastHandoffKey: before.lastHandoffKey
@@ -114,6 +125,11 @@ export class PullRequestAutomationStore {
     if ((patch.mergeEnabled !== undefined && patch.mergeEnabled !== before.mergeEnabled) ||
       (patch.mergeMethod !== undefined && patch.mergeMethod !== before.mergeMethod)) {
       next.lastMergeHeadSha = null
+    }
+    // Turning review or conflict handoff on/off is a new instruction for what is currently waiting.
+    if ((patch.handoffReviews !== undefined && patch.handoffReviews !== before.handoffReviews) ||
+      (patch.handoffConflicts !== undefined && patch.handoffConflicts !== before.handoffConflicts)) {
+      next.lastHandoffKey = null
     }
     this.write(taskId, repoPath, next)
     return this.state(taskId, repoPath)

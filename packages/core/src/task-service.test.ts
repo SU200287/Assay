@@ -164,6 +164,21 @@ describe('TaskService', () => {
     return repo
   }
 
+  it('persists review notes and blocks acceptance until they are verified', async () => {
+    const task = service.create({ title: 'Review gate', agent: 'claude' })
+    const note = service.addReviewNote(task.id, 'conversation-1', '首页按钮错位')
+    expect(service.reviewNotes(task.id)).toEqual([note])
+    expect(await service.qualityBlocker(task.id)).toContain('1 条页面批注未复验')
+    expect(service.setReviewNoteVerified(task.id, note.id, 'evidence-1')).toMatchObject({ verifiedBy: 'evidence-1' })
+    expect(await service.qualityBlocker(task.id)).toBeNull()
+    service.setReviewNoteVerified(task.id, note.id, null)
+    expect(await service.qualityBlocker(task.id)).toContain('1 条页面批注未复验')
+    expect(() => service.setReviewNoteVerified(task.id, 'missing-note', 'evidence-1')).toThrow('页面批注不存在')
+    const batch = service.addReviewNotes(task.id, 'conversation-1', ['批量一', '批量二'])
+    expect(batch.map((entry) => entry.label)).toEqual(['批量一', '批量二'])
+    expect(service.reviewNotes(task.id)).toHaveLength(3)
+  })
+
   it('keeps the provider and model selected when a task is created', () => {
     const modelProvider = '00000000-0000-4000-8000-000000000123'
     const task = service.create({ title: 'Provider task', agent: 'claude', launch: { modelProvider, model: 'gateway-model', effort: 'high' } })

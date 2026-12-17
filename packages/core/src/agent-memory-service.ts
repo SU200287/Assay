@@ -109,6 +109,12 @@ export class AgentMemoryService {
     return { profileId, project, defaultScope, epoch: this.store.settings(profileId).epoch }
   }
 
+  // 项目共享记忆按同一仓库主工作区注入；即使当前会话没有 Agent Profile 也能解析项目。
+  async projectOf(conversationId: string): Promise<string | null> {
+    const conversation = this.deps.chats.get(conversationId)
+    return (await this.place(conversation)).project
+  }
+
   // What an agent starting there is given: the entries in use that apply everywhere, then its project's.
   inUse(memory: Pick<ConversationMemory, 'profileId' | 'project'>): AgentMemory[] {
     const active = this.store.list(memory.profileId).filter((each) => each.status === 'active')

@@ -26,6 +26,22 @@ export const FileRead = z.discriminatedUnion('kind', [
 ])
 export type FileRead = z.infer<typeof FileRead>
 
+// Audio/video a browser can play, base64 for the panel's media element. Kept out of FilePreview
+// so an older client never receives a variant it cannot parse.
+export const FileMedia = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('media'),
+    mime: z.string(),
+    data: z.string(),
+    size: z.number().int().nonnegative()
+  }),
+  z.object({
+    kind: z.literal('unavailable'),
+    reason: z.enum(['not-found', 'unsupported', 'too-large', 'unreadable'])
+  })
+])
+export type FileMedia = z.infer<typeof FileMedia>
+
 // A cheap check for an open tab: the panel polls this instead of re-reading its contents.
 export const FileStat = z.object({
   kind: z.enum(['file', 'directory', 'missing', 'other']),

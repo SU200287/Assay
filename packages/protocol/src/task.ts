@@ -470,3 +470,15 @@ export const TurnEvidence = z.object({
 })
 export type TurnEvidence = z.infer<typeof TurnEvidence>
 
+// 页面标注后的任务复验清单项：由浏览器标注写入，在对应回合证据上勾选核对；未复验会阻止任务验收。
+export const TaskReviewNote = z.object({
+  id: z.string(),
+  taskId: z.string(),
+  conversationId: z.string(),
+  label: z.string().max(500),
+  createdAt: z.number(),
+  // 最近一次核对通过时的证据 id；null 表示尚未复验。
+  verifiedBy: z.string().nullable()
+})
+export type TaskReviewNote = z.infer<typeof TaskReviewNote>
+

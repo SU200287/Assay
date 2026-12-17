@@ -340,6 +340,51 @@ describe('ClaudeStream state', () => {
     expect(stateOf(driver)?.context).toBeNull()
   })
 
+  it('empties the context ring after /clear once that turn ends', () => {
+    const driver = replay([
+      { dir: 'out', at: 1, ref: 'clear-1', frame: { type: 'user', message: { role: 'user', content: '/clear' } } },
+      { dir: 'in', at: 2, frame: { type: 'system', subtype: 'init', model: 'claude-test' } },
+      { dir: 'in', at: 3, frame: { type: 'assistant', message: { id: 'old', model: 'claude-test', content: [{ type: 'text', text: 'cleared' }], usage: { input_tokens: 162_000, output_tokens: 5 } } } }
+    ])
+    // 清空这一轮的请求读的还是旧上下文：回合进行中仍显示，结束时必须作废。
+    expect(stateOf(driver)?.context?.used).toBe(162_000)
+    driver.apply({ dir: 'in', at: 4, frame: { type: 'result', subtype: 'success', usage: { input_tokens: 162_000, output_tokens: 5 } } })
+    expect(stateOf(driver)).toMatchObject({ context: null, contextCleared: true })
+    // 下一条消息的读数重新点亮刻度。
+    driver.apply({ dir: 'out', at: 5, ref: 'next', frame: { type: 'user', message: { role: 'user', content: 'hello' } } })
+    driver.apply({ dir: 'in', at: 6, frame: { type: 'assistant', message: { id: 'new', model: 'claude-test', content: [{ type: 'text', text: 'hi' }], usage: { input_tokens: 120, output_tokens: 3 } } } })
+    expect(stateOf(driver)).toMatchObject({ context: { used: 120, window: null }, contextCleared: false })
+  })
+
+  it('freezes streamed thinking once the user stops the turn', () => {
+    const driver = replay([
+      { dir: 'out', at: 1, ref: 'ask', frame: { type: 'user', message: { role: 'user', content: 'look' } } },
+      { dir: 'in', at: 2, frame: { type: 'system', subtype: 'init', model: 'claude-test' } },
+      { dir: 'in', at: 3, frame: { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } } },
+      { dir: 'in', at: 4, frame: { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } } },
+      { dir: 'in', at: 5, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'first' } } } }
+    ])
+    expect(ofKind(driver.items.list(), 'reasoning')[0]?.text).toBe('first')
+    // 停止写入之后，CLI 取消途中的增量不能再追加到思考里。
+    driver.apply({ dir: 'out', at: 6, frame: { type: 'control_request', request_id: 'antumi-interrupt-1', request: { subtype: 'interrupt' } } })
+    driver.apply({ dir: 'in', at: 7, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: ' after stop' } } } })
+    expect(ofKind(driver.items.list(), 'reasoning')[0]?.text).toBe('first')
+  })
+
+  it('settles a streamed thought when an interrupted turn ends', () => {
+    const driver = replay([
+      { dir: 'out', at: 1, ref: 'ask', frame: { type: 'user', message: { role: 'user', content: 'look' } } },
+      { dir: 'in', at: 2, frame: { type: 'system', subtype: 'init', model: 'claude-test' } },
+      { dir: 'in', at: 3, frame: { type: 'stream_event', event: { type: 'message_start', message: { id: 'm1' } } } },
+      { dir: 'in', at: 4, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'still thinking' } } } },
+      { dir: 'out', at: 5, frame: { type: 'control_request', request_id: 'antumi-interrupt-1', request: { subtype: 'interrupt' } } }
+    ])
+    expect(ofKind(driver.items.list(), 'reasoning')).toMatchObject([{ text: 'still thinking', streaming: true }])
+    driver.apply({ dir: 'in', at: 6, frame: { type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_tools' } })
+    expect(ofKind(driver.items.list(), 'reasoning')).toMatchObject([{ text: 'still thinking', streaming: false }])
+    expect(driver.activity()).toBe('idle')
+  })
+
   it('empties the context ring to what a compaction left', () => {
     const boundary = (metadata: object) => ({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'manual', pre_tokens: 180_000, ...metadata } })
     const compacted = (metadata: object): ChatRecord => ({ dir: 'in', at: 9e12, frame: boundary(metadata) })
@@ -522,9 +567,14 @@ describe('ClaudeStream slash commands', () => {
   it('offers the commands initialize lists, a line of each, and none of the CLI plumbing', () => {
     const commands = stateOf(replay([init, answer([{ name: 'compact', description: 'Free up context', argumentHint: '' }, skill, { name: '__remote-workflow', description: '' }])]))?.commands
     expect(commands).toEqual([
-      { name: 'compact', description: 'Free up context', argumentHint: null },
+      { name: 'compact', description: '通过总结当前对话腾出上下文，可附带自定义总结要求', argumentHint: null },
       { name: 'review-pr', description: 'Review a pull request.', argumentHint: '<pr#>' }
     ])
+  })
+
+  it('keeps a description the user already wrote in Chinese', () => {
+    const commands = stateOf(replay([init, answer([{ name: 'brainstorming', description: '先想清楚需求再动手' }])]))?.commands
+    expect(commands).toEqual([{ name: 'brainstorming', description: '先想清楚需求再动手', argumentHint: null }])
   })
 
   it('logs the commands it offers, so a replayed stage offers the same', () => {
@@ -543,9 +593,9 @@ describe('ClaudeStream slash commands', () => {
   })
 
   it('follows the commands as the CLI reports them change', () => {
-    const changed: ChatRecord = { dir: 'in', at: 3, frame: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'init', description: 'Write CLAUDE.md' }] } }
+    const changed: ChatRecord = { dir: 'in', at: 3, frame: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'init', description: 'Initialize a new CLAUDE.md file with codebase documentation' }] } }
     const driver = new ClaudeStream('stage-1', OPTIONS)
-    expect(driver.logged(changed.frame)).toEqual({ type: 'system', subtype: 'commands_changed', commands: [{ name: 'init', description: 'Write CLAUDE.md', argumentHint: null }] })
+    expect(driver.logged(changed.frame)).toEqual({ type: 'system', subtype: 'commands_changed', commands: [{ name: 'init', description: '初始化 CLAUDE.md，为代码库生成说明文档', argumentHint: null }] })
     expect(stateOf(replay([init, answer([skill]), changed]))?.commands.map((command) => command.name)).toEqual(['init'])
   })
 

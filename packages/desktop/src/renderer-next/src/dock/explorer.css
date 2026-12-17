@@ -57,11 +57,15 @@
 
 /* 一行树：缩进线 + chevron + 图标 + 名称；名称和相对路径都只占一行并省略。 */
 .explorer-row {
-  display: flex; align-items: center; gap: 0; width: 100%; min-width: 0; min-height: 30px;
+  display: flex; align-items: center; gap: 0; width: 100%; min-width: 0; min-height: 26px;
   border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text);
   padding: 0 8px; font-family: inherit; font-size: 12.5px; font-weight: 400; line-height: 1.4;
   text-align: left; cursor: pointer;
 }
+/* 大目录不一次布局/绘制所有行；DOM 和键盘焦点仍完整，只是屏幕外的行跳过渲染。 */
+.explorer-row,
+.explorer-note { content-visibility: auto; contain-intrinsic-size: auto 26px; }
+.explorer[data-dense] .explorer-row { contain-intrinsic-size: auto 22px; }
 .explorer-row:hover { background: var(--fill); }
 .explorer-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 .explorer-row:disabled { opacity: 0.55; cursor: default; }
@@ -128,37 +132,16 @@
 }
 
 /* 紧凑视图只压缩行高和字号，树的结构与操作不变。 */
-.explorer[data-dense] .explorer-row { min-height: 24px; font-size: 12px; }
+.explorer[data-dense] .explorer-row { min-height: 22px; font-size: 12px; }
 .explorer[data-dense] .explorer-indent { flex-basis: 12px; }
 
-/* 打开预览时树和预览按比例分剩余高度（预览略大），两边各自滚动；无预览时树独占。 */
+/* 文件预览是右栏顶部的动态页签内容，独占面板高度；文件和编辑器内容各自内部滚动。 */
+.dock-body > .panel:has(> .explorer-preview) { flex: 1 1 auto; height: 100%; min-height: 0; }
 .explorer-preview {
-  flex: 1.35 1 0; display: flex; flex-direction: column; min-height: 200px;
+  flex: 1 1 0; display: flex; flex-direction: column; height: 100%; min-height: 0;
   border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--code-bg);
 }
-.explorer-tabs {
-  display: flex; flex: none; align-items: stretch; gap: 3px; min-width: 0;
-  overflow-x: auto; overflow-y: hidden; padding: 2px 2px 0;
-  background: color-mix(in srgb, var(--surface) 88%, var(--bg)); border-bottom: 1px solid var(--border);
-}
-.explorer-tab {
-  display: inline-flex; flex: 0 0 auto; align-items: center; max-width: 180px; min-width: 0;
-  border: 1px solid transparent; border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-  color: var(--text-3);
-}
-.explorer-tab[data-active] { background: var(--code-bg); border-color: var(--border); border-bottom-color: var(--code-bg); color: var(--text); }
-.explorer-tab-name {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
-  border: 0; background: transparent; color: inherit; padding: 4px 2px 4px 7px; font-size: 10.5px;
-}
-.explorer-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.explorer-tab-dirty { color: var(--accent); font-size: 12px; line-height: 1; }
-.explorer-tab-close {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 18px; height: 18px; margin-right: 3px; border: 0; border-radius: var(--radius-xs);
-  background: transparent; color: var(--text-3); font-size: 12px; line-height: 1;
-}
-.explorer-tab-close:hover { background: var(--fill-2); color: var(--text); }
+.explorer-file-error { flex: none; padding: 5px 8px; border-bottom: 1px solid var(--border); }
 .explorer-preview-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
 .explorer-preview-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-preview-head > span:first-child { margin-right: auto; }
@@ -199,11 +182,56 @@
 }
 .explorer-context-menu button:hover,
 .explorer-context-menu button:focus-visible { background: var(--fill); outline: none; }
+.explorer-context-menu button.is-danger { color: var(--danger); }
 .explorer-context-separator { height: 1px; margin: 3px 4px; background: var(--border); }
 .explorer-markdown { flex: 1 1 0; overflow: auto; padding: 10px 14px 24px; min-height: 0; }
 .explorer-preview pre { flex: 1 1 0; margin: 0; overflow: auto; padding: 8px; font-family: var(--mono); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
 .explorer-image { display: block; flex: 1 1 0; min-height: 0; max-width: 100%; max-height: 100%; margin: 0 auto; object-fit: contain; background: var(--bg); }
 .explorer-pdf { flex: 1 1 0; min-height: 0; width: 100%; border: 0; background: var(--surface); }
+.explorer-media {
+  display: block; flex: 1 1 0; min-height: 0; max-width: 100%; max-height: 100%;
+  margin: auto; background: var(--bg);
+}
+audio.explorer-media { flex: 0 0 auto; width: 100%; }
+video.explorer-media { width: 100%; object-fit: contain; }
+.explorer-media-unavailable { padding: 12px; color: var(--text-3); font-size: 11px; }
+/* Notebook：单元格序号、源码和输出按块排列，输出不执行 HTML。 */
+.explorer-notebook { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 12px 20px; background: var(--code-bg); }
+.explorer-notebook-cell { position: relative; padding: 8px 10px 8px 34px; border-bottom: 1px solid var(--border); }
+.explorer-notebook-cell:last-child { border-bottom: 0; }
+.explorer-notebook-index { position: absolute; left: 8px; top: 10px; color: var(--text-3); font-size: 9px; }
+.explorer-notebook-source,
+.explorer-notebook-text {
+  margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--mono); font-size: 11px; line-height: 1.6; color: var(--text);
+}
+.explorer-notebook-outputs { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--border); }
+.explorer-notebook-outputs > * + * { margin-top: 6px; }
+.explorer-notebook-image { display: block; max-width: 100%; max-height: 420px; object-fit: contain; }
+.explorer-notebook-fallback { padding: 10px; }
+.explorer-notebook-empty { padding: 10px 12px; color: var(--text-3); font-size: 11px; }
+
+/* CSV/TSV：只读表格，表头吸顶，单元格单行省略，整张表自身滚动。 */
+.explorer-delimited-wrap { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-bg); }
+.explorer-delimited {
+  border-collapse: collapse; min-width: 100%;
+  font-family: var(--mono); font-size: 11px; line-height: 1.55;
+}
+.explorer-delimited th,
+.explorer-delimited td {
+  max-width: 280px; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); text-align: left;
+}
+.explorer-delimited th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--surface-raised); color: var(--text-2); font-weight: 600;
+}
+.explorer-delimited tbody tr:nth-child(even) { background: color-mix(in srgb, var(--fill) 55%, transparent); }
+.explorer-delimited-empty,
+.explorer-delimited-note {
+  padding: 8px 10px; color: var(--text-3); font-size: 10.5px;
+}
+.explorer-delimited-note { position: sticky; left: 0; border-top: 1px solid var(--border); }
 /* CodeMirror 自己管滚动和行高；宿主只负责占满预览区剩余高度。 */
 .explorer-editor-host { flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--code-bg); }
 .explorer-editor-loading {

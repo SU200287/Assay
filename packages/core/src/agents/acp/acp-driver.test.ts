@@ -43,6 +43,18 @@ describe('ACP without a dialect of its own', () => {
     expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'plan'] })
   })
 
+  it('drops updates that arrive after a cancel until the next prompt', () => {
+    const driver = opened()
+    const message = driver.send('hello')
+    driver.apply({ dir: 'out', at: 3, frame: message.logged })
+    for (const frame of driver.interrupt()) driver.apply({ dir: 'out', at: 4, frame })
+    receive(driver, { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } } } }, 5)
+    expect(items(driver, 'assistant')).toHaveLength(0)
+    receive(driver, { id: 'plain-prompt-1', result: { stopReason: 'cancelled' } }, 6)
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'interrupted' })
+    expect(driver.activity()).toBe('idle')
+  })
+
   it('runs a turn: streamed reply, a command named by its kind, an approval, the end', () => {
     const driver = opened()
     const message = driver.send('hello')

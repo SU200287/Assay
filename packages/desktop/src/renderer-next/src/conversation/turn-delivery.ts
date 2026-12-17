@@ -4,8 +4,11 @@ import {
   type ChatImage,
   type ChatItem,
   type TaskCheckStatus,
-  type TaskRepo
+  type TaskRepo,
+  type TurnWorkspaceChange
 } from '@antumi/protocol'
+import { durationLabel as formatDurationLabel } from './duration-text'
+import { isTestCodePath } from './test-code-path'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
 
@@ -17,6 +20,8 @@ export type TurnFileChange = {
   // core 接受的仓库路径：任务取用户选择的 repo.path，自由会话取项目目录。
   // 任务文件匹配不到仓库时为 null，调用方不能拿别的路径去试探，否则 core 会拒绝。
   project: string | null
+  // 实际包含该文件的检出根（任务的 worktree 或自由会话项目目录）；相对路径按它解析。
+  root: string | null
   change: ChatDiff['change']
   additions: number
   deletions: number
@@ -98,7 +103,22 @@ export function latestTurn(items: readonly ChatItem[]): TurnItem | null {
   return latest
 }
 
-// 只回滚最新回合所在阶段的文件；工作区里其他未提交改动归 Git 页，不在这里重复。
+// 一轮的条目范围：上一条 turn 之后到本轮 turn 之前。
+// 同一 CLI 会话（stage）可以连续跑多轮，只按 stageId 归属会把更早轮次的工具和文件算进本轮。
+export function turnItems(items: readonly ChatItem[], turn: TurnItem): ChatItem[] {
+  const end = items.findIndex((item) => item.kind === 'turn' && item.id === turn.id)
+  if (end < 0) return []
+  let start = 0
+  for (let index = end - 1; index >= 0; index--) {
+    if (items[index]?.kind === 'turn') {
+      start = index + 1
+      break
+    }
+  }
+  return items.slice(start, end)
+}
+
+// 只归集本轮改动；工作区里其他未提交改动归 Git 页，不在这里重复。
 // taskRepos 有值表示任务会话：文件要映射回用户选择的仓库；null/undefined 表示自由会话。
 export function turnFileChanges(
   items: readonly ChatItem[],
@@ -112,9 +132,11 @@ export function turnFileChanges(
     return { project: match?.project ?? null, root: match?.root ?? null }
   }
   const byPath = new Map<string, TurnFileChange>()
-  for (const item of items) {
+  for (const item of turnItems(items, turn)) {
     if (item.kind !== 'tool' || item.stageId !== turn.stageId) continue
     for (const diff of item.diffs) {
+      // 测试文件不进入「本轮交付」；Orca 同类规则按目录与文件名判断。
+      if (isTestCodePath(diff.path)) continue
       const counts = patchCounts(diff.patch)
       const existing = byPath.get(diff.path)
       if (existing) {
@@ -127,6 +149,7 @@ export function turnFileChanges(
           path: diff.path,
           displayPath: displayPathFor(diff.path, route.root),
           project: route.project,
+          root: route.root,
           change: diff.change,
           additions: counts.additions,
           deletions: counts.deletions
@@ -137,11 +160,61 @@ export function turnFileChanges(
   return [...byPath.values()]
 }
 
+function isAbsoluteFilePath(value: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|\\\\|[\\/])/.test(value)
+}
+
+// core 记录的工作区路径相对检查根目录；统一用 `/` 拼回绝对路径，供仓库匹配与打开文件使用。
+function workspaceFilePath(root: string, filePath: string): string {
+  if (isAbsoluteFilePath(filePath)) return filePath
+  if (!root) return filePath.replace(/\\/g, '/')
+  return `${root.replace(/[\\/]+$/, '')}/${filePath.replace(/^[\\/]+/, '')}`
+}
+
+// 把 core 记录的本轮工作区实际改动转换成交付卡使用的文件行。
+// 数据来自工作区前后对比（Git/TFVC），脚本生成的文件也会包含；测试文件按 Orca 规则隐藏。
+export function workspaceTurnFileChanges(
+  change: TurnWorkspaceChange,
+  projectPath: string,
+  taskRepos?: readonly TaskRepo[] | null
+): TurnFileChange[] {
+  const files: TurnFileChange[] = []
+  for (const file of change.files) {
+    if (isTestCodePath(file.path)) continue
+    const absolute = workspaceFilePath(file.root, file.path)
+    if (taskRepos) {
+      const match = matchTaskRepo(absolute, taskRepos)
+      const root = match?.root ?? (file.root || null)
+      files.push({
+        path: absolute,
+        displayPath: displayPathFor(absolute, root),
+        project: match?.project ?? null,
+        root,
+        change: file.change,
+        additions: file.additions,
+        deletions: file.deletions
+      })
+      continue
+    }
+    const root = file.root || projectPath || null
+    files.push({
+      path: absolute,
+      displayPath: root ? displayPathFor(absolute, root) : workspaceFilePath('', file.path),
+      project: root,
+      root,
+      change: file.change,
+      additions: file.additions,
+      deletions: file.deletions
+    })
+  }
+  return files
+}
+
 // 浏览器证据只认浏览器工具带回来的截图；同一次调用可能重复列出同一张图，按附件 id 去重。
 export function turnBrowserEvidence(items: readonly ChatItem[], turn: TurnItem): ChatImage[] {
   const seen = new Set<string>()
   const evidence: ChatImage[] = []
-  for (const item of items) {
+  for (const item of turnItems(items, turn)) {
     if (item.kind !== 'tool' || item.stageId !== turn.stageId) continue
     if (!isBrowserTool(item.name)) continue
     for (const image of item.images ?? []) {
@@ -153,35 +226,65 @@ export function turnBrowserEvidence(items: readonly ChatItem[], turn: TurnItem):
   return evidence
 }
 
+// 一轮的交付物：改动文件 + 浏览器证据。按 turn 计算，供每一轮的交付卡各自使用。
+export type TurnDelivery = {
+  files: TurnFileChange[]
+  evidence: ChatImage[]
+}
+
+export function turnDelivery(
+  items: readonly ChatItem[],
+  turn: Extract<ChatItem, { kind: 'turn' }>,
+  projectPath: string,
+  taskRepos?: readonly TaskRepo[] | null
+): TurnDelivery {
+  return {
+    files: turnFileChanges(items, turn, projectPath, taskRepos),
+    evidence: turnBrowserEvidence(items, turn)
+  }
+}
+
 export function compactTokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (count >= 100_000) return `${Math.round(count / 1000)}k`
   if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`
   return String(count)
 }
 
 export function durationLabel(ms: number): string {
-  if (ms < 1000) return '<1s'
-  const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  const rest = seconds % 60
-  return rest > 0 ? `${minutes}m${rest}s` : `${minutes}m`
+  return formatDurationLabel(ms)
 }
 
 export function turnDurationLabel(turn: TurnItem): string | null {
   return turn.durationMs === null ? null : durationLabel(turn.durationMs)
 }
 
+// 回合的 input 含每次请求重复命中的缓存读取（一轮 30 次请求可达几百万）；展示消耗时
+// 只算真正新发送/写入的输入，缓存命中单独留在提示里。
+export function turnUsageCacheRead(turn: TurnItem): number {
+  const usage = turn.usage
+  // Claude Code 的 modelUsage 是整个 session 的累计值，不能拿来拆单轮缓存；
+  // 优先用回合自带的 cacheRead，其余 Agent 的 metering 是单轮的。累计值超过本轮输入时忽略。
+  if (usage && 'cacheRead' in usage && usage.cacheRead !== undefined) return usage.cacheRead
+  const cached = (turn.metering?.models ?? []).reduce((total, model) => total + (model.cacheRead ?? 0), 0)
+  const totalInput = usage && 'input' in usage ? usage.input : (turn.metering?.models ?? []).reduce((total, model) => total + model.input, 0)
+  return cached > 0 && cached <= totalInput ? cached : 0
+}
+
 // 有分项时显示输入/输出；只有总量（部分 Agent 只报总量）时显示总量。
 export function turnUsageLabel(turn: TurnItem): string | null {
   const usage = turn.usage
+  const models = turn.metering?.models ?? []
   if (usage) {
-    if ('input' in usage) return `↑${compactTokens(usage.input)} ↓${compactTokens(usage.output)}`
+    if ('input' in usage) {
+      const input = Math.max(0, usage.input - turnUsageCacheRead(turn))
+      return `↑${compactTokens(input)} ↓${compactTokens(usage.output)}`
+    }
     return `共 ${compactTokens(usage.total)} tokens`
   }
-  const models = turn.metering?.models
-  if (!models?.length) return null
-  const input = models.reduce((total, model) => total + model.input, 0)
+  if (!models.length) return null
+  const raw = models.reduce((total, model) => total + model.input, 0)
+  const input = Math.max(0, raw - turnUsageCacheRead(turn))
   const output = models.reduce((total, model) => total + model.output, 0)
   return input > 0 || output > 0 ? `↑${compactTokens(input)} ↓${compactTokens(output)}` : null
 }

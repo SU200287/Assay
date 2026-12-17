@@ -1,0 +1,265 @@
+/* 主会话中的拆分批次面板：状态、摘要与整合按钮。颜色来自 tokens.css。 */
+.split-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.split-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.split-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.split-batch-progress {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.split-child-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.split-child {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-sunken);
+}
+
+.split-child-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.split-child-state {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.split-child-state.done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.split-child-state.failed {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.split-child-state.sent {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.split-child-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.split-panel-link {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.split-panel-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.split-child-summary {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.split-child-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.split-batch-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.split-needs-you {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
+  border-radius: var(--radius-lg);
+  background: var(--warn-bg);
+}
+
+.split-needs-you header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--warn);
+  font-size: 13px;
+}
+
+.split-needs-you header span {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: 11px;
+}
+
+.split-needs-you ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.split-needs-you li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.split-needs-you-kind {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.split-needs-you-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.split-child-state.waiting_approval,
+.split-child-state.waiting_answer {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.split-child-state.waiting_quota,
+.split-child-state.unknown {
+  background: var(--info);
+  color: var(--surface);
+}
+
+.split-child-request {
+  margin: 0;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.split-child-wait {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.split-batch-events {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.split-batch-events summary {
+  cursor: pointer;
+  color: var(--text-3);
+  user-select: none;
+}
+
+.split-batch-events ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.split-batch-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.split-batch-events time {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.split-batch-events small {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.split-event-detail {
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.split-event-empty {
+  margin: 6px 0 0;
+  color: var(--text-3);
+}

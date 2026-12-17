@@ -291,6 +291,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [name, setName] = useState(baseline?.name ?? '')
   const [description, setDescription] = useState(baseline?.description ?? '')
   const [instructions, setInstructions] = useState(baseline?.instructions ?? '')
+  const [autoReview, setAutoReview] = useState(baseline?.autoReview ?? false)
   const [members, setMembers] = useState<SquadMember[]>(() => squad?.members ?? seed?.members.map((member) => SquadMember.parse(member)) ?? defaultSquadMembers(installed, defaultProvider, {
     leader: t('SquadWorkPanel.leader'), leaderRole: t('Squads.breakDownWorkCoordinateDevelopmentAndReviewSummarize'),
     developer: t('Squads.development'), developerRole: t('Squads.implementFeaturesAndRunRelevantChecksAndTests'),
@@ -329,7 +330,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       setError(squadReadOnlyIssueText(readOnlyIssue))
       return
     }
-    const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
+    const parsed = SquadFields.safeParse({ name, description, instructions, autoReview, members, leaderId })
     if (!parsed.success) {
       const issue = parsed.error.issues[0]
       const reason: unknown = issue?.code === 'custom' ? issue.params?.reason : undefined
@@ -369,6 +370,10 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
         <label className="squad-field"><span><b>{t('Squads.instructionsForTheLeader')}</b> <span className="muted">{t('Squads.optional')}</span></span>
           <textarea className="input" value={instructions} maxLength={10000} rows={3} disabled={busy} placeholder={t('Squads.assignmentRulesCollaborationAndAcceptanceCriteriaReadBy')} onChange={(event) => setInstructions(event.target.value)} />
+        </label>
+        <label className="squad-field squad-auto-review">
+          <input type="checkbox" checked={autoReview} disabled={busy} onChange={(event) => setAutoReview(event.target.checked)} />
+          <span>{t('Squads.autoReview')}</span>
         </label>
       </section>
       {saveError && <p className="modal-error" role="alert">{saveError}{error && <SupportActions error={error} />}</p>}

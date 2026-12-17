@@ -60,10 +60,11 @@ describe('send attempts', () => {
   })
 
   it('records the images this message carried, so their previews are cleared with it', () => {
-    const withImages = newSendAttempt({ text: '看图', quote: null, images: 2 })
+    const withImages = newSendAttempt({ text: '看图', quote: null, images: 2, imageKeys: ['img-1', 'img-2'] })
     rememberSendAttempt('chat-images', withImages)
-    expect(readSendAttempt('chat-images')).toMatchObject({ text: '看图', images: 2 })
+    expect(readSendAttempt('chat-images')).toMatchObject({ text: '看图', images: 2, imageKeys: ['img-1', 'img-2'] })
     expect(newSendAttempt({ text: '文字', quote: null })).not.toHaveProperty('images')
+    expect(newSendAttempt({ text: '文字', quote: null })).not.toHaveProperty('imageKeys')
   })
 
   it('replaces an attempt with the same ref instead of appending a duplicate', () => {

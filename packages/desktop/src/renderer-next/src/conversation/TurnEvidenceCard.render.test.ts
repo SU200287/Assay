@@ -110,6 +110,19 @@ describe('TurnEvidenceCard', () => {
     expect(html).toContain('这一回合没有文件改动、截图或检查。')
   })
 
+  it('hides test files from the recorded file list', () => {
+    const html = render(
+      evidence({
+        files: [
+          { path: '/wt/app/Scripts/delivery.sql', project: '/repo/app', change: 'add', additions: 2, deletions: 0 },
+          { path: '/wt/app/Code/Tests/Regression/seed.sql', project: '/repo/app', change: 'add', additions: 4, deletions: 0 }
+        ]
+      })
+    )
+    expect(html).toContain('delivery.sql')
+    expect(html).not.toContain('seed.sql')
+  })
+
   it('shows failed and interrupted turns as they ended', () => {
     expect(render(evidence({ state: 'failed' }))).toContain('失败')
     expect(render(evidence({ state: 'interrupted' }))).toContain('中断')

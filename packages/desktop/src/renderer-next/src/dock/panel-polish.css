@@ -260,7 +260,7 @@
 
 /* xterm 默认给视口铺黑底；换成语义背景后，底部和滚动条槽不再露出黑边。 */
 .dock-polished .xterm-viewport {
-  background-color: var(--bg);
+  background-color: var(--code-bg);
   scrollbar-width: thin;
   scrollbar-color: var(--border-2) transparent;
 }

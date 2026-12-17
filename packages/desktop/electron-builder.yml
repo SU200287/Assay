@@ -54,7 +54,7 @@ mac:
         - arm64
         - x64
 win:
-  # Prebuilt multi-size ICO from build/icon-win.png (edge-to-edge without macOS's grid margin/shadow).
+  # Prebuilt multi-size ICO with the same artwork as build/icon-win.png (no macOS grid margin or shadow).
   # Letting electron-builder convert the PNG produces one >64 KiB 256px PNG frame, whose RT_GROUP_ICON
   # dwBytesInRes app-builder's rcedit truncates to 16 bits, clipping the window and taskbar icons.
   icon: build/icon-win.ico

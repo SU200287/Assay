@@ -7,6 +7,7 @@ import { useShell } from '../app/store'
 import { startNewChat } from '../app/start-new-chat'
 import { MemoryPanel } from '../app/MemoryPanel'
 import { Icon } from '../ui/Icon'
+import { BrandMark } from '../ui/BrandMark'
 import { confirmAction } from '../ui/confirm'
 import { promptAction } from '../ui/prompt'
 import { AgentMark } from '../ui/AgentMark'
@@ -805,14 +806,11 @@ export function Sidebar() {
       if (!path) return
       rememberProject(path)
       if (draft) setDraftProject(path)
-      // Adding a project is also the start of work in it: open a deferred chat right away.
-      const id = await useCore.getState().createDeferred([path], { agent: 'claude' })
-      openChat(id)
-      await selectConversation(id)
-      notify(`已添加项目：${shortProjectName(path)}，已打开新会话`)
-      requestAnimationFrame(() => {
-        document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus()
-      })
+      // 与“新聊天”走同一入口：按已就绪/上次使用的 Agent 建会话并复用空会话，不再写死 claude。
+      await startNewChat(path)
+      const shell = useShell.getState()
+      saveSidebarSelection(shell.draft ? null : shell.activeChatId)
+      notify(`已添加项目：${shortProjectName(path)}`)
     } catch (error) {
       notify(`选择项目或创建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -1096,7 +1094,9 @@ export function Sidebar() {
     })
     if (!confirmed) return
 
-    const index = coreConversations.findIndex((each) => each.id === chat.id)
+    // 位置按可见（未归档）列表计算，避免已归档会话把索引错位。
+    const visible = coreConversations.filter((each) => each.archivedAt == null)
+    const index = visible.findIndex((each) => each.id === chat.id)
     try {
       await deleteConversation(chat.id)
       if (coreActiveId !== chat.id) return
@@ -1522,7 +1522,7 @@ export function Sidebar() {
     <aside className="sidebar" id="app-sidebar" aria-label="项目与聊天">
       <div className="side-brand">
         <div className="mark" title="Assay">
-          <Icon name="layout" size={14} />
+          <BrandMark size={26} />
         </div>
         <span className="brand-name">Assay</span>
       </div>
@@ -1935,8 +1935,6 @@ export function Sidebar() {
             <div
               className={`project-row${activeProjectPath === project.id ? ' current' : ''}${folded ? ' folded' : ''}${pinnedProjects.has(project.id) ? ' pinned' : ''}${projectMenu === project.id ? ' menu-open' : ''}`}
             >
-              {/* 项目色只做一条细竖条，颜色随项目设置变化，不额外引入结构。 */}
-              <span className="p-color-bar" style={{ background: projectColor(project) }} aria-hidden="true" />
               <button
                 type="button"
                 className="p-collapse"
@@ -1945,22 +1943,34 @@ export function Sidebar() {
                 title={folded ? '展开会话' : '折叠会话'}
                 onClick={() => toggleProject(project.id)}
               >
-                <Icon name="chevron" size={10} />
+                <Icon name="folder" size={16} className="p-ico" style={{ color: projectColor(project) }} />
+                <Icon name="chevron" size={12} className="p-chevron" />
               </button>
-              <Icon name="folder" size={14} className="p-ico" style={{ color: projectColor(project) }} />
-              {pinnedProjects.has(project.id) ? <Icon name="pin" size={10} className="p-pin" /> : null}
               <span className="p-name" title={`${projectName(project)} · ${project.id}`}>
-                <Highlight text={projectName(project)} needle={needle} />
+                {pinnedProjects.has(project.id) ? <Icon name="pin" size={10} className="p-pin" /> : null}
+                {/* 优先在下划线后换行，搜索时保留连续文本，支持跨分隔符匹配。 */}
+                {needle ? (
+                  <Highlight text={projectName(project)} needle={needle} />
+                ) : (
+                  projectName(project).split(/(?<=_)/).map((part, index) => (
+                    <span key={index}>
+                      {index > 0 && <wbr />}
+                      {part}
+                    </span>
+                  ))
+                )}
               </span>
-              <span className="p-count" title={`${project.chats.length} 个会话`}>
-                {project.chats.length}
-              </span>
-              {info?.group ? (
-                <span className="p-group-count" title={`项目组：包含 ${info.repos.length} 个 Git 仓库`}>
-                  <Icon name="branch" size={9} />
-                  {info.repos.length}
+              <span className="project-counts">
+                <span className="p-count" title={`${project.chats.length} 个会话`}>
+                  {project.chats.length}
                 </span>
-              ) : null}
+                {info?.group ? (
+                  <span className="p-group-count" title={`项目组：包含 ${info.repos.length} 个 Git 仓库`}>
+                    <Icon name="branch" size={9} />
+                    {info.repos.length}
+                  </span>
+                ) : null}
+              </span>
               <button
                 type="button"
                 className="p-add"
@@ -2145,13 +2155,22 @@ export function Sidebar() {
                           setMenuId(chat.id)
                         }}
                       >
-                        <span
-                          className="agent-avatar"
-                          data-agent={chat.agentKind ?? 'claude'}
-                          aria-hidden="true"
-                        >
+                        <span className="agent-avatar" data-agent={chat.agentKind ?? 'claude'}>
                           <AgentMark agent={chat.agentKind} size={12} />
-                          <span className={`agent-state-dot ${chat.state}`} title={chat.meta || chat.agent} />
+                          {chat.state !== 'idle' ? (
+                            <span
+                              className={`agent-state-dot ${chat.state}`}
+                              role="img"
+                              aria-label={chat.meta || chat.agent}
+                              title={chat.meta || chat.agent}
+                            >
+                              {chat.state === 'ok' ? (
+                                <Icon name="check" size={10} />
+                              ) : chat.state === 'wait' ? (
+                                <Icon name="alert" size={10} />
+                              ) : null}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="chat-text">
                           <span

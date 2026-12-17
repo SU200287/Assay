@@ -2,17 +2,6 @@
    keyboard focus, readable secondary text and reduced-motion preferences survive them.
    All colours come from tokens.css; nothing here introduces a component-specific palette. */
 
-/* The shipped --text-3 sits at 4.25:1 on the light --bg and 3.87:1 on the dark --surface.
-   Nudging it toward --text-2 clears 4.5:1 while keeping the token-based palette. */
-:root,
-:root[data-theme='light'],
-:root[data-theme='dark'],
-:root:not([data-theme='light']) {
-  /* Fallback for a browser without color-mix; Electron 44 takes the mixed value below. */
-  --text-3: var(--text-2);
-  --text-3: color-mix(in srgb, var(--text-2) 92%, var(--text));
-}
-
 /* Placeholders are text, not decoration: use the secondary text token so they stay readable
    in both themes. Existing component rules already point at --text-3. */
 ::placeholder {

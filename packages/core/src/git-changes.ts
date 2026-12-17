@@ -106,6 +106,12 @@ export async function changedFiles(root: string, base: string | null): Promise<C
   return [...tracked, ...added].sort((a, b) => a.path.localeCompare(b.path))
 }
 
+// 两个提交之间改动的文件；回合里 Agent 自己提交的改动不在工作区快照里，需要单独按提交区间补齐。
+export async function changedFilesInRange(root: string, from: string, to: string): Promise<ChangedFile[]> {
+  const summary = await git(root, ['diff', '--raw', '--numstat', '-z', '-M', from, to])
+  return parseDiffSummary(summary).sort((a, b) => a.path.localeCompare(b.path))
+}
+
 export async function commitsSince(root: string, base: string): Promise<Commit[]> {
   const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s', `${base}..HEAD`])
   return log.split('\n').filter(Boolean).map((line) => {

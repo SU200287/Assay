@@ -6,6 +6,7 @@ import {
   type AgentCallResumeCheck,
   type ChatItem
 } from '@antumi/protocol'
+import { durationLabel } from './duration-text'
 
 /** 子 Agent 的调用以工具项进入会话记录，没有独立的 AgentCall。 */
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -125,12 +126,7 @@ export function resumeBlockerReason(blocker: NonNullable<AgentCallResumeCheck['b
 
 /** 用时读法：不足一秒、秒、分秒；只用于详情里的时间事实。 */
 export function formatDuration(ms: number): string {
-  const value = Math.max(0, ms)
-  if (value < 1000) return '<1s'
-  if (value < 60_000) return `${Math.round(value / 1000)}s`
-  const minutes = Math.floor(value / 60_000)
-  const seconds = Math.round((value % 60_000) / 1000)
-  return seconds ? `${minutes}m${seconds}s` : `${minutes}m`
+  return durationLabel(ms)
 }
 
 /** 进行中的调用按当前时间算，结束的按 endedAt 算，避免继续走表。 */

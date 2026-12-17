@@ -49,4 +49,16 @@ describe('ChatLog read cache', () => {
     const replaced = log.read()
     expect(replaced.records.flatMap((record) => (record.dir === 'item' ? [record.item.id] : []))).toEqual(['u:2'])
   })
+
+  it('keeps queue afterStop and editLease when records are read back', () => {
+    const log = new ChatLog(file())
+    log.append([
+      { dir: 'queue', at: 1, text: 'held until stop', ref: 'stop-ref', afterStop: true },
+      { dir: 'queue', at: 2, text: null, ref: 'edit-ref', edit: true, editLease: 'lease-a' }
+    ])
+    expect(log.read().records).toMatchObject([
+      { dir: 'queue', ref: 'stop-ref', afterStop: true },
+      { dir: 'queue', ref: 'edit-ref', editLease: 'lease-a' }
+    ])
+  })
 })

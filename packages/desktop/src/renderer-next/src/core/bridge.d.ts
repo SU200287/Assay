@@ -9,8 +9,12 @@ declare global {
       pickFolder?: (defaultPath?: string, title?: string) => Promise<unknown>
       browserShow?: (tabId: string | null) => Promise<unknown>
       browserBounds?: (bounds: { x: number; y: number; width: number; height: number }) => void
+      browserOccluded?: (occluded: boolean) => Promise<unknown>
+      onBrowserFocused?: (listener: (event: unknown) => void) => () => void
       revealFile?: (candidates: string[]) => Promise<unknown>
       openFile?: (path: string) => Promise<unknown>
+      openWithApps?: () => Promise<unknown>
+      openWith?: (path: string, app: string) => Promise<unknown>
       pathForFile?: (file: File) => string
       visualizationCreate?: (document: string) => Promise<unknown>
       visualizationRemove?: (url: string) => Promise<unknown>

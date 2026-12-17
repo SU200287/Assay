@@ -94,6 +94,54 @@ describe('reusable agent roles and delegated work', () => {
     expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', audience: 'channels' })).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
   })
 
+  it('过期的父回合中断不影响新委派，子任务停止出错也要先通知父回合', async () => {
+    const child = await profiles.dispatch(parentId, reviewer.id, 'review')
+    await waitFor(() => store.call(child.id).state === 'running')
+    const interrupt = vi.fn(async () => {})
+    await profiles.interruptParent(parentId, () => false, interrupt)
+    expect(interrupt).not.toHaveBeenCalled()
+    expect(store.call(child.id)).toMatchObject({ state: 'running', delivered: false })
+    vi.spyOn(chats, 'stop').mockRejectedValueOnce(new Error('进程未退出'))
+    await expect(profiles.interruptParent(parentId, () => true, interrupt)).rejects.toThrow('进程未退出')
+    expect(interrupt).toHaveBeenCalledOnce()
+    expect(store.call(child.id).state).not.toBe('cancelled')
+    await profiles.cancelForParent(parentId)
+  })
+
+  it('父回合先收到中断，子任务并行停止后不再回传旧结果', async () => {
+    const first = await profiles.dispatch(parentId, reviewer.id, 'one')
+    const second = await profiles.dispatch(parentId, reviewer.id, 'two')
+    await waitFor(() => [first, second].every((call) => store.call(call.id).state === 'running'))
+    const order: string[] = []
+    let release = () => {}
+    const slow = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const original = chats.stop.bind(chats)
+    vi.spyOn(chats, 'stop').mockImplementation(async (id) => {
+      order.push(id)
+      if (id === first.conversationId) await slow
+      return original(id)
+    })
+    const pending = profiles.interruptParent(parentId, () => true, async () => {
+      order.push('parent')
+    })
+    try {
+      await waitFor(() => order.includes(second.conversationId))
+      expect(order[0]).toBe('parent')
+      // 同一轮的委派已封住回传，强停无需再等慢子进程。
+      expect(profiles.parentInterruptInProgress(parentId)).toBe(true)
+      expect(profiles.parentInterruptInProgress('other')).toBe(false)
+      expect(profiles.deliverySource().pending(parentId)).toHaveLength(0)
+    } finally {
+      release()
+      await pending
+    }
+    expect(profiles.parentInterruptInProgress(parentId)).toBe(false)
+    expect(store.call(first.id)).toMatchObject({ state: 'cancelled', delivered: true })
+    expect(store.call(second.id)).toMatchObject({ state: 'cancelled', delivered: true })
+  })
+
   it('does not cancel a later turn’s delegation when the scoped interrupt waited in the operation queue', async () => {
     const dispatch = profiles.dispatch(parentId, reviewer.id, 'next turn')
     let current = true
@@ -493,8 +541,13 @@ describe('reusable agent roles and delegated work', () => {
     for (const dir of ['sim', 'host', 'docs']) mkdirSync(path.join(repo, dir))
     const simulation = await profiles.dispatch(parentId, developer.id, 'Run the simulation', undefined, 'shared', ['sim'])
     const host = await profiles.dispatch(parentId, developer.id, 'Change the host tool', undefined, 'shared', [path.join(repo, 'host')])
-    const bench = await profiles.dispatch(parentId, developer.id, 'Extend the test bench', undefined, 'shared', ['sim/tb'])
-    const whole = await profiles.dispatch(parentId, developer.id, 'Tidy the project')
+    // 每个父会话只容纳两个开放委派。另一个会话仍须遵守同一项目的写入互斥。
+    await expect(profiles.dispatch(parentId, developer.id, 'Third writer')).rejects.toMatchObject({
+      reason: 'agent-call-limit'
+    })
+    const other = await chats.create('claude', [repo], false, { permissionMode: 'ask', deferStart: true })
+    const bench = await profiles.dispatch(other.id, developer.id, 'Extend the test bench', undefined, 'shared', ['sim/tb'])
+    const whole = await profiles.dispatch(other.id, developer.id, 'Tidy the project')
     expect(simulation.scope).toEqual([path.join(repo, 'sim')])
     await waitFor(() => store.call(simulation.id).state === 'running' && store.call(host.id).state === 'running')
     await waitFor(() => store.call(bench.id).waiting === 'writer' && store.call(whole.id).waiting === 'writer')
@@ -515,6 +568,7 @@ describe('reusable agent roles and delegated work', () => {
     complete(chats.get(simulation.conversationId).sessionId!, 'Simulation passed')
     await waitFor(() => store.call(bench.id).state === 'running')
     expect(store.call(whole.id).state).toBe('queued')
+    await profiles.cancelForParent(other.id)
     await profiles.cancelForParent(parentId)
   })
   it('hands a result back while only members in the caller\'s scopes still edit, telling it where they are', async () => {
@@ -531,11 +585,13 @@ describe('reusable agent roles and delegated work', () => {
     expect(told).toContain('Host tool changed')
     // A member it did not scope still holds every result back.
     complete(chats.get(parentId).sessionId!, 'Merged the host change')
+    // 先等有范围的写入回传，再验证全目录写入能挡住同一父会话的只读结果。
     const reader = await profiles.dispatch(parentId, reviewer.id, 'Review the host change')
-    const whole = await profiles.dispatch(parentId, developer.id, 'Tidy the project')
     complete(chats.get(simulation.conversationId).sessionId!, 'Simulation passed')
-    await waitFor(() => store.call(simulation.id).delivered && store.call(whole.id).state === 'running' && store.call(reader.id).state === 'running')
+    await waitFor(() => store.call(simulation.id).delivered)
     complete(chats.get(parentId).sessionId!, 'Noted')
+    const whole = await profiles.dispatch(parentId, developer.id, 'Tidy the project')
+    await waitFor(() => store.call(whole.id).state === 'running' && store.call(reader.id).state === 'running')
     complete(chats.get(reader.conversationId).sessionId!, 'Looks right')
     await waitFor(() => store.call(reader.id).state === 'completed')
     await new Promise((resolve) => setTimeout(resolve, 50))

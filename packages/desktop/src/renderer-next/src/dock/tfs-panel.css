@@ -193,12 +193,18 @@
   flex-wrap: wrap;
 }
 
+.tfs-comment {
+  align-items: flex-end;
+}
+
 .tfs-comment .real-input {
   flex: 1 1 140px;
   min-width: 0;
 }
 
-.tfs-comment input {
+.tfs-comment textarea {
+  min-height: 54px;
+  resize: none;
   padding: 6px 8px;
   border: 1px solid var(--border-2);
   border-radius: var(--radius-sm);
@@ -206,9 +212,10 @@
   color: var(--text);
   font: inherit;
   font-size: 11px;
+  line-height: 1.5;
 }
 
-.tfs-comment input:focus-visible {
+.tfs-comment textarea:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }

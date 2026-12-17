@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
 import { ConversationChanges } from './ConversationChanges'
+import { latestTurn, turnDelivery } from './turn-delivery'
 
 const turn = {
   id: 'turn:1',
@@ -55,8 +56,13 @@ const nextMessage = {
   images: []
 } satisfies ChatItem
 
-function render(items: readonly ChatItem[]): string {
-  return renderToStaticMarkup(createElement(ConversationChanges, { items, projectPath: '/repo' }))
+function render(items: readonly ChatItem[], projectPath = '/repo'): string {
+  const turn = latestTurn(items)
+  if (!turn) return ''
+  const { files, evidence } = turnDelivery(items, turn, projectPath)
+  return renderToStaticMarkup(
+    createElement(ConversationChanges, { turn, files, evidence, projectPath })
+  )
 }
 
 describe('ConversationChanges', () => {
@@ -84,12 +90,7 @@ describe('ConversationChanges', () => {
         }
       ]
     } satisfies ChatItem
-    const html = renderToStaticMarkup(
-      createElement(ConversationChanges, {
-        items: [windowsEdit, turn],
-        projectPath: 'E:\\代码\\星际荣耀\\LeanMES_8_5_7_XJRY'
-      })
-    )
+    const html = render([windowsEdit, turn], 'E:\\代码\\星际荣耀\\LeanMES_8_5_7_XJRY')
     expect(html).toContain('class="conversation-change-name">a.sql<')
     expect(html).toContain('class="conversation-change-path">Script/<')
     expect(html).toContain('· SQL')
@@ -124,9 +125,25 @@ describe('ConversationChanges', () => {
     expect(render([turn])).toBe('')
   })
 
-  it('hides the previous turn’s delivery once the user has sent the next message', () => {
-    // 新回合还没结束时，上一轮的文件不能继续挂在用户刚发的消息下面。
-    expect(render([edit, turn, nextMessage])).toBe('')
-    expect(render([shot, turn, nextMessage])).toBe('')
+  it('hides test files and keeps delivered SQL in the card', () => {
+    const mixed = {
+      ...edit,
+      id: 'tool:mixed',
+      diffs: [
+        { path: 'Scripts/2026-12-17/delivery.sql', change: 'add' as const, patch: '@@\n+one' },
+        { path: 'Code/Tests/Regression/seed.sql', change: 'add' as const, patch: '@@\n+seed' }
+      ]
+    } satisfies ChatItem
+    const html = render([mixed, turn])
+    expect(html).toContain('delivery.sql')
+    expect(html).not.toContain('seed.sql')
+    expect(html).toContain('1 个已更改的文件')
+  })
+
+  it('keeps each turn’s delivery on that turn after the next message arrives', () => {
+    // 同 Orca 的每轮 turn diff：后续消息出现后，旧轮的交付卡仍留在原轮末尾。
+    expect(render([edit, turn, nextMessage])).toContain('本轮交付')
+    expect(render([edit, turn, nextMessage])).toContain('src/a.ts')
+    expect(render([shot, turn, nextMessage])).toContain('浏览器证据')
   })
 })

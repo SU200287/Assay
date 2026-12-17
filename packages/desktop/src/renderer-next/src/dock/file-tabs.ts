@@ -1,11 +1,11 @@
 import { create } from 'zustand'
-import type { FilePreview } from '@antumi/protocol'
+import type { FileMedia, FilePreview } from '@antumi/protocol'
 import type { FileLineEnding } from './file-format'
 
 // 一个打开中的文件标签。
 // text 是磁盘上已保存的内容；draft 是编辑器里的文本，切换标签或面板后仍保留。
 // dirty 表示 draft 与 text 不一致；scrollTop/scrollLeft 用于切回来后恢复阅读位置。
-// binary 缓存图片/PDF/Office 的预览结果，文本文件为 null。
+// binary 缓存图片/PDF/Office/音视频的预览结果，文本文件为 null。
 // source 记住 Markdown 标签当前看的是原文还是渲染预览。
 export type ExplorerFileTab = {
   path: string
@@ -14,7 +14,7 @@ export type ExplorerFileTab = {
   mtimeMs: number | null
   dirty: boolean
   editing: boolean
-  binary: FilePreview | null
+  binary: FilePreview | FileMedia | null
   source: boolean
   scrollTop: number
   scrollLeft: number
@@ -30,6 +30,35 @@ export type ExplorerFileTab = {
   missing?: boolean
   /** 磁盘内容替换编辑器时递增，让 CodeMirror 以新文本重新挂载。 */
   resetToken?: number
+  /** 这份草稿开始编辑时的磁盘文本；恢复旧草稿时用于发现磁盘后来又变过。 */
+  baseText?: string
+  /** baseText 对应的 mtime。 */
+  baseMtimeMs?: number | null
+  /** 打开后要定位到的行号（1-based）；预览或编辑器完成定位后清空。 */
+  targetLine?: number
+  /** 打开后要定位到的列号（1-based），需配合 targetLine 使用。 */
+  targetCol?: number
+  /** 标签内短暂显示的提示（草稿恢复、磁盘重载等）；展示后自动清空。 */
+  notice?: string
+}
+
+// 动态文件页签的 DOM/导航标识；路径可能带盘符、反斜杠或空格，统一编码后再拼进 id。
+export function fileTabKey(path: string): string {
+  return `file:${encodeURIComponent(path)}`
+}
+
+export function filePathFromTabKey(key: string): string | null {
+  if (!key.startsWith('file:')) return null
+  try {
+    return decodeURIComponent(key.slice('file:'.length))
+  } catch {
+    return null
+  }
+}
+
+// 从路径取文件名，用于页签标题和预览头部；空路径原样返回。
+export function fileNameOf(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
 export type ExplorerTabs = { tabs: ExplorerFileTab[]; active: string | null }

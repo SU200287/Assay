@@ -112,8 +112,28 @@ export function reviewsPrompt(link: Pick<PullRequestLink, 'number' | 'url' | 'he
   ].join('\n')
 }
 
+// 自动/手动把合并冲突交给 Agent：说明目标分支与当前分支，要求只在当前分支解决并提交。
+export function conflictsPrompt(link: Pick<PullRequestLink, 'number' | 'url' | 'headBranch' | 'base'> & { repo?: Pick<PullRequestLink['repo'], 'host'> }): string {
+  const host = link.repo?.host
+  const noun = pullRequestNoun(host)
+  return [
+    `${pullRequestName({ number: link.number, ...(host ? { repo: { host } } : {}) })}（${link.url}）的分支 ${link.headBranch} 与 ${link.base} 存在合并冲突。`,
+    '',
+    '请在当前分支合入或变基最新的 base 分支并解决冲突：保留双方正确改动，不要为了消除冲突而删除无关功能；解决后运行相关验证，提交到当前分支，不要 push，也不要在托管平台上直接改 PR；我来推送并更新这个 PR。',
+    '如果冲突涉及需要我决定的产品取舍，停下来说明冲突位置与两个选项，由我选择。'
+  ].join('\n')
+}
+
 // At most this many reviews and comments go to the agent at once, as the user may pick.
 export const MAX_FEEDBACK = 50
+
+// 自动订阅的评审反馈：要求修改的评审与尚未解决的 diff 意见；普通对话评论不自动打扰 Agent。
+export function automaticFeedback(status: Pick<PullRequestStatus, 'reviews' | 'comments'>): (PullRequestReview | PullRequestComment)[] {
+  return [
+    ...status.reviews.filter((review) => review.state === 'changes_requested'),
+    ...status.comments.filter((comment) => comment.path !== null && comment.resolved !== true)
+  ]
+}
 
 // The reviews and comments named, in the pull request's order. Handed back by core, a review takes
 // its comments on the diff along, where a review asking for changes often says what: those made

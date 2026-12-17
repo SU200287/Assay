@@ -587,7 +587,7 @@ describe('squad execution', () => {
     expect(current().works).toEqual([])
     const failedWork: SquadWork = {
       id: id(9), memberId: id(4), instruction: 'Inspect', capability: 'readOnly',
-      conversationId: null, state: 'failed', result: null, error: 'unsupported', delivered: true, createdAt: 0, updatedAt: 0
+      conversationId: null, state: 'failed', result: null, error: 'unsupported', delivered: true, dependsOn: [], createdAt: 0, updatedAt: 0
     }
     store.patchRun(run.id, { works: [failedWork] })
     await expect(squads.retry(run.id, failedWork.id)).rejects.toMatchObject({ reason: 'squad-read-only-unsupported' })
@@ -965,6 +965,56 @@ describe('squad execution', () => {
     const dependency = service.create({ title: 'Dependency' })
     const task = service.create({ title: 'Blocked', repos: service.get(taskId).repos.map((repo) => repo.path), dependsOn: [dependency.id], squadId: squad.id })
     await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'dependencies-unfinished' })
+  })
+
+  it('auto reviews completed development work and sends requested changes back to the developer', async () => {
+    squads.update(squad.id, { ...squad, autoReview: true })
+    await start()
+    const work = await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works.find((each) => each.id === work.id)?.state === 'running')
+    complete(workSession(current().works.find((each) => each.id === work.id)!), 'implemented')
+    await waitFor(() => current().works.some((each) => each.reviewOf === work.id))
+    const review = current().works.find((each) => each.reviewOf === work.id)!
+    expect(review).toMatchObject({ memberId: id(4), capability: 'readOnly', state: 'queued' })
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'running')
+    await releaseLeader()
+    await waitFor(() => current().works.find((each) => each.id === review.id)?.state === 'running')
+    complete(workSession(current().works.find((each) => each.id === review.id)!), '缺少边界测试\nVERDICT: CHANGES')
+    await waitFor(() => current().works.some((each) => each.fixOf === review.id))
+    const fix = current().works.find((each) => each.fixOf === review.id)!
+    expect(fix).toMatchObject({ memberId: id(2), capability: 'develop', state: 'queued' })
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'running')
+    await releaseLeader()
+    await waitFor(() => current().works.find((each) => each.id === fix.id)?.state === 'running')
+    complete(workSession(current().works.find((each) => each.id === fix.id)!), 'added tests')
+    await waitFor(() => current().works.filter((each) => each.reviewOf === fix.id).length === 1)
+    const secondReview = current().works.find((each) => each.reviewOf === fix.id)!
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'running')
+    await releaseLeader()
+    await waitFor(() => current().works.find((each) => each.id === secondReview.id)?.state === 'running')
+    complete(workSession(current().works.find((each) => each.id === secondReview.id)!), 'VERDICT: PASS')
+    await waitFor(() => current().works.find((each) => each.id === secondReview.id)?.state === 'completed')
+    expect(current().works.filter((each) => each.fixOf)).toHaveLength(1)
+  })
+
+  it('holds a work until its dependencies complete, including retries', async () => {
+    await start()
+    const first = await dispatch(id(2))
+    const second = await squads.dispatch(leaderId(), id(3), 'Depends on first', 'develop', undefined, [first.id])
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === first.id)?.state === 'running')
+    expect(current().works.find((work) => work.id === second.id)?.state).toBe('queued')
+    expect(current().works.find((work) => work.id === second.id)?.conversationId).toBeNull()
+    await expect(squads.dispatch(leaderId(), id(3), 'Bad dependency', 'develop', undefined, [id(99)])).rejects.toMatchObject({ reason: 'squad-dependency-invalid' })
+    complete(workSession(current().works.find((work) => work.id === first.id)!))
+    await waitFor(() => current().works.find((work) => work.id === first.id)?.state === 'completed')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'running')
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === second.id)?.state === 'running')
+    const secondWork = current().works.find((work) => work.id === second.id)!
+    complete(workSession(secondWork))
+    await waitFor(() => current().works.find((work) => work.id === second.id)?.state === 'completed')
   })
 
   it('keeps independent worktrees for multiple repositories and shares them with the member', async () => {

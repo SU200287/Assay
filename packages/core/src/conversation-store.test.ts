@@ -72,4 +72,16 @@ describe('ConversationStore lifecycle', () => {
     expect(store.setAutoSettleDisabled(created.id, true).autoSettleDisabled).toBe(true)
     expect(store.setAutoSettleDisabled(created.id, false).autoSettleDisabled).toBe(false)
   })
+
+  it('records the agent process attaching and exiting without counting as activity', () => {
+    const created = store.create('claude', root, [])
+    clock = 2000
+    expect(store.setSession(created.id, 'pipe-1')).toMatchObject({ sessionId: 'pipe-1', updatedAt: created.updatedAt })
+    clock = 3000
+    expect(store.setSession(created.id, null, 'codex')).toMatchObject({
+      sessionId: null,
+      agent: 'codex',
+      updatedAt: created.updatedAt
+    })
+  })
 })

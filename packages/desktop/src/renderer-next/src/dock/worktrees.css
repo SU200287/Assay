@@ -210,6 +210,17 @@
   font-size: 9px;
 }
 
+.wt-app-select {
+  max-width: 130px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10px;
+}
+
 .wt-freed {
   color: var(--ok);
 }
@@ -276,4 +287,16 @@
 
 .wt-auto-body .note {
   margin: 0;
+}
+
+.wt-root-path {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.wt-root-actions {
+  display: flex;
+  gap: 5px;
 }

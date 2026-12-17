@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   closedFile,
   EMPTY_EXPLORER_TABS,
+  fileNameOf,
+  filePathFromTabKey,
+  fileTabKey,
   openedFile,
   patchedFile,
   type ExplorerFileTab,
@@ -130,5 +133,25 @@ describe('patchedFile', () => {
     const state: ExplorerTabs = { tabs: [tab('/repo/a.ts')], active: '/repo/a.ts' }
 
     expect(patchedFile(state, '/repo/missing.ts', { dirty: true })).toBe(state)
+  })
+})
+
+describe('file tab identity', () => {
+  it('round-trips Windows and POSIX paths through the DOM-safe tab key', () => {
+    for (const path of ['C:\\repo\\src\\a.ts', '/repo/带 空格/文件.cs', '/repo/a:b.ts']) {
+      const key = fileTabKey(path)
+
+      expect(key).not.toContain('\\')
+      expect(key).not.toContain(' ')
+      expect(filePathFromTabKey(key)).toBe(path)
+    }
+    expect(filePathFromTabKey('git')).toBeNull()
+    expect(filePathFromTabKey('file:%E0%A4%A')).toBeNull()
+  })
+
+  it('uses the last path segment as the tab label', () => {
+    expect(fileNameOf('C:\\repo\\src\\a.ts')).toBe('a.ts')
+    expect(fileNameOf('/repo/b.cs')).toBe('b.cs')
+    expect(fileNameOf('')).toBe('')
   })
 })

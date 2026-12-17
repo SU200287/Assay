@@ -2,8 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Task } from '@antumi/protocol'
-import { TfsService, changeKind, isIgnored, parseChangeset, parseStatusXml, parseWorkfold, stripTfDiffHeader } from './tfs-service'
+import { TfsService, changeKind, detectedServerPaths, isIgnored, parseChangeset, parseStatusXml, parseWorkfold, stripTfDiffHeader } from './tfs-service'
 import { TfsSettingsStore } from './tfs-settings'
 
 describe('TFVC parsing', () => {
@@ -77,6 +76,20 @@ describe('TFVC parsing', () => {
     expect(stripTfDiffHeader('no unified diff here')).toBe('')
   })
 
+  it('reads only detected server paths from tf status detailed text', () => {
+    const output = [
+      '-------------------------------------------------------------------------------',
+      '检测到的更改:',
+      '-------------------------------------------------------------------------------',
+      '$/Project/src/New.cs',
+      '  用户    : sujing',
+      '  更改    : 添加',
+      '0 个更改，1 个检测到的更改'
+    ].join('\r\n')
+    expect(detectedServerPaths(output)).toEqual(['$/Project/src/New.cs'])
+    expect(detectedServerPaths('没有检测到的更改')).toEqual([])
+  })
+
   it('matches defaults, path patterns and negations like tfignore', () => {
     expect(isIgnored('src/main.cs', [])).toBe(false)
     expect(isIgnored('src/a.user', ['*.user'])).toBe(true)
@@ -132,7 +145,27 @@ describe('TfsService', () => {
           code: 0
         }
       }
-      if (command === 'status') return { stdout: Buffer.from(xml), stderr: Buffer.alloc(0), code: 0 }
+      if (command === 'status') {
+        if (args.includes('/format:detailed')) {
+          return {
+            stdout: Buffer.from([
+              '-------------------------------------------------------------------------------',
+              '检测到的更改:',
+              '-------------------------------------------------------------------------------',
+              '$/Project/src/New.cs',
+              '  用户    : sujing',
+              '  更改    : 添加',
+              '$/Project/src/Other.cs',
+              '  用户    : sujing',
+              '  更改    : 添加',
+              '0 个更改，2 个检测到的更改'
+            ].join('\r\n')),
+            stderr: Buffer.alloc(0),
+            code: 0
+          }
+        }
+        return { stdout: Buffer.from(xml), stderr: Buffer.alloc(0), code: 0 }
+      }
       if (command === 'get') return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), code: 0 }
       if (command === 'undo') return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), code: 0 }
       if (command === 'resolve') {
@@ -168,7 +201,7 @@ describe('TfsService', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  const service = () => new TfsService(settings, { list: () => [], isLaunching: () => false }, { listAll: () => [] }, () => {}, {
+  const service = () => new TfsService(settings, () => {}, {
     runner, tfPath: 'tf.exe', platform: 'win32'
   })
 
@@ -187,6 +220,25 @@ describe('TfsService', () => {
     expect(status.changes.find((change) => change.path === 'bin/out.dll')?.ignored).toBe(true)
     expect(status.changes.find((change) => change.path === 'src/New.cs')?.ignored).toBe(false)
     expect(calls.some((call) => call.args.includes('/format:xml'))).toBe(true)
+  })
+
+  it('does not cache a failed workfold detection forever', async () => {
+    let failing = true
+    const base = runner
+    const tfs = new TfsService(settings, () => {}, {
+      tfPath: 'tf.exe',
+      platform: 'win32',
+      runner: async (file, args, timeout) => {
+        if (args[1] === 'workfold' && failing) {
+          return { stdout: Buffer.alloc(0), stderr: Buffer.from('temporary failure'), code: 1 }
+        }
+        return base(file, args, timeout)
+      }
+    })
+    expect((await tfs.detect(project)).tfs).toBe(false)
+    failing = false
+    // 显式重新探测不被短暂的未命中缓存挡住。
+    expect((await tfs.detect(project, true)).tfs).toBe(true)
   })
 
   it('leaves a Git checkout to the Git path', async () => {
@@ -245,12 +297,34 @@ describe('TfsService', () => {
     expect(adds[0]?.args).toEqual(['vc', 'add', path.join(project, 'src', 'New.cs'), '/noprompt'])
   })
 
+  it('scans detected changes and adds the unignored ones', async () => {
+    const tfs = service()
+    const result = await tfs.scan(project)
+    expect(result.added).toEqual(['src/New.cs', 'src/Other.cs'])
+    const add = calls.find((call) => call.args[1] === 'add')
+    expect(add?.args).toEqual([
+      'vc', 'add',
+      path.join(project, 'src', 'New.cs'),
+      path.join(project, 'src', 'Other.cs'),
+      '/noprompt'
+    ])
+  })
+
   it('checks in the selected files in one command and reads the changeset', async () => {
     const tfs = service()
     const result = await tfs.checkin(project, ['src/New.cs'], '修复订单')
     expect(result.changeset).toBe(12345)
     const checkin = calls.find((call) => call.args[1] === 'checkin')
     expect(checkin?.args).toEqual(['vc', 'checkin', path.join(project, 'src', 'New.cs'), '/noprompt', '/comment:修复订单'])
+  })
+
+  it('passes a multiline check-in comment through a file', async () => {
+    const tfs = service()
+    await tfs.checkin(project, ['src/New.cs'], '第一行\n第二行')
+    const checkin = calls.find((call) => call.args[1] === 'checkin')
+    const comment = checkin?.args.find((argument) => argument.startsWith('/comment:'))
+    expect(comment?.startsWith('/comment:@')).toBe(true)
+    expect(comment).not.toContain('\n')
   })
 
   it('pulls latest without autoresolve and returns the refreshed status', async () => {
@@ -298,21 +372,9 @@ describe('TfsService', () => {
     await expect(tfs.checkin(project, ['../outside.cs'], 'x')).rejects.toMatchObject({ reason: 'tfs-file-outside' })
   })
 
-  it('blocks a second task in the same TFVC project', async () => {
-    const running = Task.parse({
-      id: 'other',
-      title: '另一个任务',
-      details: '',
-      status: 'running',
-      repos: [{ path: project, worktreePath: null, branch: null }],
-      dependsOn: [],
-      agent: 'claude',
-      createdAt: 0,
-      updatedAt: 0
-    })
-    const tfs = new TfsService(settings, { list: () => [running], isLaunching: () => false }, { listAll: () => [] }, () => {}, {
-      runner, tfPath: 'tf.exe', platform: 'win32'
-    })
-    await expect(tfs.guardTask('current', [project])).rejects.toMatchObject({ reason: 'tfs-project-busy' })
+  it('allows several sessions in the same TFVC project and watches it', async () => {
+    const tfs = service()
+    await expect(tfs.guardTask('current', [project])).resolves.toBeUndefined()
+    tfs.close()
   })
 })

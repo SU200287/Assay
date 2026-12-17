@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   AGENT_SKILL_DIRS,
   MAX_MEMORY_CHARS,
+  MAX_SHARED_PROJECT_MEMORY_CHARS,
   memoryCapacity,
   memoryUse,
   type AgentMemory,
@@ -10,6 +11,7 @@ import {
   type KnowledgeFolder,
   type KnowledgeVault,
   type MemoryOrigin,
+  type ProjectMemory,
   type RpcConnection
 } from '@antumi/protocol'
 import { useCore } from '../core/core'
@@ -20,7 +22,9 @@ import './memory-panel.css'
 // Agent 记忆与知识库面板：只读写 core 已有的 RPC，不改动任何文件，也不把规则复制到这里。
 // 记忆的容量、待审核和替换规则都在 protocol/core；知识库只读取 Obsidian 注册表与目录结构。
 
-type Tab = 'memory' | 'knowledge'
+type Tab = 'memory' | 'project' | 'knowledge'
+
+type ProjectMemoryList = { memories: ProjectMemory[]; enabled: boolean }
 
 // agentMemories.list 的返回，按面板需要保留同名字段。
 type MemoryList = { memories: AgentMemory[]; enabled: boolean; review?: boolean }
@@ -206,10 +210,345 @@ function MemoryForm({
   )
 }
 
+// 项目共享记忆：读写 core 的 projectMemories.*，按项目主工作区注入同项目的所有 Agent 会话。
+function ProjectMemorySection({ rpc }: { rpc: RpcConnection }) {
+  // 选择器必须返回稳定引用，否则 zustand 每次都会认为状态变化导致无限重渲染。
+  const conversations = useCore((state) => state.conversations)
+  const projectPaths = useMemo(() => {
+    const paths = new Set<string>()
+    for (const conversation of conversations) {
+      for (const project of conversation.projectPaths ?? []) paths.add(project)
+    }
+    return [...paths].sort()
+  }, [conversations])
+  const [selected, setSelected] = useState<string | null>(null)
+  const [list, setList] = useState<ProjectMemoryList | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<MemoryNote | null>(null)
+  const [writing, setWriting] = useState<{ id: string | null; text: string } | null>(null)
+  const [nonce, setNonce] = useState(0)
+
+  useEffect(() => {
+    setSelected((current) => (current && projectPaths.includes(current) ? current : projectPaths[0] ?? null))
+  }, [projectPaths])
+
+  useEffect(() => {
+    if (!selected) {
+      setList(null)
+      setLoading(false)
+      setError(null)
+      return
+    }
+    let alive = true
+    setLoading(true)
+    setError(null)
+    void rpc.call('projectMemories.list', { project: selected }).then((found) => {
+      if (alive) setList(found)
+    }).catch((reason: unknown) => {
+      if (!alive) return
+      setList(null)
+      setError(messageOf(reason))
+    }).finally(() => {
+      if (alive) setLoading(false)
+    })
+    return () => {
+      alive = false
+    }
+  }, [rpc, selected, nonce])
+
+  useEffect(() => {
+    if (!selected) return
+    return rpc.on('projectMemories.changed', ({ project }) => {
+      if (project === selected) setNonce((value) => value + 1)
+    })
+  }, [rpc, selected])
+
+  const save = async (text: string, id: string | null) => {
+    if (!selected || busy) return
+    setBusy('save')
+    setNotice(null)
+    try {
+      const saved = await rpc.call('projectMemories.save', { project: selected, text, ...(id ? { id } : {}) })
+      setList((current) => current ? {
+        ...current,
+        memories: current.memories.some((memory) => memory.id === saved.id)
+          ? current.memories.map((memory) => memory.id === saved.id ? saved : memory)
+          : [...current.memories, saved]
+      } : current)
+      setWriting(null)
+      setNotice({ tone: 'ok', message: '已保存，下一次会话启动时生效。' })
+    } catch (reason) {
+      setNotice({ tone: 'error', message: `保存失败：${messageOf(reason)}` })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const remove = async (memory: ProjectMemory) => {
+    if (busy) return
+    setBusy(memory.id)
+    try {
+      await rpc.call('projectMemories.remove', { id: memory.id })
+      setList((current) => current ? { ...current, memories: current.memories.filter((each) => each.id !== memory.id) } : current)
+      setNotice({ tone: 'ok', message: '已删除项目记忆。' })
+    } catch (reason) {
+      setNotice({ tone: 'error', message: `删除失败：${messageOf(reason)}` })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const clear = async () => {
+    if (!selected || busy) return
+    setBusy('clear')
+    try {
+      await rpc.call('projectMemories.clear', { project: selected })
+      setList((current) => current ? { ...current, memories: [] } : current)
+      setNotice({ tone: 'ok', message: '已清空该项目的共享记忆。' })
+    } catch (reason) {
+      setNotice({ tone: 'error', message: `清空失败：${messageOf(reason)}` })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const configure = async (enabled: boolean) => {
+    if (!selected || busy) return
+    setBusy('configure')
+    try {
+      await rpc.call('projectMemories.configure', { project: selected, enabled })
+      setList((current) => current ? { ...current, enabled } : current)
+    } catch (reason) {
+      setNotice({ tone: 'error', message: `保存失败：${messageOf(reason)}` })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const memories = list?.memories ?? []
+  const used = memories.reduce((sum, memory) => sum + memory.text.length, 0)
+  const form = writing ? (
+    <ProjectMemoryForm
+      key={writing.id ?? 'new'}
+      initial={writing.text}
+      editing={writing.id !== null}
+      busy={busy === 'save'}
+      onCancel={() => setWriting(null)}
+      onSave={(text) => void save(text, writing.id)}
+    />
+  ) : null
+
+  return (
+    <div className="memory-body" role="tabpanel" aria-label="项目共享记忆">
+      <aside className="memory-side" aria-label="项目">
+        <span className="memory-side-title">项目</span>
+        {projectPaths.length > 0 ? projectPaths.map((project) => (
+          <button
+            key={project}
+            type="button"
+            className="memory-side-item"
+            aria-current={project === selected}
+            title={project}
+            onClick={() => {
+              setSelected(project)
+              setWriting(null)
+              setNotice(null)
+            }}
+          >
+            <span className="memory-side-name">{pathName(project)}</span>
+            <span className="memory-side-meta">{project}</span>
+          </button>
+        )) : <p className="memory-side-note">还没有打开过项目。</p>}
+      </aside>
+      <div className="memory-main">
+        {!selected ? (
+          <p className="memory-empty">请选择一个项目。</p>
+        ) : (
+          <>
+            <div className="memory-main-head">
+              <div className="memory-title">
+                <strong>{pathName(selected)}</strong>
+                <span className="memory-subtitle" title={selected}>同项目的所有 Agent 共享，会话启动时自动注入</span>
+              </div>
+              <div className="memory-switches">
+                <label className="memory-switch" title="关闭后保留已有条目，但运行时不注入">
+                  <input
+                    type="checkbox"
+                    checked={list?.enabled ?? false}
+                    disabled={!list || busy !== null}
+                    onChange={(event) => void configure(event.currentTarget.checked)}
+                  />
+                  启用共享记忆
+                </label>
+              </div>
+            </div>
+            <MemoryNoteLine note={notice} />
+            {list?.enabled === false ? <p className="memory-hint">共享记忆已关闭：已有条目保留，但不会注入任何 Agent 会话。</p> : null}
+            {error ? (
+              <div className="memory-notice" role="alert">
+                <span>没能读取项目记忆：{error}</span>
+                <button type="button" className="btn small" onClick={() => setNonce((value) => value + 1)}>重试</button>
+              </div>
+            ) : loading && !list ? (
+              <p className="memory-empty">正在读取项目共享记忆…</p>
+            ) : list ? (
+              <>
+                <div className="memory-toolbar">
+                  <button type="button" className="btn small" disabled={busy !== null || writing !== null} onClick={() => setWriting({ id: null, text: '' })}>
+                    <Icon name="plus" size={12} />
+                    添加项目记忆
+                  </button>
+                  {memories.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn ghost small"
+                      disabled={busy !== null}
+                      onClick={() => {
+                        void confirmAction({
+                          title: `清空「${pathName(selected)}」的项目共享记忆？`,
+                          description: `会永久删除 ${memories.length} 条项目记忆，无法恢复。`,
+                          confirmLabel: '清空共享记忆',
+                          danger: true
+                        }).then((confirmed) => { if (confirmed) void clear() })
+                      }}
+                    >
+                      {busy === 'clear' ? '清空中…' : '清空'}
+                    </button>
+                  ) : null}
+                </div>
+                {writing?.id === null ? form : null}
+                {memories.length === 0 && writing?.id !== null ? (
+                  <p className="memory-empty">还没有项目共享记忆。写在这里的规范、命令和踩坑会注入同项目的每个 Agent 会话。</p>
+                ) : null}
+                {memories.length > 0 ? (
+                  <section className="memory-group" aria-label="项目共享条目">
+                    <div className="memory-group-head">
+                      <strong>共享条目</strong>
+                      <span className={`memory-group-cap${used >= MAX_SHARED_PROJECT_MEMORY_CHARS * 0.9 ? ' near' : ''}`}>
+                        {used} / {MAX_SHARED_PROJECT_MEMORY_CHARS} 字
+                      </span>
+                    </div>
+                    <ul className="memory-list">
+                      {memories.map((memory) => (
+                        <li key={memory.id} className="memory-row">
+                          {writing?.id === memory.id ? form : (
+                            <>
+                              <div className="memory-row-body">
+                                <p className="memory-text">{memory.text}</p>
+                                <p className="memory-row-meta">
+                                  <span>项目共享</span>
+                                  <time dateTime={new Date(memory.updatedAt).toISOString()} title={timeText(memory.updatedAt)}>
+                                    {new Date(memory.updatedAt).toLocaleDateString('zh-CN')}
+                                  </time>
+                                </p>
+                              </div>
+                              <div className="memory-row-actions">
+                                <button
+                                  type="button"
+                                  className="tool-btn"
+                                  title="编辑"
+                                  aria-label={`编辑：${memory.text}`}
+                                  disabled={busy !== null}
+                                  onClick={() => setWriting({ id: memory.id, text: memory.text })}
+                                >
+                                  <Icon name="pencil" size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tool-btn memory-danger"
+                                  title="删除"
+                                  aria-label={`删除：${memory.text}`}
+                                  disabled={busy !== null}
+                                  onClick={() => {
+                                    void confirmAction({
+                                      title: '删除这条项目记忆？',
+                                      description: '删除后同项目的 Agent 之后不会再收到它。',
+                                      confirmLabel: '删除记忆',
+                                      danger: true
+                                    }).then((confirmed) => { if (confirmed) void remove(memory) })
+                                  }}
+                                >
+                                  删除
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+              </>
+            ) : null}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ProjectMemoryForm({ initial, editing, busy, onSave, onCancel }: {
+  initial: string
+  editing: boolean
+  busy: boolean
+  onSave(text: string): void
+  onCancel(): void
+}) {
+  const [text, setText] = useState(initial)
+  const written = text.trim()
+  const tooLong = text.length > MAX_MEMORY_CHARS
+  // 表单内的校验错误与保存错误共用提示行；保存失败由父组件 notice 展示，这里只拦空值和超长。
+  const localProblem = tooLong ? `最多 ${MAX_MEMORY_CHARS} 个字符。` : null
+  return (
+    <form
+      className="memory-form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (busy || !written || tooLong) return
+        onSave(written)
+      }}
+    >
+      <textarea
+        className="real-input memory-form-text"
+        rows={2}
+        autoFocus
+        value={text}
+        disabled={busy}
+        placeholder="一句话，例如：集成测试前先启动 docker compose"
+        aria-label="项目共享记忆内容"
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            if (!busy && written && !tooLong) onSave(written)
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!busy) onCancel()
+          }
+        }}
+      />
+      <div className="memory-form-row">
+        <span className="memory-form-scope">适用于：当前项目的所有 Agent</span>
+        <span className={`memory-count${tooLong ? ' over' : ''}`}>{text.length} / {MAX_MEMORY_CHARS}</span>
+        <button type="button" className="btn small" disabled={busy} onClick={onCancel}>取消</button>
+        <button type="submit" className="btn primary small" disabled={busy || !written || tooLong}>
+          {busy ? '保存中…' : editing ? '保存' : '添加'}
+        </button>
+      </div>
+      {localProblem ? <p className="memory-notice" role="alert">{localProblem}</p> : null}
+    </form>
+  )
+}
+
 export function MemoryPanel({ onClose }: { onClose: () => void }) {
   const rpc = useCore((state) => state.rpc)
   const [tab, setTab] = useState<Tab>('memory')
   const memorySupported = rpc !== null && rpc.features.includes('agent-memory')
+  const projectSupported = rpc !== null && rpc.features.includes('project-memory')
   const knowledgeSupported = rpc !== null && rpc.features.includes('knowledge-base')
 
   // Agent Profile：面板打开时读取一次，归档的 Profile 不展示。
@@ -698,6 +1037,17 @@ export function MemoryPanel({ onClose }: { onClose: () => void }) {
               >
                 记忆
               </button>
+              {projectSupported ? (
+                <button
+                  type="button"
+                  role="tab"
+                  className="memory-tab"
+                  aria-selected={tab === 'project'}
+                  onClick={() => setTab('project')}
+                >
+                  项目共享
+                </button>
+              ) : null}
               <button
                 type="button"
                 role="tab"
@@ -720,6 +1070,8 @@ export function MemoryPanel({ onClose }: { onClose: () => void }) {
               core 未连接，无法读取 Agent 记忆或知识库。连接 core 后重新打开此面板。
             </p>
           </div>
+        ) : tab === 'project' && projectSupported ? (
+          <ProjectMemorySection rpc={rpc} />
         ) : tab === 'memory' ? (
           <div className="memory-body" role="tabpanel" aria-label="Agent 记忆">
             <aside className="memory-side" aria-label="Agent Profile">

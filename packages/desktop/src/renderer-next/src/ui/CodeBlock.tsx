@@ -18,7 +18,8 @@ export function CodeBlock({
   language,
   text,
   children,
-  onRun
+  onRun,
+  onPaste
 }: {
   /** 围栏语言，例如 ts、bash；没有语言时为空字符串。 */
   language: string
@@ -28,6 +29,8 @@ export function CodeBlock({
   children?: ReactNode
   /** 可运行的单行 shell 命令；没有时不显示运行按钮。 */
   onRun?: () => void
+  /** 多行 shell 命令：只粘贴到终端，不自动执行。 */
+  onPaste?: () => void
 }) {
   const [copied, setCopied] = useState<CopyState>('idle')
   const [showLines, setShowLines] = useState(false)
@@ -63,6 +66,16 @@ export function CodeBlock({
           {onRun ? (
             <button type="button" className="md-code-action md-code-run" title="在终端中运行" onClick={onRun}>
               运行
+            </button>
+          ) : null}
+          {onPaste ? (
+            <button
+              type="button"
+              className="md-code-action md-code-paste"
+              title="粘贴到终端，不自动执行"
+              onClick={onPaste}
+            >
+              粘贴
             </button>
           ) : null}
           <button

@@ -54,6 +54,35 @@ export function stepwise(format: DiscussionFormat | undefined): boolean {
   return format !== undefined && format !== 'roundtable'
 }
 
+// 把讨论结论整理成可执行规格，供“转为任务/交给团队”使用。
+export function discussionSpec(
+  discussion: Pick<Discussion, 'title' | 'requirements' | 'projectPaths'>,
+  topic: string,
+  conclusion: string
+): string {
+  const requirements = discussion.requirements?.trim()
+  return [
+    `# 规格：${discussion.title}`,
+    '',
+    '## 来源',
+    `讨论「${discussion.title}」`,
+    ...(discussion.projectPaths.length ? [`涉及项目：${discussion.projectPaths.join('、')}`] : []),
+    '',
+    '## 议题',
+    topic.trim() || '（无）',
+    '',
+    '## 约束与要求',
+    requirements || '无额外要求。',
+    '',
+    '## 讨论结论',
+    conclusion.trim() || '（无结论）',
+    '',
+    '## 执行要求',
+    '- 先根据以上规格确认实现计划与验收标准，再实施改动；',
+    '- 完成后说明改动范围、验证命令与结果，以及仍需人工确认的事项。'
+  ].join('\n')
+}
+
 export const DEFAULT_DISCUSSION_REQUIREMENTS = [
   '- 观点要具体，给出理由；不确定的地方直接说不确定。',
   '- 每次发言尽量控制在 600 字以内，除非主题确实需要更多。'

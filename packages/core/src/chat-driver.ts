@@ -35,7 +35,7 @@ export type ChatRecord =
   // before restores a failed send to its original position without clearing the queue; move
   // reorders without releasing it. options are the model, effort and permission mode it was
   // queued under. paused with no text sets whether the queue drains by itself (reason why).
-  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean; options?: ChatQueued['options']; paused?: boolean; reason?: string }
+  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; editLease?: string; deliveryAttempt?: string; literalSlashPrompt?: boolean; options?: ChatQueued['options']; paused?: boolean; reason?: string; afterStop?: boolean }
   | { dir: 'exit'; at: number; code: number | null; stderr: string }
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }

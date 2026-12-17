@@ -30,29 +30,48 @@
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 5px;
-  max-width: 190px;
   min-width: 0;
-  padding: 4px 8px;
+  max-width: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--text-2);
-  font: inherit;
-  font-size: 10.5px;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .real-terminal-tab:hover {
   color: var(--text);
 }
 
-.real-terminal-tab[aria-selected='true'] {
+.real-terminal-tab[data-dragging] {
+  opacity: 0.45;
+}
+
+.real-terminal-tab[data-drop-target] {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.real-terminal-tab[data-active] {
   border-color: var(--accent);
   background: var(--accent-bg);
   color: var(--text);
+}
+
+.real-terminal-tab-main {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px 4px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
 }
 
 .real-terminal-tab-title {
@@ -61,10 +80,44 @@
   text-overflow: ellipsis;
 }
 
+/* 后台输出了内容、用户还没看这个标签。 */
+.real-terminal-tab-unread {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .real-terminal-tab-exited {
   flex: 0 0 auto;
-  color: var(--warn);
+  color: var(--text-3);
   font-size: 10px;
+}
+
+.real-terminal-tab-exited[data-failed] {
+  color: var(--danger);
+}
+
+.real-terminal-tab-close {
+  flex: 0 0 auto;
+  padding: 2px 6px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.real-terminal-tab-close:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.real-terminal-tab-close:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .real-terminal-bar .icon-btn {
@@ -98,6 +151,29 @@
   min-height: 320px;
 }
 
+/* 一个终端一个视图；切标签只隐藏，不卸载，xterm 的滚动位置和选区因此保留。 */
+.real-terminal-view {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.real-terminal-view[hidden],
+.real-terminal-panel[hidden] {
+  display: none !important;
+}
+
+/* 查找条打开时占一行；surface 只负责吃满剩余高度，xterm 再吃满 surface。 */
+.real-terminal-surface {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* shell.css 给 .real-terminal 留了 320px 最小高度；这里由外层 body 承担，xterm 才能吃满剩余空间。 */
 .real-terminal-body .real-terminal {
   flex: 1 1 auto;
@@ -125,12 +201,492 @@
 }
 
 /* xterm 6 puts the scroll surface on .xterm-scrollable-element with an inline light background;
-   follow the app tokens so a dark terminal is not a white rectangle. */
+   follow the terminal background so a dark terminal is not a white rectangle. */
 .real-terminal .xterm .xterm-scrollable-element {
-  background-color: var(--bg) !important;
+  background-color: var(--code-bg) !important;
 }
 
-/* The rows layer is the one xterm paints over its viewport; keep it on the app background too. */
+/* The rows layer is the one xterm paints over its viewport; keep it on the terminal background too. */
 .real-terminal .xterm .xterm-rows {
-  background-color: var(--bg) !important;
+  background-color: var(--code-bg) !important;
+}
+
+/* 终端内查找条：不遮挡 xterm，打开时只占顶部一行。 */
+.real-terminal-find {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+
+.real-terminal-find-input {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 6px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.real-terminal-find-input:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.real-terminal-find-count {
+  flex: 0 0 auto;
+  min-width: 40px;
+  color: var(--text-3);
+  font-size: 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.real-terminal-find-toggle,
+.real-terminal-find-step,
+.real-terminal-find-close {
+  flex: 0 0 auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.real-terminal-find-toggle[aria-pressed='true'] {
+  border-color: var(--border);
+  background: var(--fill);
+  color: var(--text);
+}
+
+.real-terminal-find-toggle:hover,
+.real-terminal-find-step:hover,
+.real-terminal-find-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* 选中终端输出后浮在选区旁的引用按钮。 */
+.real-terminal-selection-action {
+  position: absolute;
+  z-index: 6;
+}
+
+.real-terminal-selection-quote {
+  padding: 4px 9px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font: inherit;
+  font-size: 10.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.real-terminal-selection-quote:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 终端右键菜单：固定定位，和文件树菜单相同的视觉层级。 */
+.real-terminal-menu {
+  position: fixed;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.real-terminal-menu button {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.real-terminal-menu button:hover:not(:disabled),
+.real-terminal-menu button:focus-visible {
+  background: var(--fill);
+  outline: none;
+}
+
+.real-terminal-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.real-terminal-menu button.is-danger {
+  color: var(--danger);
+}
+
+.real-terminal-menu-separator {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}
+
+/* 保存的终端命令：工具栏按钮打开，命令列表和新增/编辑表单共用一个小面板。 */
+.terminal-commands-menu {
+  position: fixed;
+  z-index: 420;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-width: calc(100vw - 8px);
+  max-height: min(70vh, 460px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.terminal-commands-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 6px;
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.terminal-commands-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.terminal-commands-close:hover { color: var(--danger); }
+
+.terminal-commands-search {
+  flex: none;
+  height: 26px;
+  margin-bottom: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.terminal-commands-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.terminal-commands-label {
+  padding: 4px 4px 3px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+.terminal-command-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.terminal-command-row:hover { background: var(--fill); }
+
+.terminal-command-send {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.terminal-command-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-command-tag {
+  flex: none;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-3);
+  font-size: 9px;
+}
+
+.terminal-command-text {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-command-action {
+  flex: none;
+  width: 24px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.terminal-command-action:hover { background: var(--fill); color: var(--text); }
+.terminal-command-action:last-child:hover { color: var(--danger); }
+.terminal-command-action[data-confirming] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.terminal-commands-empty {
+  padding: 14px 8px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.terminal-commands-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.terminal-command-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.terminal-command-add:hover { background: var(--fill); }
+
+.terminal-commands-hint {
+  color: var(--text-3);
+  font-size: 9px;
+  text-align: right;
+}
+
+.terminal-commands-error {
+  padding: 5px 4px 0;
+  color: var(--danger);
+  font-size: 10px;
+}
+
+.terminal-command-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.terminal-command-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.terminal-command-form textarea,
+.terminal-command-form input:not([type='checkbox']) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 6px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.terminal-command-form textarea {
+  resize: vertical;
+  font-family: var(--mono);
+  line-height: 1.5;
+}
+
+.terminal-command-run {
+  flex-direction: row !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px !important;
+}
+
+.terminal-command-run small {
+  flex-basis: 100%;
+  padding-left: 19px;
+  color: var(--text-3);
+}
+
+.terminal-command-scope {
+  display: inline-flex;
+  align-self: flex-start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.terminal-command-scope button {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.terminal-command-scope button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--text);
+}
+
+.terminal-command-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* 终端快速设置：与保存命令面板同一层级和视觉语言。 */
+.terminal-settings-menu {
+  position: fixed;
+  z-index: 420;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 300px;
+  max-width: calc(100vw - 8px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.terminal-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+}
+
+.terminal-setting-row > span {
+  flex: 0 0 34px;
+  color: var(--text-2);
+}
+
+.terminal-setting-row small {
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.terminal-setting-row input[type='number'] {
+  width: 68px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 5px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.terminal-setting-row input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 60px;
+  accent-color: var(--accent);
+}
+
+.terminal-setting-segment {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+
+.terminal-setting-segment button {
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.terminal-setting-segment button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--text);
+}
+
+.terminal-setting-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--text-2);
+}
+
+.terminal-setting-check input {
+  accent-color: var(--accent);
 }

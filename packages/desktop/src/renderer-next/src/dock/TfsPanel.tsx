@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TfsChange, TfsChangeKind, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 import { confirmAction } from '../ui/confirm'
 import { Icon } from '../ui/Icon'
 import './tfs-panel.css'
@@ -310,6 +311,7 @@ export function TfsPanel({ project }: { project: string }) {
   const [ignoreFileText, setIgnoreFileText] = useState('')
   const [savingIgnoreFile, setSavingIgnoreFile] = useState(false)
   const [pulling, setPulling] = useState(false)
+  const [scanning, setScanning] = useState(false)
   const [resolving, setResolving] = useState(false)
   const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean; directory: boolean } | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
@@ -319,6 +321,8 @@ export function TfsPanel({ project }: { project: string }) {
   const diffRequest = useRef(0)
   // 用户主动取消的路径；刷新时保留，避免“刚取消又被勾上”。
   const deselected = useRef(new Set<string>())
+  // 首次加载会先扫描/补 add，期间不要被扫描自己发出的 tfs.changed 再触发一次完整读取。
+  const initializing = useRef(false)
 
   const applyStatus = useCallback((next: TfsStatus, keepSelection: boolean) => {
     setStatus(next)
@@ -351,6 +355,26 @@ export function TfsPanel({ project }: { project: string }) {
     }
   }, [rpc, project, applyStatus])
 
+  // 扫描 TFVC 里“检测到但未加入”的文件（watcher 启动前创建、或事件漏掉），补 add 后再读状态。
+  const scanAndRefresh = async () => {
+    if (!rpc || scanning) return
+    initializing.current = true
+    setScanning(true)
+    setError(null)
+    try {
+      const result = await rpc.call('tfs.scan', { project })
+      // 扫描自己会广播；这里显式刷新一次，期间先压住通知，避免重复读状态。
+      await refresh()
+      if (result.added.length > 0) notify(`已加入 ${result.added.length} 个新增文件`)
+      if (result.failed.length > 0) notify(`有 ${result.failed.length} 个新增文件未能加入：${result.failed[0]?.message ?? ''}`, { tone: 'error' })
+    } catch (failure) {
+      setError(errorText(failure))
+    } finally {
+      initializing.current = false
+      setScanning(false)
+    }
+  }
+
   useEffect(() => {
     if (!rpc || !project) return
     let cancelled = false
@@ -369,6 +393,7 @@ export function TfsPanel({ project }: { project: string }) {
     setUndoing(false)
     diffRequest.current += 1
     deselected.current = new Set()
+    initializing.current = true
     setLoading(true)
     void (async () => {
       try {
@@ -387,6 +412,7 @@ export function TfsPanel({ project }: { project: string }) {
       } catch (failure) {
         if (!cancelled) setError(errorText(failure))
       } finally {
+        initializing.current = false
         if (!cancelled) setLoading(false)
       }
     })()
@@ -401,6 +427,8 @@ export function TfsPanel({ project }: { project: string }) {
     let timer: number | undefined
     const off = rpc.on('tfs.changed', ({ project: changed }) => {
       if (changed.toLowerCase() !== project.toLowerCase()) return
+      // 首次加载期间（detect/status）先压住广播；加载后的后台扫描会正常触发刷新。
+      if (initializing.current) return
       if (timer !== undefined) window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         timer = undefined
@@ -669,7 +697,7 @@ export function TfsPanel({ project }: { project: string }) {
     }
   }
 
-  const busy = loading || checkingIn || pulling || resolving || savingIgnoreFile || undoing || Boolean(status?.busy)
+  const busy = loading || checkingIn || pulling || scanning || resolving || savingIgnoreFile || undoing || Boolean(status?.busy)
   const conflicts = status?.changes.filter((change) => change.conflict) ?? []
   // 忽略项不进入树；冲突项即使命中忽略规则也保留，否则用户看不到必须解决的问题。
   const hiddenIgnored = status?.changes.filter((change) => change.ignored && !change.conflict).length ?? 0
@@ -687,6 +715,9 @@ export function TfsPanel({ project }: { project: string }) {
         </span>
         <button type="button" className="btn small ghost" disabled={busy} onClick={() => void getLatest()}>
           {pulling ? '获取中…' : '获取最新'}
+        </button>
+        <button type="button" className="btn small ghost" disabled={busy} onClick={() => void scanAndRefresh()} title="查找 TFVC 检测到但未加入的文件（大项目可能较慢）">
+          {scanning ? '扫描中…' : '扫描新增'}
         </button>
         <button type="button" className="btn small ghost" disabled={busy} onClick={() => void refresh()}>
           刷新
@@ -728,6 +759,7 @@ export function TfsPanel({ project }: { project: string }) {
         ) : (
           <>
             <div className="section-label">挂起更改</div>
+            <div className="note">同一 TFVC 项目的多个会话共享挂起更改；签入时请只勾选本会话的文件。</div>
             {hiddenIgnored > 0 ? <div className="note">已隐藏 {hiddenIgnored} 个被忽略的挂起项。</div> : null}
             {visibleChanges.length > 0 ? (
               <div className="tfs-change-tree">
@@ -810,10 +842,12 @@ export function TfsPanel({ project }: { project: string }) {
             ) : null}
 
             <div className="tfs-comment">
-              <input
-                className="real-input"
+              <AutoGrowTextarea
+                className="real-input tfs-comment-input"
                 aria-label="签入说明"
                 placeholder="签入说明（可留空）"
+                title="Enter 换行"
+                rows={2}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
                 disabled={checkingIn}

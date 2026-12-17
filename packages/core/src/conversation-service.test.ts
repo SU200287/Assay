@@ -749,6 +749,33 @@ describe('ConversationService', () => {
     expect(store.get(kept.id)?.archivedAt).toBeNull()
   })
 
+  it('records the files the workspace changed during each turn, including script writes', async () => {
+    const project = path.join(root, 'turn-changes-project')
+    mkdirSync(project, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', project])
+    writeFileSync(path.join(project, 'base.txt'), 'base\n')
+    execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'])
+    execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'init'])
+    mkdirSync(path.join(project, 'Scripts'), { recursive: true })
+    const created = await service.create('claude', [project], false, { deferStart: true })
+    await service.continue(created.id)
+    daemon.reply = (sessionId) => {
+      // 模拟 Agent 通过脚本写文件：不经过 Write/Edit 工具，也要能从工作区改动里记录。
+      writeFileSync(path.join(project, 'Scripts', 'delivery.sql'), 'select 1;\n')
+      daemon.emit(sessionId, { type: 'assistant', uuid: 'uuid-script', message: { id: 'msg-script', content: [{ type: 'text', text: 'done' }] }, parent_tool_use_id: null })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 5 })
+    }
+    await service.send(created.id, 'go')
+    let changes: Awaited<ReturnType<ConversationService['turnChanges']>> = []
+    for (let attempt = 0; attempt < 100 && changes.length === 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      changes = await service.turnChanges(created.id)
+    }
+    expect(changes).toHaveLength(1)
+    expect(changes[0]?.files.map((file) => file.path)).toEqual(['Scripts/delivery.sql'])
+    expect(changes[0]?.files[0]).toMatchObject({ change: 'add', additions: 1, deletions: 0 })
+  })
+
   it('starts and sends a plain chat while Git is busy elsewhere', async () => {
     const created = await service.create('claude', [], false, { deferStart: true })
     service.setGitGuard(async () => { throw new Error('Git is busy') })
@@ -1047,6 +1074,21 @@ describe('ConversationService', () => {
     expect(daemon.written(next.sessionId!).filter((frame) => JSON.stringify(frame).includes('"method":"turn/start"'))).toHaveLength(1)
   })
 
+  it('lets only one edit lease withdraw a queued message while its own retry stays idempotent', async () => {
+    const chat = await service.create('claude', [])
+    daemon.reply = () => {}
+    try {
+      await service.send(chat.id, 'first')
+      await service.send(chat.id, 'queued for edit', [], true, false, 'lease-queued')
+      service.cancelQueued(chat.id, 'lease-queued', true, 'client-a')
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [] })
+      expect(() => service.cancelQueued(chat.id, 'lease-queued', true, 'client-b')).toThrow('其他窗口')
+      expect(() => service.cancelQueued(chat.id, 'lease-queued', true, 'client-a')).not.toThrow()
+    } finally {
+      await service.stop(chat.id)
+    }
+  })
+
   it('keeps the old queue when a handoff fails before the new stage commits', async () => {
     const first = await service.create('claude', [])
     const request = daemon.request
@@ -1122,6 +1164,16 @@ describe('ConversationService', () => {
     daemon.emit(first.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
     await waiting
     expect(service.get(first.id).chat?.turn).toBe('idle')
+  })
+
+  it('rejects an interrupt settlement deadline while the original turn is running', async () => {
+    const first = await service.create('claude', [])
+    daemon.reply = () => {}
+    await service.send(first.id, 'long work')
+    await expect(service.requireSettled(first.id, 5)).rejects.toMatchObject({ reason: 'chat-stop-timeout' })
+    expect(service.get(first.id).chat?.turn).toBe('running')
+    daemon.emit(first.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+    await expect(service.requireSettled(first.id, 5)).resolves.toBeUndefined()
   })
 
   it('addresses interrupt recovery to the same turn, never the next turn or session', async () => {
@@ -1638,6 +1690,8 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
     expect(store.workspacePreparation(created.id)).toMatchObject({ worktree: false, projects: [] })
     const starting = service.continue(created.id)
+    // Starting clears the TFVC guard first, so model discovery is reached a tick later.
+    await settle()
     expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined)
     expect(service.get(created.id).starting).toBe(true)
     expect(daemon.spawns).toHaveLength(0)
@@ -1733,6 +1787,53 @@ describe('ConversationService', () => {
     await starting
     expect(daemon.spawns).toHaveLength(1)
     expect(store.workspacePreparation(created.id)).toBeNull()
+  })
+
+  it('deletes a conversation whose agent is still starting, stopping its workspace setup', async () => {
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    execFileSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
+    let setupSignal: AbortSignal | undefined
+    const setUp = vi.fn((_id: string, _worktrees: readonly unknown[], _setups: readonly unknown[], signal?: AbortSignal) =>
+      new Promise<string[]>((resolve) => {
+        setupSignal = signal
+        signal?.addEventListener('abort', () => resolve([]), { once: true })
+      }))
+    service.setWorktreeSetup({ requireTrusted: async () => [{ topLevel: app, repoPath: app, hash: 'h', config: { setup: 'install' } }], setUp })
+    const created = await service.create('claude', [app], undefined, { worktree: true, deferStart: true, deferWorkspace: true })
+    const starting = service.continue(created.id).catch((error: unknown) => error)
+    while (!setUp.mock.calls.length) await settle()
+    expect(service.get(created.id).starting).toBe(true)
+    // Deleting while the setup runs must not be refused: it stops the start it was waiting on.
+    await service.delete(created.id)
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(setupSignal?.aborted).toBe(true)
+    expect(daemon.spawns).toHaveLength(0)
+    expect(() => service.get(created.id)).toThrow()
+  })
+
+  it('deletes a conversation while its agent is starting, stopping the agent already spawned', async () => {
+    const created = await service.create('antigravity', [], false, { deferStart: true })
+    const sessionId = `pipe-${daemon.spawns.length + 1}`
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    daemon.exitOnKill = true
+    const starting = service.continue(created.id).catch((error: unknown) => error)
+    const waitFor = (method: string) =>
+      vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    try {
+      await waitFor('initialize')
+      daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+      await waitFor('authenticate')
+      expect(service.get(created.id)).toMatchObject({ starting: true, sessionId })
+      await service.delete(created.id)
+      expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+      expect(daemon.killed).toEqual([{ sessionId, force: false }])
+      expect(() => service.get(created.id)).toThrow()
+    } finally {
+      prepare.mockRestore()
+      await starting
+    }
   })
 
   it('works in a worktree of each project on a branch of its own, leaving the projects as they were', async () => {
@@ -1925,6 +2026,20 @@ describe('ConversationService', () => {
 
     const task = store.create('claude', root, [root], randomUUID(), {}, { id: randomUUID(), title: 'Task' })
     expect(service.setPinned(task.id, true).pinnedAt).toEqual(expect.any(Number))
+  })
+
+  it('keeps a conversation in place when its agent process exits after the last activity', () => {
+    // A turn interrupted at 09:00 whose process lingers until 09:30 must not jump above a chat
+    // whose last turn finished at 09:18: the exit is bookkeeping, not new activity.
+    let clock = 1_000_000
+    store.close()
+    store = new ConversationStore(path.join(root, 'antumi.db'), () => clock)
+    service = serve()
+    const created = store.create('claude', root, [])
+    store.setSession(created.id, 'pipe-late')
+    clock += 30 * 60_000
+    service.handleExit('pipe-late', 0)
+    expect(service.get(created.id)).toMatchObject({ sessionId: null, updatedAt: created.updatedAt })
   })
 
   it('settles a conversation out of the working list, clearing its pin and snooze', () => {
@@ -2784,7 +2899,15 @@ describe('ConversationService', () => {
       const strict = service.stopForTask(task.id)
       const secondResult = Promise.allSettled([second, strict])
       await vi.advanceTimersByTimeAsync(3_001)
-      await expect(service.send(created.id, 'fixture blocked')).rejects.toMatchObject({ reason: 'chat-busy' })
+      const queuedRef = 'queued-during-stop'
+      await service.send(created.id, 'fixture held until settle', [], false, false, queuedRef)
+      expect(service.chatPage(created.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+        queue: expect.arrayContaining([expect.objectContaining({ ref: queuedRef, afterStop: true, held: false })])
+      })
+      // 本用例只验证停止序列；撤回这条消息以免影响后续恢复阶段。
+      service.cancelQueued(created.id, queuedRef)
+      const remaining = service.chatPage(created.id).items.findLast((item) => item.kind === 'state')
+      expect(remaining?.kind === 'state' && remaining.queue.some((entry) => entry.ref === queuedRef)).toBe(false)
       daemon.emit(old, { id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
       const count = () => daemon.written(old).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"')).length
       expect(count()).toBe(1)
@@ -2816,6 +2939,124 @@ describe('ConversationService', () => {
     } finally {
       vi.useRealTimers()
       for (const session of daemon.sessions.keys()) daemon.exit(session, 137)
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('returns from an ACP interrupt before its cancel grace and keeps a process whose turn ended', async () => {
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const old = 'pipe-1'
+    try {
+      const open = async <T,>(starting: Promise<T>, pipe: string): Promise<T> => {
+        const answer = async (id: string, result: unknown) => {
+          await vi.waitFor(() => expect(daemon.written(pipe)).toContainEqual(expect.objectContaining({ id })))
+          daemon.emit(pipe, { id, result })
+        }
+        await answer('antigravity-init', { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, authMethods: [{ id: 'oauth-personal' }] })
+        await answer('antigravity-auth', {})
+        await answer('antigravity-session', { sessionId: 'live-agy', configOptions: [
+          { id: 'mode', name: 'Session Mode', category: 'mode', currentValue: 'plan', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }
+        ] })
+        return starting
+      }
+      const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachmentsAt(root), service)
+      const task = taskService.create({ title: 'Stop fixture', agent: 'antigravity', repos: [root] })
+      const created = await open(service.startForTask({ ...task, agent: 'antigravity' }, {
+        cwd: root, extraDirs: [], planOnly: false, session: 'new'
+      }), old)
+      await service.send(created.id, 'fixture turn')
+      const sessionId = created.sessionId!
+      const key = service.get(created.id).chat?.interruptTurnKey
+      expect(key).toBeTruthy()
+      daemon.exitOnKill = false
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const interrupted = service.interrupt(created.id, { sessionId, interruptTurnKey: key! })
+      let returned = false
+      void interrupted.then(() => { returned = true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(returned).toBe(true)
+      expect(daemon.written(old)).toContainEqual(expect.objectContaining({ method: 'session/cancel' }))
+      // 回合在宽限内自行结束：不杀进程，也不留下阻塞下一轮的停止状态。
+      daemon.emit(old, { id: 'antigravity-prompt-1', result: { stopReason: 'cancelled' } })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(daemon.killed).toEqual([])
+      expect(service.get(created.id).chat?.turn).toBe('idle')
+      await service.send(created.id, 'after cancel')
+      const prompts = () => daemon.written(old).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))
+      expect(prompts()).toHaveLength(2)
+      vi.useRealTimers()
+    } finally {
+      vi.useRealTimers()
+      daemon.exit(old, 143)
+      backend.mockRestore()
+      prepare.mockRestore()
+    }
+  })
+
+  it('sends a message written during a stop once the interrupted turn ends', async () => {
+    const created = await service.create('claude', [root])
+    daemon.reply = () => {}
+    await service.send(created.id, 'first')
+    await settle()
+    const sessionId = created.sessionId!
+    const turnKey = service.get(created.id).chat?.interruptTurnKey
+    expect(turnKey).toBeTruthy()
+    await service.interrupt(created.id, { sessionId, interruptTurnKey: turnKey! })
+    await service.send(created.id, 'held while stopping', [], false, false, 'held-claude')
+    expect(service.chatPage(created.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+      queue: [expect.objectContaining({ ref: 'held-claude', text: 'held while stopping', afterStop: true, held: false })]
+    })
+    daemon.emit(sessionId, { type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'aborted_streaming' })
+    await vi.waitFor(() => {
+      expect(daemon.written(sessionId).some((frame) => JSON.stringify(frame).includes('held while stopping'))).toBe(true)
+    })
+    expect(service.get(created.id).chat?.turn).toBe('running')
+  })
+
+  it('restarts the agent for a message held across a stop that ended its process', async () => {
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const request = daemon.request
+    const spy = vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      const result = await request(method, params)
+      if (method === 'write' && 'data' in params) {
+        const write = daemon.writes.at(-1)
+        const frame = write?.frame && typeof write.frame === 'object' ? write.frame : null
+        const id = frame ? Reflect.get(frame, 'id') : undefined
+        if (id === 'antigravity-init') daemon.emit(write!.sessionId, { id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, authMethods: [{ id: 'oauth-personal' }] } })
+        if (id === 'antigravity-auth') daemon.emit(write!.sessionId, { id, result: {} })
+        if (id === 'antigravity-session') daemon.emit(write!.sessionId, { id, result: { sessionId: 'live-agy', configOptions: [
+          { id: 'mode', name: 'Mode', category: 'mode', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }
+        ] } })
+      }
+      return result
+    })
+    try {
+      daemon.exitOnKill = false
+      const chat = await service.create('antigravity', [], false, { permissionMode: 'ask' })
+      await service.send(chat.id, 'first antigravity turn')
+      const old = chat.sessionId!
+      const stopping = service.stop(chat.id, true)
+      await settle()
+      await service.send(chat.id, 'sent during stop', [], false, false, 'held-acp')
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+        queue: [expect.objectContaining({ ref: 'held-acp', text: 'sent during stop', afterStop: true })]
+      })
+      daemon.exit(old, 143)
+      await stopping
+      await vi.waitFor(() => {
+        expect(service.stages(chat.id)).toHaveLength(2)
+        const resumed = service.get(chat.id).sessionId
+        expect(resumed).toBeTruthy()
+        expect(resumed).not.toBe(old)
+        expect(daemon.written(resumed!).some((frame) => JSON.stringify(frame).includes('sent during stop'))).toBe(true)
+      })
+    } finally {
+      spy.mockRestore()
       backend.mockRestore()
       prepare.mockRestore()
     }
@@ -3195,6 +3436,17 @@ describe('ConversationService', () => {
       .toMatchObject({ params: { sandbox: 'read-only' } })
     await service.handoff(created.id, 'claude', '', true, undefined, { permissionMode: 'plan' })
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+  })
+
+  it('broadcasts the newly chosen options after stopping an idle chat', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    const created = await service.create('claude', [])
+    await service.stop(created.id)
+    events.length = 0
+    await service.setOption(created.id, 'model', 'sonnet')
+    const last = events.findLast((event) => event.type === 'changed' && event.conversation.id === created.id)
+    expect(last).toMatchObject({ type: 'changed', conversation: { chatOptions: { model: 'sonnet' } } })
   })
 
   it('takes options for the next start while no agent runs, from what the last stage offered', async () => {

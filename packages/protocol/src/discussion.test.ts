@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rpcMethods } from './rpc'
-import { DEFAULT_DISCUSSION_REQUIREMENTS, DiscussionCreate, DiscussionMember, MAX_DISCUSSION_REQUIREMENTS, checkAddDiscussionMember, checkDiscussionAction, checkEditDiscussionProjects, checkArchiveDiscussion, checkNewDiscussionTopic, checkRemoveDiscussionMember, checkDiscussionMention, currentTopic, memberLetter, reviewRound, reviewSteps } from './discussion'
+import { DEFAULT_DISCUSSION_REQUIREMENTS, DiscussionCreate, DiscussionMember, MAX_DISCUSSION_REQUIREMENTS, checkAddDiscussionMember, checkDiscussionAction, checkEditDiscussionProjects, checkArchiveDiscussion, checkNewDiscussionTopic, checkRemoveDiscussionMember, checkDiscussionMention, currentTopic, discussionSpec, memberLetter, reviewRound, reviewSteps } from './discussion'
 
 describe('discussion requirements', () => {
   const create = { topic: 'Compare caches', projectPaths: [], members: [{ agent: 'claude', name: 'Ann' }, { agent: 'codex', name: 'Bob' }], chair: 0 }
@@ -133,6 +133,16 @@ describe('a review', () => {
       post(1, id(1), 'draft', 'done'), post(2, id(2), 'review', 'done', 'pass'), post(2, id(3), 'review', 'failed'), post(2, id(3), 'review', 'done', 'pass'), post(2, id(1), 'final', 'done', 'pass', 1)
     ])
     expect(retried.map((step) => [step.stage, step.state, step.verdict])).toEqual([['draft', 'done', null], ['review', 'done', 'pass'], ['final', 'done', 'pass']])
+  })
+
+  it('turns the conclusion into a structured spec with topic, constraints and acceptance prompt', () => {
+    const spec = discussionSpec({ title: '支付改造', requirements: '- 不破坏旧接口', projectPaths: ['/pay'] }, '如何拆分步骤', '先加适配层，再替换旧实现')
+    expect(spec).toContain('# 规格：支付改造')
+    expect(spec).toContain('## 议题\n如何拆分步骤')
+    expect(spec).toContain('## 约束与要求\n- 不破坏旧接口')
+    expect(spec).toContain('## 讨论结论\n先加适配层，再替换旧实现')
+    expect(spec).toContain('涉及项目：/pay')
+    expect(spec).toContain('先根据以上规格确认实现计划与验收标准')
   })
 
   it('keeps its members and topic, and names wait until nothing is out', () => {

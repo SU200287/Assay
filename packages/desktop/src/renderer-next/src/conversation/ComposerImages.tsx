@@ -36,6 +36,11 @@ export type ComposerImagesOptions = {
    * 切换聊天或重启应用后恢复预览、原始文件和已上传的附件 id。
    */
   draftId?: string | null
+  /**
+   * 图片从待发送列表移除（用户点删除或上传时发现重复被丢弃）时回调。
+   * index 是移除前在列表中的位置（0 开始），调用方据此清理正文里的图片标记并重排编号。
+   */
+  onImageDropped?: (key: string, index: number) => void
 }
 
 export const IMAGE_ACCEPT = IMAGE_MIME_TYPES.join(',')
@@ -110,6 +115,7 @@ export function useComposerImages(
   const imagesRef = useRef<PendingImage[]>([])
   const rpcRef = useRef(rpc)
   const onErrorRef = useRef(onError)
+  const onImageDroppedRef = useRef(options?.onImageDropped)
   const urls = useRef(new Set<string>())
   const waiters = useRef(new Map<string, Waiter>())
   const active = useRef(0)
@@ -122,6 +128,10 @@ export function useComposerImages(
   useEffect(() => {
     onErrorRef.current = onError
   }, [onError])
+
+  useEffect(() => {
+    onImageDroppedRef.current = options?.onImageDropped
+  }, [options?.onImageDropped])
 
   const commit = useCallback((next: PendingImage[]) => {
     imagesRef.current = next
@@ -159,12 +169,13 @@ export function useComposerImages(
   }, [])
 
   const drop = useCallback((key: string) => {
-    const target = imagesRef.current.find((image) => image.key === key)
-    if (target) {
-      URL.revokeObjectURL(target.url)
-      urls.current.delete(target.url)
-    }
+    const index = imagesRef.current.findIndex((image) => image.key === key)
+    if (index < 0) return
+    const target = imagesRef.current[index]!
+    URL.revokeObjectURL(target.url)
+    urls.current.delete(target.url)
     commit(imagesRef.current.filter((image) => image.key !== key))
+    onImageDroppedRef.current?.(key, index)
   }, [commit])
 
   const upload = useCallback(async (key: string, connection: Pick<RpcConnection, 'call'>) => {
@@ -238,13 +249,13 @@ export function useComposerImages(
       const next = imagesRef.current.find((image) => image.status === 'queued')
       if (!next) break
       active.current += 1
-      update(next.key, { status: 'uploading', progress: 0 })
+      // 状态必须由 upload() 切换：这里提前改成 uploading 会让 upload 的 queued 守卫直接返回，图片永远停在 0%。
       void upload(next.key, connection).finally(() => {
         active.current -= 1
         pump()
       })
     }
-  }, [update, upload])
+  }, [upload])
 
   const verifyUploaded = useCallback((connection: Pick<RpcConnection, 'call'>, started: number) => {
     for (const item of imagesRef.current) {
@@ -352,6 +363,7 @@ export function useComposerImages(
 
   const addFiles = useCallback((files: readonly File[]) => {
     const accepted: PendingImage[] = []
+    const firstNumber = imagesRef.current.length + 1
     let room = MAX_CHAT_IMAGES - imagesRef.current.length
     for (const file of files) {
       const name = displayName(file)
@@ -397,9 +409,11 @@ export function useComposerImages(
       })
       room -= 1
     }
-    if (!accepted.length) return
+    if (!accepted.length) return []
     commit([...imagesRef.current, ...accepted])
     pump()
+    // 返回新加入图片的正文标记编号（对应待发送列表顺序，从 1 开始）。
+    return accepted.map((image, index) => ({ key: image.key, number: firstNumber + index }))
   }, [commit, ensureWaiter, pump])
 
   const remove = useCallback((key: string) => {
@@ -425,6 +439,23 @@ export function useComposerImages(
     setImages([])
   }, [])
 
+  // 只移除已发送的那几张；不改 generation，发送期间新贴的图片和上传继续保留。
+  const removeKeys = useCallback((keys: readonly string[]) => {
+    if (!keys.length) return
+    const sent = new Set(keys)
+    const kept: PendingImage[] = []
+    for (const image of imagesRef.current) {
+      if (!sent.has(image.key)) {
+        kept.push(image)
+        continue
+      }
+      URL.revokeObjectURL(image.url)
+      urls.current.delete(image.url)
+      waiters.current.delete(image.key)
+    }
+    if (kept.length !== imagesRef.current.length) commit(kept)
+  }, [commit])
+
   // 发送时等待这批图片上传完成，返回去重后的附件 id；任一张失败则整体拒绝。
   const waitForImages = useCallback(async (keys?: readonly string[]): Promise<string[]> => {
     const selected = keys ?? imagesRef.current.map((image) => image.key)
@@ -447,7 +478,7 @@ export function useComposerImages(
   const uploading = images.some((image) => image.status === 'queued' || image.status === 'uploading')
   const failed = images.some((image) => image.status === 'error')
 
-  return { images, addFiles, remove, retry, clear, waitForImages, uploading, failed }
+  return { images, addFiles, remove, retry, clear, removeKeys, waitForImages, uploading, failed }
 }
 
 /** 输入框上方的待发送图片缩略图，带上传进度和失败重试。 */

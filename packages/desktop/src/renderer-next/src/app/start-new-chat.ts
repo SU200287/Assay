@@ -7,6 +7,7 @@ import {
   type AgentKind,
   type ChatModel,
   type ChatSettings,
+  type Conversation,
   type ModelProvider,
   type RpcConnection
 } from '@antumi/protocol'
@@ -88,10 +89,131 @@ async function readChatSettings(rpc: RpcConnection): Promise<ChatSettings | null
   }
 }
 
+export type ReusableChat = Pick<
+  Conversation,
+  'projectGroupPath' | 'projectPaths' | 'title' | 'lastTurn' | 'archivedAt' | 'chat'
+>
+
+// The empty chat a New chat should open instead of leaving another 新会话 in the sidebar: nothing
+// has been sent in it, its agent is not working, it was not archived, and it belongs to the project
+// asked for. A warmed agent publishing a state item does not count as a first message, so such a
+// chat is still empty.
+export function reusableEmptyChat<T extends ReusableChat>(
+  conversations: readonly T[],
+  target: string | null
+): T | undefined {
+  return conversations.find((each) => {
+    const project = each.projectGroupPath ?? each.projectPaths[0] ?? null
+    return (
+      project === target &&
+      each.title === '新会话' &&
+      !each.lastTurn &&
+      each.archivedAt == null &&
+      each.chat?.turn !== 'running'
+    )
+  })
+}
+
+export type ReusableDraftChat = ReusableChat & {
+  agent?: string
+  modelProvider?: string | null
+  chatOptions?: { permissionMode?: string | null; model?: string | null; effort?: string | null } | null
+  starting?: boolean
+}
+
+/**
+ * 复用的空会话（可能是其他项目早先留下的）需要同步到当前记住的模型和推理强度，
+ * 否则选择过的强度只会在当前项目的新会话里出现。
+ * Agent 或 Provider 不同时模型名不可通用，交给调用方按原值打开，避免写入无效组合。
+ */
+export function reusedChatOptionChanges(
+  reusable: ReusableDraftChat,
+  agent: AgentKind,
+  provider: string | null,
+  desired: { model: string; effort: string }
+): { model?: string; effort?: string } {
+  if (reusable.agent && reusable.agent !== agent) return {}
+  if ((reusable.modelProvider ?? null) !== provider) return {}
+  const changes: { model?: string; effort?: string } = {}
+  if (desired.model && desired.model !== (reusable.chatOptions?.model ?? '')) changes.model = desired.model
+  if (desired.effort && desired.effort !== (reusable.chatOptions?.effort ?? '')) changes.effort = desired.effort
+  return changes
+}
+
+// 正在启动的 Agent 会暂时拒绝 setOption，短暂等待后重试；其他错误不阻塞打开会话。
+async function applyEmptyChatOption(
+  rpc: RpcConnection,
+  id: string,
+  option: 'model' | 'effort',
+  value: string
+): Promise<void> {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      await rpc.call('conversations.setOption', { id, option, value })
+      return
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (attempt < 11 && /starting/i.test(message)) {
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        continue
+      }
+      useShell.getState().notify(
+        `无法切换空会话的${option === 'model' ? '模型' : '推理强度'}：${message}`,
+        { tone: 'error' }
+      )
+      return
+    }
+  }
+}
+
+/**
+ * 新聊天草稿页发送失败后再次提交时，复用上次创建但未发出消息的空会话；
+ * 必须 Agent、服务商、模型、强度和权限模式全部一致，避免把旧配置带进新发送。
+ */
+export function reusableDraftChat<T extends ReusableDraftChat>(
+  conversations: readonly T[],
+  target: {
+    project: string
+    agent: AgentKind
+    model: string | null
+    effort: string | null
+    permissionMode: string | null
+    provider: string | null
+  }
+): T | undefined {
+  return conversations.find((each) => {
+    const project = each.projectGroupPath ?? each.projectPaths[0] ?? null
+    return (
+      project === target.project &&
+      each.title === '新会话' &&
+      !each.lastTurn &&
+      each.archivedAt == null &&
+      each.chat?.turn !== 'running' &&
+      !each.starting &&
+      each.agent === target.agent &&
+      (each.modelProvider ?? null) === target.provider &&
+      (each.chatOptions?.permissionMode ?? null) === target.permissionMode &&
+      (each.chatOptions?.model ?? null) === target.model &&
+      (each.chatOptions?.effort ?? null) === target.effort
+    )
+  })
+}
+
+// Creating a chat takes several calls (agent status, catalog), and New chat stays pressable while
+// they run. A second press would read the same list and leave another 新会话 behind, so calls wait
+// for the one before and then see the chat it opened.
+let lastStart: Promise<void> = Promise.resolve()
+
+export function startNewChat(path?: string): Promise<void> {
+  const started = lastStart.then(() => startNewChatOnce(path))
+  lastStart = started.catch(() => undefined)
+  return started
+}
+
 // Opens an ordinary empty conversation. Creating it before the first message keeps the composer,
 // project and agent choices on the same page as every later turn; select() is what actually moves
 // the shell, so a slow create can never leave the previous conversation on screen.
-export async function startNewChat(path?: string): Promise<void> {
+async function startNewChatOnce(path?: string): Promise<void> {
   const core = useCore.getState()
   const shell = useShell.getState()
   const active = core.activeId ? core.conversations.find((each) => each.id === core.activeId) : undefined
@@ -101,6 +223,7 @@ export async function startNewChat(path?: string): Promise<void> {
     active &&
     active.title === '新会话' &&
     !active.lastTurn &&
+    active.archivedAt == null &&
     active.chat?.turn !== 'running' &&
     // A warmed agent publishes a state item before anything is sent; it is still an empty chat,
     // so New chat focuses it instead of leaving another 新会话 in the sidebar.
@@ -160,28 +283,6 @@ export async function startNewChat(path?: string): Promise<void> {
     target = picked
   }
 
-  // One empty chat per project: switching away and pressing New chat again opens that draft
-  // instead of leaving another 新会话 behind. A warmed state item is still an empty chat.
-  const reusable = core.conversations.find((each) => {
-    const project = each.projectGroupPath ?? each.projectPaths[0] ?? null
-    return (
-      project === target &&
-      each.id !== active?.id &&
-      each.title === '新会话' &&
-      !each.lastTurn &&
-      each.chat?.turn !== 'running'
-    )
-  })
-  if (reusable) {
-    if (core.rpc && !reusable.sessionId && !reusable.starting) {
-      warmAgent(core.rpc, reusable.id, reusable.chatOptions?.permissionMode === 'bypass')
-    }
-    shell.openChat(reusable.id)
-    await core.select(reusable.id)
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus())
-    return
-  }
-
   const [providerResult, settings] = await Promise.all([readProviders(rpc), readChatSettings(rpc)])
   if (providerResult.error) {
     shell.notify(`无法读取模型 Provider：${providerResult.error}，将使用本机账号。`, { tone: 'error' })
@@ -228,6 +329,25 @@ export async function startNewChat(path?: string): Promise<void> {
     : undefined
   const permissionMode =
     draftedMode && permission.offered.includes(draftedMode) ? draftedMode : permission.mode
+
+  // One empty chat per project: switching away and pressing New chat again opens that draft
+  // instead of leaving another 新会话 behind. The chat already on screen counts too: pressing a
+  // project's own New chat button must focus it rather than add a second empty one.
+  const reusable = reusableEmptyChat(core.conversations, target)
+  if (reusable) {
+    // 空会话可能是早先项目留下的旧选择，先同步到刚解析出的模型和推理强度再打开。
+    const changes = reusedChatOptionChanges(reusable, agent, provider, defaults)
+    if (changes.model) await applyEmptyChatOption(rpc, reusable.id, 'model', changes.model)
+    if (changes.effort) await applyEmptyChatOption(rpc, reusable.id, 'effort', changes.effort)
+    if (changes.model || changes.effort) rememberChatDefaults(agent, defaults, provider)
+    if (core.rpc && !reusable.sessionId && !reusable.starting) {
+      warmAgent(core.rpc, reusable.id, reusable.chatOptions?.permissionMode === 'bypass')
+    }
+    shell.openChat(reusable.id)
+    await core.select(reusable.id)
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus())
+    return
+  }
 
   const created = await rpc.call('conversations.create', {
     agent,

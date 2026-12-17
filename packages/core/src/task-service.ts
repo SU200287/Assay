@@ -48,6 +48,7 @@ import {
   type TaskImage,
   type TaskRepo,
   type TaskSource,
+  type TaskReviewNote,
   type ScheduleTaskBlocker,
   type TaskStatus,
   type TurnEvidence,
@@ -1093,15 +1094,46 @@ export class TaskService {
   // A failed, stale or regressed check keeps a task from being accepted. Only the newest run of
   // each command counts: an old failure followed by a pass is history, not a blocker.
   async qualityBlocker(id: string): Promise<string | null> {
+    const task = this.get(id)
     const latest = new Map<string, TaskCheck>()
     for (const check of await this.checks(id)) if (!latest.has(check.command)) latest.set(check.command, check)
     const blocking = [...latest.values()].filter((check) => check.status === 'failed' || check.status === 'stale')
     const regressed = [...latest.values()].filter((check) => check.baseline?.verdict === 'regressed')
-    if (blocking.length === 0 && regressed.length === 0) return null
     const parts: string[] = []
     if (blocking.length) parts.push(`${blocking.length} 项检查失败或已过期`)
     if (regressed.length) parts.push(`${regressed.length} 项检查比基线退步`)
-    return `${parts.join('，')}；请修复后重新运行检查。`
+    const notes = this.store.reviewNotes(task.id)
+    let unresolved: TaskReviewNote[] = []
+    if (notes.length) {
+      const latestEvidence = (await this.turnEvidence(id))[0] ?? null
+      unresolved = notes.filter((note) =>
+        note.verifiedBy === null ||
+        (latestEvidence !== null && note.createdAt <= latestEvidence.settledAt && note.verifiedBy !== latestEvidence.id)
+      )
+    }
+    if (parts.length === 0 && unresolved.length === 0) return null
+    const checks = parts.length ? `${parts.join('，')}；请修复后重新运行检查。` : ''
+    const review = unresolved.length ? `还有 ${unresolved.length} 条页面批注未复验，请先在对应回合核对。` : ''
+    return [checks, review].filter(Boolean).join(' ')
+  }
+
+  reviewNotes(id: string): TaskReviewNote[] {
+    return this.store.reviewNotes(this.get(id).id)
+  }
+
+  addReviewNote(id: string, conversationId: string, label: string): TaskReviewNote {
+    return this.store.addReviewNote(this.get(id).id, conversationId, label)
+  }
+
+  addReviewNotes(id: string, conversationId: string, labels: readonly string[]): TaskReviewNote[] {
+    const task = this.get(id)
+    return labels.map((label) => this.store.addReviewNote(task.id, conversationId, label))
+  }
+
+  setReviewNoteVerified(id: string, noteId: string, evidenceId: string | null): TaskReviewNote {
+    const note = this.store.setReviewNoteVerified(this.get(id).id, noteId, evidenceId)
+    if (!note) throw new Rejection('review-note-not-found', '页面批注不存在')
+    return note
   }
 
   // Accepting a task makes its passing checks the baseline for the next task on the same repo and

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentDescriptor } from './agents'
-import { Squad, SquadFields, agentSupportsSquadPlanning, agentSupportsReadOnly, checkSquadStart, squadModes, squadReadOnlyIssues } from './squad'
+import { Squad, SquadFields, agentSupportsSquadPlanning, agentSupportsReadOnly, checkSquadStart, squadAutoReviewer, squadModes, squadReadOnlyIssues, squadReviewVerdict, squadWorkDependenciesMet } from './squad'
 import { Task } from './task'
 import { checkScheduleTask } from './schedule'
 import { rpcSchemas } from './rpc'
@@ -59,6 +59,36 @@ describe('squad contracts', () => {
     const mixed = { ...squad, members: [...squad.members, { ...squad.members[1]!, id: id(4), agent: 'cursor' as const }] }
     expect(squadModes(mixed, true)).toEqual(['ask'])
   })
+  it('picks a reviewer, reads explicit verdicts and defaults autoReview off', () => {
+    const squad = SquadFields.parse(fields())
+    expect(squad.autoReview).toBe(false)
+    expect(squadAutoReviewer(squad)?.id).toBe(id(3))
+    const reordered = SquadFields.parse({ ...fields(), members: [...fields().members].reverse() })
+    expect(squadAutoReviewer(reordered)?.id).toBe(id(3))
+    const named = SquadFields.parse({ ...fields(), members: fields().members.map((member) => member.id === id(3) ? { ...member, name: 'QA 审查' } : member) })
+    expect(squadAutoReviewer(named)?.id).toBe(id(3))
+    expect(squadReviewVerdict('问题一\n结论：通过')).toBe('pass')
+    expect(squadReviewVerdict('问题一\nVERDICT: CHANGES')).toBe('changes')
+    expect(squadReviewVerdict('没有结论行的说明')).toBe('pass')
+  })
+
+  it('gates work on completed dependencies and follows retry chains', () => {
+    const work = (idValue: string, state: 'queued' | 'completed' | 'failed' | 'cancelled', extra: Record<string, unknown> = {}) => ({
+      id: idValue, state, retryOf: null as string | null, dependsOn: [] as string[], ...extra
+    })
+    const first = work('a', 'queued')
+    const dependent = { dependsOn: ['a'] }
+    expect(squadWorkDependenciesMet([first], dependent)).toBe(false)
+    const done = work('a', 'completed')
+    expect(squadWorkDependenciesMet([done], dependent)).toBe(true)
+    const failed = work('a', 'failed')
+    const retry = work('b', 'queued', { retryOf: 'a' })
+    expect(squadWorkDependenciesMet([failed, retry], dependent)).toBe(false)
+    const retried = work('b', 'completed', { retryOf: 'a' })
+    expect(squadWorkDependenciesMet([failed, retried], dependent)).toBe(true)
+    expect(squadWorkDependenciesMet([work('a', 'cancelled')], dependent)).toBe(false)
+  })
+
   it('blocks unfinished dependencies, running reassignment and scheduled squad execution', () => {
     const task = Task.parse({ id: 't', title: 'Task', details: '', status: 'pending', repos: [{ path: '/p', branch: null, worktreePath: null }], dependsOn: [], agent: 'claude', squadId: id(5), createdAt: 0, updatedAt: 0 })
     expect(checkSquadStart(task, [{ status: 'review' }])).toBe('dependencies-unfinished')
@@ -66,5 +96,6 @@ describe('squad contracts', () => {
     expect(checkSquadStart({ ...task, status: 'running' }, [], true)).toBeNull()
     expect(checkScheduleTask(task, [])).toBe('squad-schedule-unsupported')
     expect(rpcSchemas['squads.start'].params.parse({ id: 't', squadId: id(5) }).permissionMode).toBe('ask')
+    expect(rpcSchemas['squads.dispatch'].params.parse({ id: id(6), memberId: id(2), instruction: 'x', capability: 'develop', dependsOn: [id(7)] }).dependsOn).toEqual([id(7)])
   })
 })

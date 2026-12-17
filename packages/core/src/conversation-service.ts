@@ -5,10 +5,10 @@ import { decodeChatItemCursor, takeChatItemPage, type ChatStageItems } from './c
 import { searchMessage, searchSnippet } from './conversation-search'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, TurnWorkspaceChange, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { chatItemSearchTexts, textMatches } from '@antumi/protocol'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
@@ -24,6 +24,7 @@ import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
 import { ConversationStore } from './conversation-store'
 import { folderChanges, folderDiff, folderHead } from './conversation-changes'
+import { changedFilesBetween, snapshotWorkspaces, type WorkspaceSnapshot, type WorkspaceTfs } from './turn-changes'
 import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
@@ -66,6 +67,8 @@ export type ConversationEvent =
   | { type: 'planApproved'; taskId: string; plan: { markdown: string; agent: AgentKind; stageId: string; requestId: string } }
   // A running chat agent reported its account's limits.
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
+  // 某轮结束后的工作区实际改动已记录；main 据此通知客户端重新读取 conversations.turnChanges。
+  | { type: 'turnChanges'; conversationId: string }
 
 type UnattendedRun = { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'allow' | 'only' }
 type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: string): void; unattended?(id: string): UnattendedRun | null }
@@ -147,7 +150,8 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
-type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
+// cancel: a launch a deleted conversation no longer needs; it gives up at its next point.
+type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel: AbortController }
 
 // A chat page stops adding older stages once it holds this many items.
 const CHAT_PAGE_ITEMS = 1000
@@ -242,6 +246,13 @@ export class ConversationService {
   private tfsGuard: ((conversationId: string, dirs: readonly string[]) => Promise<void>) | null = null
   setTfsGuard(guard: (conversationId: string, dirs: readonly string[]) => Promise<void>): void { this.tfsGuard = guard }
 
+  // 每轮交付按工作区实际改动记录：Git 走 git diff，TFVC 需要 TfsService 读取挂起更改。
+  private workspaceTfs: WorkspaceTfs | null = null
+  setWorkspaceTfs(tfs: WorkspaceTfs | null): void { this.workspaceTfs = tfs }
+  private readonly turnWorkspacePending = new Map<string, { startedAt: number; previousTurnId: string | null; before: Promise<WorkspaceSnapshot[]> }>()
+  private readonly turnWorkspaceRecords = new Map<string, Map<string, TurnWorkspaceChange>>()
+  private readonly turnWorkspaceLoading = new Map<string, Promise<void>>()
+
   isGitPending(id: string): boolean { return this.launching.has(id) || this.gitSending.has(id) }
 
   setGitGuard(guard: (dirs: readonly string[]) => Promise<void>): void { this.gitGuard = guard }
@@ -279,6 +290,8 @@ export class ConversationService {
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
   private readonly stopping = new Set<string>()
   private readonly agentStops = new Map<string, Promise<void>>()
+  // 因停止而恢复新阶段的会话，避免重复触发自动续跑。
+  private readonly heldResumes = new Set<string>()
   // Sessions readied for a message their caller sends next (continue), until one goes.
   private readonly readied = new Set<string>()
   private readonly exitWaiters = new Map<string, () => void>()
@@ -296,6 +309,8 @@ export class ConversationService {
 
   // Callers waiting for a conversation's turn to have ended (settled()).
   private readonly settleWaiters = new Map<string, Set<() => void>>()
+  // 停止宽限期内等待回合自然结束的检查器：回合一结束就保留进程，不再升级为杀进程。
+  private readonly turnEndWaiters = new Map<string, Set<() => void>>()
   // The tail of each conversation's sends and retries, for an agent that takes them one at a time.
   private readonly serialActions = new Map<string, Promise<void>>()
   // Antumi's own questions waiting on the user, by request id.
@@ -347,6 +362,7 @@ export class ConversationService {
         this.rememberCatalog(conversationId, items)
         this.rememberContext(conversationId, items)
         this.settleAsks(items)
+        this.observeTurnWorkspaceItems(conversationId, items)
         this.emit({ type: 'chatItems', conversationId, items, sequence: this.chats.sequenceOf(conversationId) })
         this.answerUnattended(conversationId, items)
         this.refuseForChannel(conversationId, items)
@@ -361,6 +377,7 @@ export class ConversationService {
       activity: (conversationId) => {
         const current = this.store.get(conversationId)
         if (current) this.changed(current)
+        this.observeTurnWorkspaceActivity(conversationId)
       },
       offset: (stageId, end) => this.store.setChatOffset(stageId, end),
       // A stage on a provider reports the provider's limits, not the agent's account's; any other,
@@ -372,7 +389,7 @@ export class ConversationService {
         const agent = this.store.get(conversationId)?.agent
         const grace = agent ? adapterOf(agent).turns?.stopAfterCancel : undefined
         if (!grace) return
-        void this.stopAfterCancel(sessionId, grace).catch(() => {})
+        void this.stopAfterCancel(conversationId, sessionId, grace, () => this.store.bySession(sessionId)?.id === conversationId).catch(() => {})
       },
       maySendQueued: (sessionId) => !this.stopping.has(sessionId),
       sessionLost: (stage, sessionId) => {
@@ -698,6 +715,126 @@ export class ConversationService {
     const starts = this.store.projectStarts(id)
     return Promise.all(this.get(id).projectPaths.map((project) => folderChanges(project, starts[project] ?? null)))
   }
+
+  // 读取会话每轮记录的工作区改动，按记录时间先后返回。
+  async turnChanges(id: string): Promise<TurnWorkspaceChange[]> {
+    this.get(id)
+    await this.loadTurnWorkspace(id)
+    return [...(this.turnWorkspaceRecords.get(id)?.values() ?? [])].sort(
+      (left, right) => left.settledAt - right.settledAt
+    )
+  }
+
+  // 开始一轮前先读取工作区快照；读取与发送并行，避免大项目 TFS 状态扫描阻塞发消息。
+  // 若开始快照晚于 Agent 写文件，changedFilesBetween 会按文件 mtime/date 兜底归因。
+  private beginTurnWorkspace(
+    id: string,
+    startedAt = Date.now(),
+    previousTurnId: string | null = this.chats.lastTurn(id)?.id ?? null
+  ): void {
+    const conversation = this.store.get(id)
+    if (!conversation) return
+    const dirs = conversation.projectPaths
+    if (!dirs.length) return
+    const before = snapshotWorkspaces(dirs, this.workspaceTfs).catch(() => [])
+    this.turnWorkspacePending.set(id, { startedAt, previousTurnId, before })
+  }
+
+  // 回合同步结束时 UI 会立刻变化；队列里真正开始的回合更晚，需要重读开始前的工作区。
+  private observeTurnWorkspaceActivity(conversationId: string): void {
+    const activity = this.chats.activity(conversationId)
+    if (activity !== 'running' && activity !== 'awaiting') {
+      // 兜底：结束事件可能早于 turn 项落盘或同批到达，读取到上一个已结束的回合时补一次记录。
+      const pending = this.turnWorkspacePending.get(conversationId)
+      const turn = this.chats.lastTurn(conversationId)
+      if (pending && turn && turn.id !== pending.previousTurnId) {
+        this.settleTurnWorkspace(conversationId, turn.stageId, turn.id)
+      }
+      return
+    }
+    const startedAt = this.chats.turnStartedAt(conversationId)
+    const pending = this.turnWorkspacePending.get(conversationId)
+    if (!pending) {
+      // 明确在运行中的新回合：之前的 lastTurn 已经不作数，防止同批结束的回合被跳过。
+      this.beginTurnWorkspace(conversationId, startedAt ?? Date.now(), null)
+      return
+    }
+    if (startedAt !== null && startedAt > pending.startedAt + 1000) {
+      this.beginTurnWorkspace(conversationId, startedAt, null)
+    }
+  }
+
+  private observeTurnWorkspaceItems(conversationId: string, items: readonly ChatItem[]): void {
+    for (const item of items) {
+      if (item.kind === 'turn') this.settleTurnWorkspace(conversationId, item.stageId, item.id)
+    }
+  }
+
+  // 回合结束即读取结束快照，与开始快照比较后落盘并通知客户端。
+  private settleTurnWorkspace(conversationId: string, stageId: string, turnId: string): void {
+    const pending = this.turnWorkspacePending.get(conversationId)
+    if (!pending || pending.previousTurnId === turnId) return
+    this.turnWorkspacePending.delete(conversationId)
+    const conversation = this.store.get(conversationId)
+    if (!conversation) return
+    // 结束快照立刻开始读取，减少与下一轮消息的并发窗口。
+    const after = snapshotWorkspaces(conversation.projectPaths, this.workspaceTfs).catch(() => [])
+    void (async () => {
+      const [before, afterSnapshots] = await Promise.all([pending.before, after])
+      // 没有可追踪的工作区（或其中一侧快照失败）时不落记录，界面退回工具 diff，避免误显示为空。
+      if (before.length === 0 || afterSnapshots.length === 0) return
+      const files = await changedFilesBetween(before, afterSnapshots, pending.startedAt)
+      const record: TurnWorkspaceChange = { turnId, stageId, settledAt: Date.now(), files }
+      await this.loadTurnWorkspace(conversationId)
+      let records = this.turnWorkspaceRecords.get(conversationId)
+      if (!records) {
+        records = new Map()
+        this.turnWorkspaceRecords.set(conversationId, records)
+      }
+      records.set(turnId, record)
+      await this.persistTurnWorkspace(conversationId, records)
+      this.emit({ type: 'turnChanges', conversationId })
+    })().catch((error: unknown) => {
+      console.error('[antumi-core] recording turn workspace changes failed', error)
+    })
+  }
+
+  private turnWorkspaceFile(id: string): string {
+    return path.join(this.sessionsRoot, id, 'turn-changes.json')
+  }
+
+  private loadTurnWorkspace(id: string): Promise<void> {
+    let loading = this.turnWorkspaceLoading.get(id)
+    if (!loading) {
+      loading = (async () => {
+        try {
+          const text = await readFile(this.turnWorkspaceFile(id), 'utf8')
+          const parsed = TurnWorkspaceChange.array().safeParse(JSON.parse(text))
+          if (!parsed.success) return
+          const records = this.turnWorkspaceRecords.get(id) ?? new Map()
+          // 内存里已记录的回合优先；文件只补旧回合。
+          for (const record of parsed.data) {
+            if (!records.has(record.turnId)) records.set(record.turnId, record)
+          }
+          this.turnWorkspaceRecords.set(id, records)
+        } catch {
+          // 文件不存在或损坏时按空记录处理，下一轮仍会重新写入。
+        }
+      })().finally(() => {
+        if (this.turnWorkspaceLoading.get(id) === loading) this.turnWorkspaceLoading.delete(id)
+      })
+      this.turnWorkspaceLoading.set(id, loading)
+    }
+    return loading
+  }
+
+  private async persistTurnWorkspace(id: string, records: ReadonlyMap<string, TurnWorkspaceChange>): Promise<void> {
+    const file = this.turnWorkspaceFile(id)
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    const ordered = [...records.values()].sort((left, right) => left.settledAt - right.settledAt)
+    await writeFile(file, JSON.stringify(ordered), { encoding: 'utf8', mode: 0o600 })
+  }
+
   async diff(id: string, project: string, file: string): Promise<FileDiff> {
     if (!this.get(id).projectPaths.includes(project)) throw new Rejection('repo-not-found', `${project} is not one of the conversation's projects`)
     return folderDiff(project, file)
@@ -1733,17 +1870,26 @@ export class ConversationService {
     return this.changed(this.get(id))
   }
 
+  // A conversation deleted while its agent was starting: the launch stops where it can, instead
+  // of leaving a process or workspace setup behind for records that are already gone.
+  private assertNotCancelled(signal?: AbortSignal): void {
+    if (signal?.aborted) throw new Rejection('chat-start-cancelled', '智能体启动已取消')
+  }
+
   // Kept in the store so a restart or a declined trust prompt can retry the same workspace.
-  private async prepareWorkspace(id: string, agent: AgentKind, skipSetup: boolean): Promise<void> {
+  private async prepareWorkspace(id: string, agent: AgentKind, skipSetup: boolean, signal?: AbortSignal): Promise<void> {
     let plan = this.store.workspacePreparation(id)
     if (!plan) return
+    this.assertNotCancelled(signal)
     const current = this.get(id)
     const options = this.store.chatOptions(id)
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     await this.validateStartOptions(agent, { ...options[agent], permissionMode: options.permissionMode }, this.catalogProvider(current, agent))
+    this.assertNotCancelled(signal)
     const { projects } = await resolveProjects(plan.projects)
     const setups = plan.worktree && !skipSetup && this.worktreeSetup ? await this.worktreeSetup.requireTrusted(projects) : []
+    this.assertNotCancelled(signal)
     let paths = projects
     if (plan.worktree) {
       if (!plan.worktrees) {
@@ -1755,6 +1901,7 @@ export class ConversationService {
           return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: false }) : prepare())
+        this.assertNotCancelled(signal)
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
         this.store.setWorkspacePreparation(id, plan)
       }
@@ -1766,6 +1913,7 @@ export class ConversationService {
       const branch = plan.branch
       const prepare = () => switchProjectBranch(primary, branch)
       await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: true, exceptConversationId: id, switchTo: branch }) : prepare())
+      this.assertNotCancelled(signal)
     }
     const workspace = paths[0] ?? path.join(this.sessionsRoot, id, 'workspace')
     if (!paths.length) await mkdir(workspace, { recursive: true, mode: 0o700 })
@@ -1776,7 +1924,9 @@ export class ConversationService {
       if (head) this.store.setProjectStart(id, project, head)
     }
     this.changed(this.get(id))
-    if (setups.length && this.worktreeSetup) await this.worktreeSetup.setUp(id, plan.worktrees ?? [], setups)
+    if (setups.length && this.worktreeSetup) await this.worktreeSetup.setUp(id, plan.worktrees ?? [], setups, signal)
+    // An aborted setup leaves the plan for a retry; it is not taken as done.
+    this.assertNotCancelled(signal)
     this.store.setWorkspacePreparation(id, null)
   }
 
@@ -1792,7 +1942,9 @@ export class ConversationService {
     if (!startingConversation.taskId) await this.tfsGuard?.(id, startingConversation.projectPaths)
     let finish = () => {}
     const finished = new Promise<void>((resolve) => { finish = resolve })
-    this.launching.set(id, { agent, opening: null, finished })
+    // Deleting the conversation while its agent is starting aborts this launch (see remove).
+    const cancel = new AbortController()
+    this.launching.set(id, { agent, opening: null, finished, cancel })
     try {
       this.changed(this.get(id))
       if (this.store.pendingLaunch(id)) {
@@ -1801,7 +1953,8 @@ export class ConversationService {
         if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
       }
       launch.beforeStart?.()
-      await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)
+      await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false, cancel.signal)
+      this.assertNotCancelled(cancel.signal)
       const current = this.get(id)
       // A plain chat start does not change Git. Waiting on another conversation's repository lock
       // here made a new chat sit at "starting" for up to 30 seconds; Git-mutating starts are still
@@ -1943,6 +2096,8 @@ export class ConversationService {
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
+    // Set while this launch may still be deleted (see start and remove).
+    const cancel = this.launching.get(id)?.cancel.signal
     // For a chat platform's asker it starts locked down or not at all: no vault, no skills, none of
     // the user's MCP servers, and only an agent that says it can.
     const locked = current.channel ? this.channelTools : null
@@ -2025,6 +2180,7 @@ export class ConversationService {
     let sessionId: string
     this.preparing.add(stage.id)
     try {
+      this.assertNotCancelled(cancel)
       if (!locked && this.mcp) await this.previewDirectory(id)
       // The daemon can have been started with a narrower PATH than core. Agent CLIs are discovered
       // with core's PATH, so launch them with the same one: an npm shim such as codex.cmd may sit
@@ -2053,6 +2209,7 @@ export class ConversationService {
         if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Antumi 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
       }
       // Locked down, it gets none of the daemon's own environment either (the user's keys and tokens).
+      this.assertNotCancelled(cancel)
       const spawned = await agentCliAccess.use(agent, () => {
         beforeStart?.()
         this.store.markLaunchPending(stage.id, Date.now())
@@ -2078,6 +2235,9 @@ export class ConversationService {
     let retry: Rejection | undefined
     let checkingReady = false
     try {
+      // A conversation deleted while the daemon was starting the agent: this cleanup path
+      // knows the process, so it is killed rather than left behind.
+      this.assertNotCancelled(cancel)
       this.store.attachStage(stage.id, sessionId)
       this.changed(this.store.update(id, { agent, sessionId }))
       if (launch) {
@@ -2179,7 +2339,7 @@ export class ConversationService {
     if (this.store.pendingLaunch(id)?.stage.id !== stage.id) return
     // If core stops between writes, the stage still identifies the process on restart.
     const conversation = sessionId && this.store.bySession(sessionId)?.id === id
-      ? this.store.update(id, { sessionId: null }) : null
+      ? this.store.setSession(id, null) : null
     this.store.deleteStage(stage.id)
     void rm(ChatLog.of(this.sessionsRoot, id, stage.id).file, { force: true }).catch((error: unknown) =>
       console.error(`[antumi-core] removing failed launch log ${stage.id} failed`, error))
@@ -2225,7 +2385,7 @@ export class ConversationService {
     if (info.exited) return this.releaseFailedLaunch(stage, info.sessionId)
     try {
       if (!stage.sessionId) this.store.attachStage(stage.id, info.sessionId)
-      if (!this.store.bySession(info.sessionId)) this.changed(this.store.update(id, { agent: stage.agent, sessionId: info.sessionId }))
+      if (!this.store.bySession(info.sessionId)) this.changed(this.store.setSession(id, info.sessionId, stage.agent))
     } finally {
       this.launches.set(info.sessionId, { sessionsRoot: this.sessionsRoot, conversationId: id, stageId: stage.id, at: pending.at })
       if (!this.agentStops.has(info.sessionId)) await this.stopFailedLaunch(stage, info.sessionId)
@@ -2476,7 +2636,8 @@ export class ConversationService {
       if (!model(current.model ?? state?.model ?? models.find((each) => each.isDefault)?.id)?.efforts.includes(value)) throw new Rejection('chat-option-invalid', `the model takes no effort ${value}`)
       this.store.setChatOptions(id, { [agent]: { ...current, effort: value } })
     }
-    this.changed(conversation)
+    // 广播前重新读取，确保通知里的模型/权限是刚写入的新值。
+    this.changed(this.get(id))
   }
 
   // The account the conversation chose for its agent, while that agent still has it; undefined
@@ -2570,6 +2731,9 @@ export class ConversationService {
     if (known) return known
     const adapter = adapterOf(agent)
     const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent)
+    // 这个 Agent 正在跑回合时不去探测它的 CLI：探测会排在运行中的进程后面几十秒，
+    // 新会话的创建就一直等。先用已知目录（没有就不带模型），空闲后的下一次再探测。
+    const busy = !found && this.chats.busyAgent(agent)
     const activeAccountCtx = async () => {
       if (!this.accounts) return undefined
       const launched = await this.accounts.launch(agent)
@@ -2577,7 +2741,7 @@ export class ConversationService {
       const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
       return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
     }
-    const catalog = found ? Promise.resolve(found) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent)).then((result) => {
+    const catalog = found ? Promise.resolve(found) : busy ? Promise.resolve(null) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent)).then((result) => {
       if (this.catalogs.get(agent) === catalog) this.catalogProblems.delete(agent)
       if (result) this.noteEfforts(agent, result.models)
       return result
@@ -2786,10 +2950,29 @@ export class ConversationService {
       const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
       const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
-      // A message written to an agent being stopped would fail its turn when the process goes.
+      // 停止结算期间写入的消息进入 core 的队列，停止结束后自动发送，不再报 chat-busy。
       const sessionId = this.store.get(id)?.sessionId
       how.beforeSend?.()
-      if ((sessionId && this.stopping.has(sessionId)) || this.store.pendingLaunch(id)) throw new Rejection('chat-busy', '智能体正在启动或停止，请稍后再发送')
+      if (this.store.pendingLaunch(id)) throw new Rejection('chat-busy', '智能体正在启动或停止，请稍后再发送')
+      // 空闲时新消息会直接开始一轮；开始前先抓工作区快照，排队中的消息等真正开始时再抓。
+      const activity = this.chats.activity(id)
+      if (!how.strict && !how.steer && (activity === null || activity === 'idle' || this.chats.betweenTurns(id))) {
+        this.beginTurnWorkspace(id)
+      }
+      if (sessionId && this.stopping.has(sessionId)) {
+        if (how.strict) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
+        this.readied.delete(sessionId)
+        try {
+          await this.chats.send(id, message, images, true, false, ref, placed, how.deliveryAttempt, literal, true)
+        } catch (error) {
+          if (error instanceof Rejection && (error.reason === 'chat-not-running' || error.reason === 'chat-starting')) {
+            throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
+          }
+          throw error
+        }
+        if (note) this.store.setSwitchedBranches(id, {})
+        return
+      }
       if (sessionId) this.readied.delete(sessionId)
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
       else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt, literal)
@@ -2989,13 +3172,26 @@ export class ConversationService {
     this.chats.moveQueued(id, ref, direction)
   }
 
-  cancelQueued(id: string, ref?: string, requireQueued = false): void {
+  cancelQueued(id: string, ref?: string, requireQueued = false, editLease?: string): void {
     const conversation = this.get(id)
-    if (requireQueued && ref && this.store.stages(id).some((stage) => this.chats.queueEditRecorded(this.chatStage(conversation, stage), ref))) return
+    if (requireQueued && ref) {
+      // 跨 stage 查找已提交的取回记录：同租约重试幂等，其他客户端的租约不能再次取回。
+      let prior: string | null | undefined
+      for (const stage of [...this.store.stages(id)].reverse()) {
+        prior = this.chats.queueEditLease(this.chatStage(conversation, stage), ref)
+        if (prior !== undefined) break
+      }
+      if (prior !== undefined) {
+        if (editLease && prior !== null && prior !== editLease) {
+          throw new Rejection('chat-nothing-queued', '这条消息已被其他窗口取回编辑')
+        }
+        return
+      }
+    }
     if (requireQueued && this.chats.activity(id) === null) {
       throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
     }
-    this.chats.cancelQueued(id, ref, requireQueued)
+    this.chats.cancelQueued(id, ref, requireQueued, editLease)
   }
 
   // The queue waits until resumed; it lives in the stage's log, so it survives a restart.
@@ -3017,6 +3213,9 @@ export class ConversationService {
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
+      // 排队的消息被发出时会开始下一轮；在写入前读取开始前的工作区。
+      const activity = this.chats.activity(id)
+      if (activity === null || activity === 'idle' || this.chats.betweenTurns(id)) this.beginTurnWorkspace(id)
       await this.chats.sendQueued(id, ref, now)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
@@ -3233,6 +3432,14 @@ export class ConversationService {
       this.settleWaiters.set(id, waiting)
     })
   }
+  /** 先停后发需要明确的结束结果，普通后台等待仍沿用原本的超时语义。 */
+  async requireSettled(id: string, timeoutMs = 5000): Promise<void> {
+    await this.settled(id, timeoutMs)
+    if (!this.turnSettled(id)) {
+      throw new Rejection('chat-stop-timeout', '还未确认回合结束，请检查会话后重试')
+    }
+  }
+
 
   matchesInterruptTurn(id: string, sessionId: string, key: string): boolean {
     const current = this.get(id)
@@ -3243,8 +3450,11 @@ export class ConversationService {
     if (target) {
       if (!this.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)) return
       this.chats.cancelAsks(id)
-      // A failed write is not consent to end this process. Only the explicit follow-up may do so.
+      // 带回合目标的普通中断：写入失败直接上报，不能在用户不知情时升级为杀进程。
       await this.chats.interrupt(id)
+      const grace = adapterOf(this.get(id).agent).turns?.stopAfterCancel
+      const stillCurrent = () => this.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)
+      if (grace && stillCurrent()) void this.stopAfterCancel(id, target.sessionId, grace, stillCurrent).catch(() => {})
       return
     }
     if (this.launching.get(id)?.opening) {
@@ -3262,7 +3472,14 @@ export class ConversationService {
       }
       return
     }
-    await this.stopAfterCancel(current.sessionId, grace, () => this.chats.interrupt(id))
+    // 取消帧先写入；可能不理会取消的适配器在后台按宽限升级停止，RPC 不再等数秒。
+    try { await this.chats.interrupt(id) }
+    catch {
+      if (this.store.bySession(current.sessionId) && this.get(id).sessionId === current.sessionId) await this.stop(id)
+      return
+    }
+    const stillCurrent = () => this.store.get(id)?.sessionId === current.sessionId
+    if (stillCurrent()) void this.stopAfterCancel(id, current.sessionId, grace, stillCurrent).catch(() => {})
   }
 
   async stopBackground(id: string, itemId: string): Promise<void> {
@@ -3542,7 +3759,8 @@ export class ConversationService {
     }
   }
 
-  async stop(id: string): Promise<Conversation> {
+  // resumeHeld：用户显式停止时，把停止期间排队等待的消息在结算后放出。
+  async stop(id: string, resumeHeld = false): Promise<Conversation> {
     this.deferredOpenings.delete(id)
     const pending = this.launching.get(id)
     if (pending) {
@@ -3562,26 +3780,50 @@ export class ConversationService {
       await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
       current = this.get(id)
     }
-    if (current.sessionId) await this.stopAgent(current.sessionId)
+    const sessionId = current.sessionId
+    if (sessionId) await this.stopAgent(sessionId)
     if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
-    if (current.sessionId) await this.importHooks?.after(id)
+    if (sessionId) await this.importHooks?.after(id)
+    if (resumeHeld && sessionId) this.releaseHeldSends(id, sessionId)
     return this.get(id)
   }
 
-  private stopAgent(sessionId: string, grace?: CancelGrace, cancel?: () => Promise<void>): Promise<void> {
+  // 停止结算后放出因此暂存的消息；若进程已退出，为这些消息重新拉起 Agent 再送。
+  private releaseHeldSends(id: string, sessionId: string): void {
+    const conversation = this.store.get(id)
+    if (!conversation || conversation.archivedAt != null) return
+    if (conversation.sessionId === sessionId) {
+      this.chats.resumeSending(id)
+      return
+    }
+    if (conversation.sessionId || conversation.taskId || this.launching.has(id) || this.configurationChanges.has(id) || this.retiring.has(id)) return
+    const previous = this.store.stages(id).at(-1)
+    if (!previous || !this.chats.queuedAfterStop(this.chatStage(conversation, previous))) return
+    if (this.heldResumes.has(id)) return
+    this.heldResumes.add(id)
+    void this.continue(id).catch((error: unknown) => {
+      console.error('[antumi-core] resuming a chat for messages held across a stop failed', error)
+    }).finally(() => { this.heldResumes.delete(id) })
+  }
+
+  private stopAgent(sessionId: string, grace?: CancelGrace, cancel?: () => Promise<void>, turn?: { id: string; stillCurrent?: () => boolean }): Promise<void> {
     const pending = this.agentStops.get(sessionId)
     if (pending) return pending
     if (!this.store.bySession(sessionId)) return Promise.resolve()
     const exited = new Promise<void>((resolve) => this.exitWaiters.set(sessionId, resolve))
     this.stopping.add(sessionId)
     const stopping = Promise.resolve().then(async () => {
-      if (!this.store.bySession(sessionId)) return
+      if (!this.store.bySession(sessionId) || turn?.stillCurrent?.() === false) return
       // The grace starts even if the cancel write's acknowledgement is delayed.
       if (cancel) void cancel().catch(() => {})
-      if (grace && await settles(exited, grace.cancelGraceMs)) return
-      if (!this.store.bySession(sessionId)) return
+      // 宽限期内 Agent 已自己结束回合时保留进程，下一轮可直接复用；超时才升级为杀进程。
+      if (grace && turn) {
+        if (await this.waitForTurnEnd(turn.id, sessionId, exited, grace.cancelGraceMs, turn.stillCurrent)) return
+      } else if (grace && await settles(exited, grace.cancelGraceMs)) return
+      if (!this.store.bySession(sessionId) || turn?.stillCurrent?.() === false) return
       await this.killWhileStopping(sessionId, false)
       if (!this.store.bySession(sessionId) || await settles(exited, grace?.termGraceMs ?? STOP_GRACE_MS)) return
+      if (turn?.stillCurrent?.() === false) return
       await this.killWhileStopping(sessionId, true)
       if (this.store.bySession(sessionId) && !(await settles(exited, KILL_GRACE_MS))) {
         throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
@@ -3595,6 +3837,38 @@ export class ConversationService {
     return stopping
   }
 
+  // 回合本身已经结束（含只剩后台任务的回合间状态），即便停止标记仍在也不该再等宽限。
+  private turnEnded(id: string): boolean {
+    const activity = this.chats.activity(id)
+    return activity === null || activity === 'idle' || (activity === 'running' && this.chats.betweenTurns(id))
+  }
+
+  // 等待取消宽限期内的自然结束：回合结束、进程退出或目标变化都算结束，超时返回 false。
+  private waitForTurnEnd(id: string, sessionId: string, exited: Promise<void>, ms: number, stillCurrent?: () => boolean): Promise<boolean> {
+    if (stillCurrent?.() === false || !this.store.bySession(sessionId) || this.turnEnded(id)) return Promise.resolve(true)
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const done = (ended: boolean) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        const waiting = this.turnEndWaiters.get(id)
+        waiting?.delete(check)
+        if (waiting && !waiting.size) this.turnEndWaiters.delete(id)
+        resolve(ended)
+      }
+      const check = () => {
+        if (stillCurrent?.() === false || !this.store.bySession(sessionId) || this.turnEnded(id)) done(true)
+      }
+      const timer = setTimeout(() => done(false), ms)
+      timer.unref()
+      const waiting = this.turnEndWaiters.get(id) ?? new Set<() => void>()
+      waiting.add(check)
+      this.turnEndWaiters.set(id, waiting)
+      void exited.then(check)
+    })
+  }
+
   private async killWhileStopping(sessionId: string, force: boolean): Promise<void> {
     try {
       await this.daemon.request('kill', { sessionId, ...(force ? { force: true } : {}) })
@@ -3604,11 +3878,13 @@ export class ConversationService {
     }
   }
 
-  private async stopAfterCancel(sessionId: string, grace: CancelGrace, cancel?: () => Promise<void>): Promise<void> {
+  private async stopAfterCancel(id: string, sessionId: string, grace: CancelGrace, stillCurrent?: () => boolean): Promise<void> {
     try {
-      await this.stopAgent(sessionId, grace, cancel)
+      await this.stopAgent(sessionId, grace, undefined, { id, stillCurrent })
     } catch (error) {
       if (!(error instanceof Rejection && error.reason === 'chat-stop-timeout')) throw error
+    } finally {
+      this.releaseHeldSends(id, sessionId)
     }
   }
 
@@ -3638,7 +3914,19 @@ export class ConversationService {
   private async remove(id: string): Promise<void> {
     this.deferredOpenings.delete(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
-    if (this.launching.has(id)) throw new Rejection('conversation-running')
+    // An agent still starting is stopped first, as a running one is: its launch must end before
+    // the records and folders it writes are taken away. A start the user deletes this early has
+    // no opening yet, so the launch is told to give up rather than thrown at with a rejection.
+    const pending = this.launching.get(id)
+    if (pending) {
+      this.retiring.add(id)
+      try {
+        pending.cancel.abort()
+        if (pending.opening) await this.stop(id)
+        else await pending.finished
+      } finally { this.retiring.delete(id) }
+      if (this.launching.has(id)) throw new Rejection('conversation-running')
+    }
     this.fetchingIssues.delete(id)
     this.retiring.add(id)
     this.attend(id)
@@ -3656,6 +3944,10 @@ export class ConversationService {
       await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(path.join(directory, 'antigravity-provider'), { recursive: true, force: true })
+      await rm(this.turnWorkspaceFile(id), { force: true })
+      this.turnWorkspacePending.delete(id)
+      this.turnWorkspaceRecords.delete(id)
+      this.turnWorkspaceLoading.delete(id)
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.
@@ -3728,7 +4020,7 @@ export class ConversationService {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
-      this.changed(this.store.update(current.id, { sessionId: null }))
+      this.changed(this.store.setSession(current.id, null))
     }
     this.exitWaiters.get(sessionId)?.()
     if (current) this.capacityReleased?.()
@@ -3934,6 +4226,8 @@ export class ConversationService {
     this.emit({ type: 'changed', conversation: decorated })
     const waiting = this.settleWaiters.get(value.id)
     if (waiting?.size && this.turnSettled(value.id)) for (const done of [...waiting]) done()
+    const ending = this.turnEndWaiters.get(value.id)
+    if (ending?.size) for (const check of [...ending]) check()
     return decorated
   }
 

@@ -1,14 +1,65 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, open, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readdir, realpath, rename as renamePath, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fromBuffer } from 'yauzl'
-import { MAX_ATTACHMENT_BYTES, MAX_DIRECTORY_ENTRIES, MAX_FILE_PREVIEW_BINARY_BYTES, MAX_FILE_PREVIEW_BYTES, type Conversation, type DirectoryEntry, type DirectoryListing, type FilePreview, type FileRead, type FileStat, type FileWrite, type ResolvedFile } from '@antumi/protocol'
+import { MAX_ATTACHMENT_BYTES, MAX_DIRECTORY_ENTRIES, MAX_FILE_PREVIEW_BINARY_BYTES, MAX_FILE_PREVIEW_BYTES, type Conversation, type DirectoryEntry, type DirectoryListing, type FileMedia, type FilePreview, type FileRead, type FileStat, type FileWrite, type ResolvedFile } from '@antumi/protocol'
 import { findFiles } from './file-search'
 import { Rejection } from './rejection'
 
 const OFFICE_MAX_ENTRY_BYTES = 8 * 1024 * 1024
+
+// Formats a Chromium <audio>/<video> can usually decode without a plugin.
+const MEDIA_MIMES: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.ogv': 'video/ogg',
+  '.mov': 'video/quicktime'
+}
+
+// A single entry name, not a path: the panel asks for a new file or a rename, never a move.
+const INVALID_ENTRY_NAME = /[\\/:*?"<>|\u0000-\u001f]/
+const WINDOWS_RESERVED_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i
+
+// Windows 保留设备名不能作为文件名，结尾的点或空格也会被系统静默截断。
+export function windowsInvalidEntryName(name: string): boolean {
+  return /[ .]$/.test(name) || WINDOWS_RESERVED_NAME.test(name)
+}
+
+function entryName(name: string): string {
+  const trimmed = name.trim()
+  if (
+    !trimmed ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.length > 255 ||
+    INVALID_ENTRY_NAME.test(trimmed) ||
+    (process.platform === 'win32' && (windowsInvalidEntryName(name) || windowsInvalidEntryName(trimmed)))
+  ) {
+    throw new Rejection(
+      'file-invalid-name',
+      process.platform === 'win32'
+        ? '文件名不能包含路径分隔符、特殊字符或 Windows 保留名，也不能以点或空格结尾'
+        : '文件名不能包含路径分隔符或特殊字符'
+    )
+  }
+  return trimmed
+}
+
+// The repository's own .git is never a file to create, rename or delete from the explorer.
+function protectedEntry(entry: string): boolean {
+  return path.basename(entry) === '.git'
+}
 
 function xmlDecode(value: string): string {
   return value
@@ -249,6 +300,84 @@ export class ConversationFiles {
     }
   }
 
+  // The real parent directory and a validated entry name, for create/rename/delete.
+  private async entryOf(
+    roots: readonly string[],
+    file: string
+  ): Promise<{ parent: string; name: string; entry: string }> {
+    if (!path.isAbsolute(file)) throw new Rejection('file-path-invalid', '文件操作需要绝对路径')
+    const name = entryName(path.basename(file))
+    const parent = path.dirname(file)
+    const realParent = await realpath(parent).catch(() => null)
+    const info = realParent ? await stat(realParent).catch(() => null) : null
+    if (!realParent || !info?.isDirectory()) throw new Rejection('file-not-found', '文件夹不存在')
+    if (realParent.split(/[\\/]/).includes('.git')) {
+      throw new Rejection('file-protected', '不能修改 .git 里的文件')
+    }
+    // 项目根可能是符号链接；用 realpath 比较，避免把合法路径误判为项目外。
+    const realRoots = await Promise.all(roots.map((root) => realpath(root).catch(() => root)))
+    if (projectLocation(realParent, realRoots).root === null) {
+      throw new Rejection('file-outside-project', '只能修改项目里的文件')
+    }
+    return { parent: realParent, name, entry: path.join(realParent, name) }
+  }
+
+  async createEntry(
+    scope: FileScope,
+    file: string,
+    kind: 'file' | 'directory',
+    text = ''
+  ): Promise<{ path: string }> {
+    const roots = this.roots(scope)
+    const { entry } = await this.entryOf(roots, file)
+    if (protectedEntry(entry)) throw new Rejection('file-protected', '不能创建 .git')
+    if (await lstat(entry).catch(() => null)) {
+      throw new Rejection('file-exists', '同名文件或文件夹已存在')
+    }
+    if (kind === 'directory') {
+      await mkdir(entry)
+    } else {
+      if (Buffer.byteLength(text) > MAX_FILE_PREVIEW_BYTES) {
+        throw new Rejection('file-too-large', '文件超过 2 MiB，无法创建')
+      }
+      await writeFile(entry, text, { encoding: 'utf8', flag: 'wx', mode: 0o644 })
+    }
+    return { path: entry }
+  }
+
+  async renameEntry(scope: FileScope, file: string, name: string): Promise<{ path: string }> {
+    const roots = this.roots(scope)
+    const { parent, name: sourceName, entry: source } = await this.entryOf(roots, file)
+    if (protectedEntry(source)) throw new Rejection('file-protected', '不能重命名 .git')
+    if (!(await lstat(source).catch(() => null))) throw new Rejection('file-not-found', '文件不存在')
+    const nextName = entryName(name)
+    if (nextName === sourceName) return { path: source }
+    const dest = path.join(parent, nextName)
+    if (protectedEntry(dest)) throw new Rejection('file-protected', '不能重命名为 .git')
+    const existing = await lstat(dest).catch(() => null)
+    // Windows 与 macOS 默认文件系统允许只改大小写；其他已存在的目标一律拒绝，避免静默覆盖。
+    if (
+      existing &&
+      !((process.platform === 'win32' || process.platform === 'darwin') &&
+        source.toLowerCase() === dest.toLowerCase())
+    ) {
+      throw new Rejection('file-exists', '同名文件或文件夹已存在')
+    }
+    await renamePath(source, dest)
+    return { path: dest }
+  }
+
+  async deleteEntry(scope: FileScope, file: string): Promise<void> {
+    const roots = this.roots(scope)
+    const { entry } = await this.entryOf(roots, file)
+    if (protectedEntry(entry)) throw new Rejection('file-protected', '不能删除 .git')
+    const info = await lstat(entry).catch(() => null)
+    if (!info) throw new Rejection('file-not-found', '文件不存在')
+    // rm 只删除符号链接本身，不会顺着链接删到项目外；目录内容由用户确认后整体删除。
+    if (info.isDirectory()) await rm(entry, { recursive: true, force: false })
+    else await unlink(entry)
+  }
+
   // A cheap check for an open editor tab; the panel polls it to notice external writes.
   async stat(scope: FileScope, file: string): Promise<FileStat> {
     this.roots(scope)
@@ -306,6 +435,23 @@ export class ConversationFiles {
     return image
       ? { kind: 'image', mime: image, data: bytes.toString('base64'), size: bytes.byteLength }
       : { kind: 'pdf', mime: 'application/pdf', data: bytes.toString('base64'), size: bytes.byteLength }
+  }
+
+  // Audio/video for the panel's media element; other binaries stay unreadable.
+  async media(scope: FileScope, file: string): Promise<FileMedia> {
+    this.roots(scope)
+    if (!path.isAbsolute(file)) throw new Rejection('file-path-invalid', '预览文件需要绝对路径')
+    const info = await stat(file).catch(() => null)
+    if (!info?.isFile()) return { kind: 'unavailable', reason: 'not-found' }
+    if (info.size > MAX_FILE_PREVIEW_BINARY_BYTES) return { kind: 'unavailable', reason: 'too-large' }
+    const mime = MEDIA_MIMES[path.extname(file).toLowerCase()]
+    if (!mime) return { kind: 'unavailable', reason: 'unsupported' }
+    try {
+      const bytes = await readFile(file)
+      return { kind: 'media', mime, data: bytes.toString('base64'), size: bytes.byteLength }
+    } catch {
+      return { kind: 'unavailable', reason: 'unreadable' }
+    }
   }
 
   async list(scope: FileScope, dir: string): Promise<DirectoryListing> {

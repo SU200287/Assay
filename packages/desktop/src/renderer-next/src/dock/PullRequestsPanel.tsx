@@ -4,6 +4,7 @@ import { Icon } from '../ui/Icon'
 import { confirmAction } from '../ui/confirm'
 import { PrReview } from './PrReview'
 import { PrReviewGuide } from './PrReviewGuide'
+import { openBrowserTab } from './browser-focus'
 import './pr-automation.css'
 
 const checkTone: Record<string, string> = {
@@ -344,12 +345,12 @@ export function PullRequestsPanel({
     }
   }
 
-  const handoff = async (link: PullRequestLink, kind: 'checks' | 'reviews', ids: string[]) => {
+  const handoff = async (link: PullRequestLink, kind: 'checks' | 'reviews' | 'conflicts', ids: string[]) => {
     if (!ids.length || busy) return
     setBusy(`${kind}:${link.repoPath}`)
     try {
       await rpc.call('pullRequests.handoff', { taskId, repoPath: link.repoPath, kind, ids })
-      notify(kind === 'checks' ? '已把失败检查交给 Agent' : '已把评审意见交给 Agent')
+      notify(kind === 'checks' ? '已把失败检查交给 Agent' : kind === 'reviews' ? '已把评审意见交给 Agent' : '已把合并冲突交给 Agent')
     } catch (error) {
       notify(`回传失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -357,7 +358,7 @@ export function PullRequestsPanel({
     }
   }
 
-  const saveAutomation = async (link: PullRequestLink, patch: { mergeEnabled?: boolean; mergeMethod?: PullRequestMergeMethod; handoffChecks?: boolean }) => {
+  const saveAutomation = async (link: PullRequestLink, patch: { mergeEnabled?: boolean; mergeMethod?: PullRequestMergeMethod; handoffChecks?: boolean; handoffReviews?: boolean; handoffConflicts?: boolean }) => {
     if (busy) return
     setBusy(`automation:${link.repoPath}`)
     try {
@@ -552,7 +553,12 @@ export function PullRequestsPanel({
                   <button
                     type="button"
                     className="btn small ghost"
-                    onClick={() => void rpc.call('browser.newTab', { conversationId, url: link.url }).catch(() => window.open(link.url, '_blank'))}
+                    onClick={() => {
+                      void rpc
+                        .call('browser.newTab', { conversationId, url: link.url })
+                        .then((tab) => openBrowserTab(tab.id))
+                        .catch(() => window.open(link.url, '_blank'))
+                    }}
                   >
                     打开
                   </button>
@@ -656,11 +662,33 @@ export function PullRequestsPanel({
                         检查失败自动交给 Agent
                       </label>
                     </div>
+                    <div className="pr-automation-row">
+                      <label className="pr-switch">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(auto.handoffReviews)}
+                          disabled={busy !== null}
+                          onChange={(event) => void saveAutomation(link, { handoffReviews: event.target.checked })}
+                        />
+                        评审要求修改或新增意见自动交给 Agent
+                      </label>
+                    </div>
+                    <div className="pr-automation-row">
+                      <label className="pr-switch">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(auto.handoffConflicts)}
+                          disabled={busy !== null}
+                          onChange={(event) => void saveAutomation(link, { handoffConflicts: event.target.checked })}
+                        />
+                        合并冲突自动交给 Agent 解决
+                      </label>
+                    </div>
                     <div className={`pr-automation-status ${latest?.outcome ?? ''}`}>
                       {latest
                         ? latest.message
-                        : auto.mergeEnabled || auto.handoffChecks
-                          ? '已开启，等待下一次检查结果。'
+                        : auto.mergeEnabled || auto.handoffChecks || auto.handoffReviews || Boolean(auto.handoffConflicts)
+                          ? '已开启，等待下一次检查、评审或冲突状态。'
                           : '自动化关闭；开启后 core 才会合并或回传。'}
                     </div>
                     {auto.activity.length > 1 ? (
@@ -719,6 +747,16 @@ export function PullRequestsPanel({
                     <Icon name="check" size={11} />
                     评审意见给 Agent
                   </button>
+                  {link.status?.mergeable === 'conflicting' ? (
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={busy !== null || !link.status.headSha}
+                      onClick={() => void handoff(link, 'conflicts', [link.status?.headSha ?? 'conflict'])}
+                    >
+                      合并冲突给 Agent
+                    </button>
+                  ) : null}
                 </div>
               </div>
             )

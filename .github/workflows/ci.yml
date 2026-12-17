@@ -35,6 +35,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      # 新壳交互回归：输入、队列、停止、草稿和渲染逻辑。
+      - run: pnpm exec vitest run packages/desktop/src/renderer-next/src --maxWorkers=2
       - run: pnpm build
 
   core-tests:
@@ -53,6 +55,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Task, conversation, agent command, project config and daemon session
-      # behaviour: the paths a rebuild can break before any UI exists.
-      - run: pnpm exec vitest run packages/core/src/task-service.test.ts packages/core/src/task-store.test.ts packages/core/src/conversation-service.test.ts packages/core/src/agents/claude/claude-command.test.ts packages/core/src/project-config.test.ts packages/daemon/src/session-host.test.ts --maxWorkers=2
+      # Task, conversation, chat host/queue, TFS, files, agent command, project
+      # config and daemon session behaviour: the paths a rebuild can break before
+      # any UI exists.
+      - run: pnpm exec vitest run packages/core/src/task-service.test.ts packages/core/src/task-store.test.ts packages/core/src/conversation-service.test.ts packages/core/src/chat-host.test.ts packages/core/src/chat-queue.test.ts packages/core/src/chat-log.test.ts packages/core/src/turn-stop.test.ts packages/core/src/conversation-files.test.ts packages/core/src/tfs-service.test.ts packages/core/src/agents/claude/claude-command.test.ts packages/core/src/project-config.test.ts packages/daemon/src/session-host.test.ts --maxWorkers=2

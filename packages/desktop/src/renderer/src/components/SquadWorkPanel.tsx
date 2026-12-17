@@ -1,6 +1,6 @@
 import { localized, t, tr } from '../i18n'
 import { useState } from 'react'
-import { ChatPermissionMode, squadModes, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { ChatPermissionMode, squadModes, squadWorkDependenciesMet, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { rememberSquadMode, squadModeLabel } from '../squads'
 import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline, type MemberProgress, type MemberState } from '../squad-progress'
@@ -91,6 +91,17 @@ function WorkRow({ run, work, live, now, onConversation }: { run: SquadRun; work
       </div>
       {open && (
         <div className="squad-work-detail">
+          {work.dependsOn.length > 0 && (
+            <p className="muted">
+              {t('SquadWorkPanel.work')}：
+              {work.dependsOn.map((id) => {
+                const dep = run.works.find((each) => each.id === id)
+                const depMember = run.squad.members.find((each) => each.id === dep?.memberId)
+                return dep ? `${depMember?.name ?? ''} ${workHeadline(dep.instruction)}` : id
+              }).join('；')}
+              {work.state === 'queued' && !squadWorkDependenciesMet(run.works, work) ? '（等待完成）' : ''}
+            </p>
+          )}
           <h4>{t('ChatSubagents.instructions')}</h4>
           <p className="squad-work-instruction">{work.instruction}</p>
           {work.error && <p className="modal-error">{work.error}</p>}

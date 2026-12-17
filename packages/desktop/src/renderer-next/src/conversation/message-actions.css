@@ -376,6 +376,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.chat-find-note {
+  padding: 0 10px 6px 32px;
+  color: var(--text-3);
+  font-size: 11px;
+}
+
 .chat-find-previous svg { transform: rotate(180deg); }
 .chat-find-close svg { transform: rotate(45deg); }
 

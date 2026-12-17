@@ -6,10 +6,12 @@ import {
   type AgentKind,
   type ChatModel,
   type ChatReference,
+  looksLikeMultipleQuestions,
   MAX_ATTACHMENT_BYTES,
   type ChatSettings,
-  type ModelProvider,
-  type ProjectFileMatch
+  type ProjectFileMatch,
+  type SplitPlan,
+  type Task
 } from '@antumi/protocol'
 import { thread } from './demo'
 import { useShell } from './store'
@@ -21,11 +23,13 @@ import { AgentPicker } from '../ui/AgentPicker'
 import { agentPickerErrorText, agentStatusDetail, resolveChatModel, statusByAgent } from '../ui/agent-picker'
 import { useAgentCliStatus } from '../ui/use-agent-picker'
 import { Sidebar } from '../sidebar/Sidebar'
+import { fitDockWidth } from './dock-width'
 import { Thread } from '../conversation/Thread'
 import { RealThread } from '../conversation/RealThread'
 import { RealDock } from '../dock/RealDock'
 import { conversationRunState, useCore, pickProjectFolder } from '../core/core'
 import { Dock } from '../dock/Dock'
+import { openBrowserTab } from '../dock/browser-focus'
 import { Welcome } from './Welcome'
 import { OnboardingDialog } from './OnboardingChecklist'
 import { OPEN_ONBOARDING_EVENT } from './onboarding'
@@ -35,15 +39,22 @@ import { AppSkeleton } from './AppSkeleton'
 import { RoutinesPanel } from './RoutinesPanel'
 import { WorkflowPanel } from './WorkflowPanel'
 import { readNewChatDraft, writeNewChatDraft } from './new-chat-draft'
-import { startNewChat } from './start-new-chat'
+import { reusableDraftChat, startNewChat } from './start-new-chat'
+import { TaskLaunchDialog } from './TaskLaunchDialog'
+import { referenceExtrasOf, taskImageRefsOf, taskReferencesOf, taskReposOf, taskTitleOf } from './task-draft'
+import './task-setup.css'
 import { isEditableEventTarget } from './keybindings'
 import { matchesKeybindingAction } from './keybindings-store'
 import { readChatDefaults, rememberChatDefaults, resolveCatalogDefaults } from './chat-defaults'
 import { readDefaultProviders, servingProvidersOf } from './default-providers'
+import { useModelProviders } from './use-model-providers'
 import { resolveLaunchPermission, readyAgentKinds } from './launch-defaults'
 import { ComposerImages, useComposerImages } from '../conversation/ComposerImages'
 import { ComposerFiles, filesFromDrop, uploadFileToConversation } from '../conversation/composer-file-uploads'
 import { clearDraft, readDraft, subscribeDraft, writeDraftCaret, writeDraftContent } from '../conversation/composer-draft'
+import { SplitPreview } from '../conversation/SplitPreview'
+import { draftSplitSource, splitPlanProblem } from '../conversation/split-actions'
+import { upsertSplitBatch } from '../conversation/split-cache'
 import {
   fileTarget,
   matchConversations,
@@ -103,40 +114,6 @@ function shortProjectName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
-// core 是 Provider 列表的唯一来源；连接后拉一次，之后跟随 core 的推送。
-// 读取失败要留下原因：空列表不能同时表示“没有 Provider”和“请求失败”。
-function useModelProviders(): { providers: ModelProvider[]; loaded: boolean; error: string | null } {
-  const rpc = useCore((state) => state.rpc)
-  const [state, setState] = useState<{
-    providers: ModelProvider[]
-    loaded: boolean
-    error: string | null
-  }>({ providers: [], loaded: false, error: null })
-  useEffect(() => {
-    if (!rpc || !rpc.features.includes('model-providers')) {
-      setState({ providers: [], loaded: true, error: null })
-      return
-    }
-    let disposed = false
-    void rpc
-      .call('modelProviders.list', {})
-      .then((providers) => {
-        if (!disposed) setState({ providers, loaded: true, error: null })
-      })
-      .catch((reason: unknown) => {
-        if (!disposed) setState({ providers: [], loaded: true, error: agentPickerErrorText(reason) })
-      })
-    const off = rpc.on('modelProviders.changed', ({ providers }) => {
-      if (!disposed) setState({ providers, loaded: true, error: null })
-    })
-    return () => {
-      disposed = true
-      off()
-    }
-  }, [rpc])
-  return state
-}
-
 const NEW_CHAT_DRAFT_ID = '__new-chat__'
 
 type DraftMentionOption = {
@@ -154,7 +131,7 @@ function Draft() {
   const recentProjects = useCore((state) => state.recentProjects)
   const conversations = useCore((state) => state.conversations)
   const createDeferred = useCore((state) => state.createDeferred)
-  const createTask = useCore((state) => state.createTask)
+  const tasks = useCore((state) => state.tasks)
   const rememberProject = useCore((state) => state.rememberProject)
   const rpc = useCore((state) => state.rpc)
   const live = coreStatus === 'connected'
@@ -219,6 +196,14 @@ function Draft() {
     [notify]
   )
   const [mode, setMode] = useState<'chat' | 'task'>(draftMode)
+  // 任务模式的结构化字段；聊天模式忽略，切回任务时保留，避免误切换丢失。
+  const [taskTitle, setTaskTitle] = useState('')
+  const [taskExtras, setTaskExtras] = useState<string[]>([])
+  const [taskExtraModes, setTaskExtraModes] = useState<Record<string, 'edit' | 'reference'>>({})
+  const [taskDependsOn, setTaskDependsOn] = useState<string[]>([])
+  const [taskCreateMore, setTaskCreateMore] = useState(false)
+  const [taskAutoRun, setTaskAutoRun] = useState(false)
+  const [launchTaskId, setLaunchTaskId] = useState<string | null>(null)
   const initialAgent = AGENT_KINDS.find((kind) => kind === saved.agent) ?? 'claude'
   const [agent, setAgent] = useState<AgentKind>(initialAgent)
   // 草稿自己的 Provider 优先（空字符串表示明确选本机账号）；从未选过才沿用旧壳默认值。
@@ -236,6 +221,18 @@ function Draft() {
   const [catalogRevision, setCatalogRevision] = useState(0)
   const [chatSettings, setChatSettings] = useState<ChatSettings | null>(null)
   const [creating, setCreating] = useState(false)
+  // 批量问题拆分预览：分析中 plan 为 null；用户确认前不创建会话、不清草稿。
+  const [splitPreview, setSplitPreview] = useState<{
+    plan: SplitPlan | null
+    loading: boolean
+    busy: boolean
+    error: string | null
+    text: string
+    providerId: string | null
+  } | null>(null)
+  // 正在等待 splitPlan 的请求编号（0 表示没有），取消后立即释放，不让旧请求卡住下一次发送。
+  const splitRequestId = useRef(0)
+  const splitPendingId = useRef(0)
   const [picking, setPicking] = useState(false)
   const readiness = useAgentCliStatus()
   // 目录请求回来时用它判断“当前选择”，避免闭包里读到上一轮的 model/effort。
@@ -614,46 +611,260 @@ function Draft() {
     }
   }
 
-  // 任务从创建到启动都固定同一个 Provider；core 会把它记在任务的会话上。
-  const createTaskWithProvider = async (providerId: string, body: string): Promise<string> => {
+  // 附加项目默认只读参考，也可以标为参与开发；主项目仍由上面的项目选择决定。
+  const addTaskExtra = async () => {
+    if (picking) return
+    setPicking(true)
+    try {
+      const path = await pickProjectFolder()
+      if (!path || path === project) return
+      rememberProject(path)
+      setTaskExtras((current) => (current.includes(path) ? current : [...current, path]))
+      setTaskExtraModes((current) => (current[path] ? current : { ...current, [path]: 'reference' }))
+    } catch (error) {
+      notify(`选择项目失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setPicking(false)
+    }
+  }
+
+  const toggleTaskExtra = (path: string) => {
+    setTaskExtras((current) =>
+      current.includes(path) ? current.filter((each) => each !== path) : [...current, path]
+    )
+    setTaskExtraModes((current) => {
+      if (!taskExtras.includes(path)) return current[path] ? current : { ...current, [path]: 'reference' }
+      const next = { ...current }
+      delete next[path]
+      return next
+    })
+  }
+
+  const setTaskExtraMode = (path: string, mode: 'edit' | 'reference') => {
+    setTaskExtraModes((current) => ({ ...current, [path]: mode }))
+  }
+
+  const toggleTaskDependency = (id: string) => {
+    setTaskDependsOn((current) =>
+      current.includes(id) ? current.filter((each) => each !== id) : [...current, id]
+    )
+  }
+
+  useEffect(() => {
+    setTaskExtras((current) => current.filter((path) => path !== project))
+    setTaskExtraModes((current) => {
+      if (!current[project]) return current
+      const next = { ...current }
+      delete next[project]
+      return next
+    })
+  }, [project])
+
+  // 只创建任务，启动交给确认对话框；创建成功后不再抛错，避免重试时留下第二个任务。
+  const createTaskFromDraft = async (
+    providerId: string | null,
+    body: string,
+    imageRefs: readonly { id: string; name: string }[]
+  ): Promise<Task> => {
     if (!rpc) throw new Error('core 未连接')
-    const title = (body.split(/\r?\n/)[0] ?? '').trim().slice(0, 80) || '新任务'
-    const task = await rpc.call('tasks.create', {
+    const title = taskTitleOf(taskTitle, body)
+    const repos = taskReposOf(project, taskExtras)
+    const references = taskReferencesOf(
+      project,
+      referenceExtrasOf(taskExtras, taskExtraModes)
+    )
+    let task = await rpc.call('tasks.create', {
       title,
-      details: body,
-      repos: [project],
+      ...(body ? { details: body } : {}),
+      repos,
+      dependsOn: taskDependsOn,
       agent,
+      ...(imageRefs.length ? { images: imageRefs.map((image) => ({ id: image.id, name: image.name })) } : {}),
       launch: {
         permissionMode,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
-        modelProvider: providerId
+        ...(providerId ? { modelProvider: providerId } : {})
       }
     })
-    const started = await rpc.call('tasks.start', {
-      id: task.id,
-      allowBypass: permissionMode === 'bypass',
-      permissionMode,
-      ...(model ? { model } : {}),
-      ...(effort ? { effort } : {}),
-      modelProvider: providerId
-    })
-    const conversationId = started.conversationId
-    if (!conversationId) throw new Error('任务没有创建会话')
-    const conversation = await rpc.call('conversations.get', { id: conversationId })
+    if (references.length && rpc.features.includes('task-references')) {
+      task = await rpc
+        .call('tasks.update', { id: task.id, references })
+        .catch(() => {
+          notify('任务已创建，但附加项目没有标成只读；请稍后在看板里调整')
+          return task
+        })
+    } else if (references.length) {
+      notify('当前 core 不支持只读参考项目，附加项目会作为普通项目加入')
+    }
+    if (taskAutoRun && rpc.features.includes('task-auto-run')) {
+      task = await rpc
+        .call('tasks.update', { id: task.id, autoRun: true })
+        .catch(() => {
+          notify('任务已创建，但自动运行没有启用；请稍后在看板里设置')
+          return task
+        })
+    }
     useCore.setState((state) => ({
-      conversations: [conversation, ...state.conversations.filter((each) => each.id !== conversation.id)],
-      tasks: [started, ...state.tasks.filter((each) => each.id !== started.id)],
-      recentProjects: state.recentProjects.includes(project) ? state.recentProjects : [project, ...state.recentProjects]
+      tasks: [task, ...state.tasks.filter((each) => each.id !== task.id)],
+      recentProjects: state.recentProjects.includes(project)
+        ? state.recentProjects
+        : [project, ...state.recentProjects]
     }))
-    await useCore.getState().select(conversationId)
-    return conversationId
+    return task
   }
 
-  const send = async () => {
+  // 清空草稿正文、附件与任务设置；拆分确认和普通发送成功都走这里。
+  const resetDraft = (keepTaskSetup: boolean) => {
+    clearDraft(NEW_CHAT_DRAFT_ID)
+    // 清掉旧版 new-chat-draft 里的正文，避免下次新聊天又从旧快照恢复出已发送的内容。
+    writeNewChatDraft({
+      text: '',
+      project,
+      mode,
+      agent,
+      model,
+      effort,
+      permissionMode,
+      provider: provider ?? ''
+    })
+    textRef.current = ''
+    referencesRef.current = []
+    setTextState('')
+    setReferences([])
+    clearImages()
+    setDraftFiles([])
+    setTaskTitle('')
+    setTaskDependsOn([])
+    setTaskAutoRun(false)
+    if (!keepTaskSetup) {
+      setTaskExtras([])
+      setTaskExtraModes({})
+      setTaskCreateMore(false)
+    }
+  }
+
+  const confirmDraftSplit = async () => {
+    if (!rpc || !project || !live || !splitPreview?.plan || splitPreview.busy) return
+    const preview = splitPreview
+    const plan = preview.plan
+    if (!plan) return
+    const problem = splitPlanProblem(plan)
+    if (problem) {
+      setSplitPreview((current) => (current ? { ...current, error: problem } : current))
+      return
+    }
+    const source = draftSplitSource({
+      agent,
+      projectPaths: [project],
+      modelProvider: preview.providerId,
+      permissionMode,
+      model: model || null,
+      effort: effort || null,
+      allowBypass: permissionMode === 'bypass'
+    })
+    setSplitPreview((current) => (current ? { ...current, busy: true, error: null } : current))
+    try {
+      const batch = await rpc.call('conversations.splitApply', {
+        ref: crypto.randomUUID(),
+        source,
+        plan
+      })
+      upsertSplitBatch(batch)
+      rememberChatDefaults(agent, { model, effort }, preview.providerId)
+      // 主会话由 core 新建；先同步进列表再打开，避免短暂停在空白页等广播。
+      const parent = await rpc.call('conversations.get', { id: batch.parentConversationId }).catch(() => null)
+      if (parent) {
+        useCore.setState((state) => ({
+          conversations: [parent, ...state.conversations.filter((each) => each.id !== parent.id)],
+          recentProjects: state.recentProjects.includes(project)
+            ? state.recentProjects
+            : [project, ...state.recentProjects]
+        }))
+      }
+      resetDraft(false)
+      setSplitPreview(null)
+      openChat(batch.parentConversationId)
+      await useCore.getState().select(batch.parentConversationId).catch(() => {})
+      const partial =
+        batch.children.some((child) => child.state === 'pending' && child.error !== null) ||
+        (batch.main.groupId !== null && !batch.main.sent && batch.main.error !== null)
+      if (partial) {
+        notify('已创建部分会话，但有发送失败；可在主会话上方拆分面板重试', { tone: 'error' })
+      } else {
+        notify(batch.children.length > 0 ? `已拆分为 ${batch.children.length} 个会话` : '已发送到主会话')
+      }
+    } catch (error) {
+      setSplitPreview((current) =>
+        current
+          ? { ...current, busy: false, error: `拆分失败：${error instanceof Error ? error.message : String(error)}` }
+          : current
+      )
+    }
+  }
+
+  const cancelDraftSplit = () => {
+    splitRequestId.current += 1
+    splitPendingId.current = 0
+    setSplitPreview(null)
+  }
+
+  const sendDraftWithoutSplit = () => {
+    if (splitPendingId.current !== 0) return
+    splitRequestId.current += 1
+    setSplitPreview(null)
+    void send({ skipSplit: true })
+  }
+
+  // 请求草稿的拆分计划；返回 preview（需要确认）、send（不拆分/失败回退）或 cancelled（已过期）。
+  const runDraftSplitPlan = async (
+    textValue: string,
+    providerId: string | null
+  ): Promise<'preview' | 'send' | 'cancelled'> => {
+    if (!rpc) return 'send'
+    const requestId = ++splitRequestId.current
+    splitPendingId.current = requestId
+    setSplitPreview({ plan: null, loading: true, busy: false, error: null, text: textValue, providerId })
+    try {
+      const source = draftSplitSource({
+        agent,
+        projectPaths: [project],
+        modelProvider: providerId,
+        permissionMode,
+        model: model || null,
+        effort: effort || null,
+        allowBypass: permissionMode === 'bypass'
+      })
+      const plan = await rpc.call('conversations.splitPlan', { source, text: textValue })
+      if (splitRequestId.current !== requestId) return 'cancelled'
+      if (plan.needsSplit) {
+        setSplitPreview({ plan, loading: false, busy: false, error: null, text: textValue, providerId })
+        return 'preview'
+      }
+      setSplitPreview(null)
+      return 'send'
+    } catch {
+      if (splitRequestId.current !== requestId) return 'cancelled'
+      // 分类失败或当前 Agent 不支持快速请求：回退常规发送，不阻塞用户。
+      setSplitPreview(null)
+      return 'send'
+    } finally {
+      if (splitPendingId.current === requestId) splitPendingId.current = 0
+    }
+  }
+
+  const refreshDraftSplit = () => {
+    if (!splitPreview || splitPreview.loading || splitPreview.busy) return
+    void runDraftSplitPlan(splitPreview.text, splitPreview.providerId)
+  }
+
+  const send = async (options?: { skipSplit?: boolean }) => {
+    if (splitPendingId.current !== 0) return
+    // 拆分预览打开时忽略再次发送；“不拆分，直接发送”会带 skipSplit 绕开。
+    if (splitPreview && !options?.skipSplit) return
     const body = text.trim()
     // 只有图片也能发送；聊天和已有会话的规则一致。
-    if (!body && !images.length) {
+    if (!body && !images.length && !(mode === 'task' && taskTitle.trim())) {
       notify('先写点什么再发送')
       return
     }
@@ -671,20 +882,6 @@ function Draft() {
     }
     if (!project) {
       notify('先选择一个项目；还没有最近项目时，请先在旧界面打开一次')
-      return
-    }
-    // 任务的首次提示只接受文字；图片需要先建任务，再在会话里发送。
-    if (mode === 'task' && images.length) {
-      notify('任务暂不支持图片，请切到聊天，或创建任务后再发送图片')
-      return
-    }
-    if (mode === 'task' && draftFiles.length) {
-      notify('任务暂不支持文件附件，请切回聊天或移除文件')
-      return
-    }
-    // 长粘贴在任务模式没有会话落成文件，提示用户切回聊天而不是发一个假路径。
-    if (mode === 'task' && referencesRef.current.some((reference) => reference.target.kind === 'file' && reference.target.pasted)) {
-      notify('任务暂不支持长粘贴，请切到聊天，或把内容缩短后发送')
       return
     }
     if (!rpc) return
@@ -706,24 +903,65 @@ function Draft() {
       notify('有图片上传失败，请重试或移除后再发送')
       return
     }
+    // 只接受当前 Agent 真正可用的 Provider，避免把失效的默认值传给 core。
+    const providerId =
+      provider && servingProvidersOf(providers, agent).some((each) => each.id === provider) ? provider : null
+    // 新会话草稿里的多问题纯文本：先让 core 分类，需要拆分时弹出预览，确认后才创建会话。
+    if (
+      mode === 'chat' &&
+      !options?.skipSplit &&
+      rpc.features.includes('conversation-split') &&
+      !images.length &&
+      draftFiles.length === 0 &&
+      referencesRef.current.length === 0 &&
+      looksLikeMultipleQuestions(text)
+    ) {
+      const outcome = await runDraftSplitPlan(text, providerId)
+      if (outcome !== 'send') return
+    }
     setCreating(true)
     try {
       const imageIds = images.length
         ? await waitForImages(images.map((image) => image.key))
         : []
-      // 只接受当前 Agent 真正可用的 Provider，避免把失效的默认值传给 core。
-      const providerId =
-        provider && servingProvidersOf(providers, agent).some((each) => each.id === provider) ? provider : null
       const content = { text, mentions: referencesRef.current }
-      let id: string
       if (mode === 'task') {
-        // 任务的首次提示只保存文字；提及在这里展开成路径，不建结构化引用。
+        // 任务只创建，不在这里启动；确认分支/模式后再交给 TaskLaunchDialog。
         const expanded = writeMentionedText(content, agent).text
-        id = providerId
-          ? await createTaskWithProvider(providerId, expanded)
-          : await createTask([project], expanded, { agent, model: model || undefined, effort: effort || undefined, permissionMode })
+        const imageRefs = taskImageRefsOf(
+          imageIds,
+          images.map((image) => ({ attachmentId: image.attachmentId, name: image.file.name }))
+        )
+        const task = await createTaskFromDraft(providerId, expanded, imageRefs)
+        const autoArmed = Boolean(task.autoRun)
+        rememberChatDefaults(agent, { model, effort }, providerId)
+        resetDraft(taskCreateMore)
+        if (autoArmed) {
+          notify(`已创建任务：${task.title}，依赖完成后会自动启动`)
+          if (taskCreateMore) requestAnimationFrame(() => textareaRef.current?.focus())
+        } else if (taskCreateMore) {
+          notify(`已创建任务：${task.title}，可以继续写下一条`)
+          requestAnimationFrame(() => textareaRef.current?.focus())
+        } else {
+          setLaunchTaskId(task.id)
+        }
+        return
+      }
+      // 先建一个延迟启动的会话，长粘贴才有地方落成文件；再用带引用的正文发送。
+      // 上次发送失败留下、配置仍一致的空白新会话直接复用，避免侧栏堆积多个「新会话」。
+      const reusable = reusableDraftChat(useCore.getState().conversations, {
+        project,
+        agent,
+        model: model || null,
+        effort: effort || null,
+        permissionMode,
+        provider: providerId
+      })
+      let id: string
+      if (reusable) {
+        id = reusable.id
+        if (useCore.getState().activeId !== id) await useCore.getState().select(id)
       } else {
-        // 先建一个延迟启动的会话，长粘贴才有地方落成文件；再用带引用的正文发送。
         id = await createDeferred([project], {
           agent,
           model: model || undefined,
@@ -731,49 +969,32 @@ function Draft() {
           permissionMode,
           ...(providerId ? { modelProvider: providerId } : {})
         })
-        const kept = await keepHeldPastes(rpc, id, content)
-        // 普通文件需要会话 id 才能复制到附件目录；建好延迟会话后加上它们的引用再发送。
-        const fileTargets = draftFiles.length
-          ? await Promise.all(
-              draftFiles.map(({ file }) => uploadFileToConversation(rpc, id, file))
-            )
-          : []
-        const withFiles = fileTargets.length
-          ? placeTargets(
-              kept.value,
-              kept.value.text.length,
-              kept.value.text.length,
-              fileTargets
-            )
-          : null
-        const expanded = writeMentionedText(withFiles ? withFiles.value : kept.value, agent)
-        await rpc.call('conversations.send', {
-          id,
-          text: expanded.text,
-          ...(expanded.references.length ? { references: expanded.references } : {}),
-          ...(imageIds.length ? { images: imageIds } : {})
-        })
-        if (kept.failed) notify('部分长粘贴未能保存为文件，已按原文发送')
       }
-      rememberChatDefaults(agent, { model, effort }, providerId)
-      clearDraft(NEW_CHAT_DRAFT_ID)
-      // 清掉旧版 new-chat-draft 里的正文，避免下次新聊天又从旧快照恢复出已发送的内容。
-      writeNewChatDraft({
-        text: '',
-        project,
-        mode,
-        agent,
-        model,
-        effort,
-        permissionMode,
-        provider: provider ?? ''
+      const kept = await keepHeldPastes(rpc, id, content)
+      // 普通文件需要会话 id 才能复制到附件目录；建好延迟会话后加上它们的引用再发送。
+      const fileTargets = draftFiles.length
+        ? await Promise.all(
+            draftFiles.map(({ file }) => uploadFileToConversation(rpc, id, file))
+          )
+        : []
+      const withFiles = fileTargets.length
+        ? placeTargets(
+            kept.value,
+            kept.value.text.length,
+            kept.value.text.length,
+            fileTargets
+          )
+        : null
+      const expanded = writeMentionedText(withFiles ? withFiles.value : kept.value, agent)
+      await rpc.call('conversations.send', {
+        id,
+        text: expanded.text,
+        ...(expanded.references.length ? { references: expanded.references } : {}),
+        ...(imageIds.length ? { images: imageIds } : {})
       })
-      textRef.current = ''
-      referencesRef.current = []
-      setTextState('')
-      setReferences([])
-      clearImages()
-      setDraftFiles([])
+      if (kept.failed) notify('部分长粘贴未能保存为文件，已按原文发送')
+      rememberChatDefaults(agent, { model, effort }, providerId)
+      resetDraft(false)
       openChat(id)
     } catch (error) {
       notify(`创建失败：${error instanceof Error ? error.message : String(error)}；草稿已保留，可点「新聊天」重试`)
@@ -844,7 +1065,7 @@ function Draft() {
           <div
             className={`draft-composer${dragging ? ' dragging' : ''}`}
             onDragOver={(event) => {
-              if (!event.dataTransfer.types.includes('Files') || !live || mode === 'task' || creating) return
+              if (!event.dataTransfer.types.includes('Files') || !live || creating) return
               event.preventDefault()
               event.dataTransfer.dropEffect = 'copy'
               setDragging(true)
@@ -864,7 +1085,7 @@ function Draft() {
               const hasDirectory = items.some((item) => item.webkitGetAsEntry?.()?.isDirectory)
               if (!hasDirectory && !data.files.length) return
               event.preventDefault()
-              if (!live || mode === 'task' || creating) return
+              if (!live || creating) return
               if (hasDirectory) void filesFromDrop(data).then(addDraftFiles)
               else addDraftFiles([...data.files])
             }}
@@ -888,10 +1109,21 @@ function Draft() {
             />
             <ComposerImages
               images={images}
-              disabled={creating || mode === 'task'}
+              disabled={creating}
               onRemove={removeImage}
               onRetry={retryImage}
             />
+            {mode === 'task' ? (
+              <input
+                className="draft-task-title"
+                value={taskTitle}
+                onChange={(event) => setTaskTitle(event.target.value)}
+                placeholder="任务标题（可选，默认取正文第一行）"
+                aria-label="任务标题"
+                maxLength={120}
+                disabled={creating}
+              />
+            ) : null}
             <div className="draft-input-wrap">
               {mention ? (
                 <div className="composer-menu draft-mention-menu" role="listbox" aria-label="提及文件、会话或 Agent">
@@ -982,10 +1214,6 @@ function Draft() {
                   const all = [...(event.clipboardData.files ?? [])]
                   if (all.length) {
                     event.preventDefault()
-                    if (mode === 'task') {
-                      notify('任务暂不支持附件，请切到聊天，或创建任务后在会话里发送')
-                      return
-                    }
                     addDraftFiles(all)
                     return
                   }
@@ -1003,9 +1231,9 @@ function Draft() {
               <button
                 type="button"
                 className="tool-btn"
-                title={mode === 'task' ? '任务暂不支持附件' : live ? '添加图片或文件' : '连接 core 后可添加附件'}
+                title={live ? '添加图片或文件' : '连接 core 后可添加附件'}
                 onClick={() => fileInput.current?.click()}
-                disabled={!live || mode === 'task' || creating}
+                disabled={!live || creating}
               >
                 <Icon name="plus" size={11} />
                 图片/文件
@@ -1110,6 +1338,98 @@ function Draft() {
               </div>
             </div>
           </div>
+          {mode === 'task' ? (
+            <details className="draft-task-setup">
+              <summary>
+                任务设置
+                <span>
+                  {taskExtras.length ? ` · ${taskExtras.length} 个附加项目` : ''}
+                  {taskDependsOn.length ? ` · ${taskDependsOn.length} 个依赖` : ''}
+                </span>
+              </summary>
+              <div className="draft-task-setup-row">
+                <span className="draft-task-setup-label">附加项目</span>
+                <div className="draft-task-chips">
+                  {recentProjects
+                    .filter((path) => path !== project)
+                    .map((path) => (
+                      <button
+                        key={path}
+                        type="button"
+                        className="draft-task-chip"
+                        aria-pressed={taskExtras.includes(path)}
+                        title={path}
+                        onClick={() => toggleTaskExtra(path)}
+                      >
+                        {shortProjectName(path)}
+                      </button>
+                    ))}
+                  <button type="button" className="draft-task-chip add" onClick={() => void addTaskExtra()} disabled={picking}>
+                    + 文件夹
+                  </button>
+                </div>
+              </div>
+              {taskExtras.length ? (
+                <div className="draft-task-extra-modes">
+                  {taskExtras.map((path) => (
+                    <label key={path} className="draft-task-extra-mode">
+                      <span title={path}>{shortProjectName(path)}</span>
+                      <select
+                        value={taskExtraModes[path] ?? 'reference'}
+                        onChange={(event) =>
+                          setTaskExtraMode(path, event.target.value === 'edit' ? 'edit' : 'reference')
+                        }
+                        aria-label={`${shortProjectName(path)} 的参与方式`}
+                      >
+                        <option value="reference">只读参考</option>
+                        <option value="edit">参与开发</option>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              ) : null}
+              <div className="draft-task-setup-row">
+                <span className="draft-task-setup-label">依赖任务</span>
+                <div className="draft-task-chips">
+                  {tasks
+                    .filter((task) => task.status !== 'done' && task.status !== 'abandoned')
+                    .map((task) => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        className="draft-task-chip"
+                        aria-pressed={taskDependsOn.includes(task.id)}
+                        title={task.title}
+                        onClick={() => toggleTaskDependency(task.id)}
+                      >
+                        {task.title}
+                      </button>
+                    ))}
+                  {!tasks.some((task) => task.status !== 'done' && task.status !== 'abandoned') ? (
+                    <span className="draft-task-empty">还没有可依赖的任务</span>
+                  ) : null}
+                </div>
+              </div>
+              <label className="draft-task-create-more">
+                <input
+                  type="checkbox"
+                  checked={taskCreateMore}
+                  onChange={(event) => setTaskCreateMore(event.target.checked)}
+                />
+                创建后继续建下一个（保留项目、附加项目和 Agent）
+              </label>
+              {rpc?.features.includes('task-auto-run') ? (
+                <label className="draft-task-create-more">
+                  <input
+                    type="checkbox"
+                    checked={taskAutoRun}
+                    onChange={(event) => setTaskAutoRun(event.target.checked)}
+                  />
+                  依赖完成后自动启动；没有依赖时创建后立即开始
+                </label>
+              ) : null}
+            </details>
+          ) : null}
           {live && !agentReady ? (
             <p className="draft-launch-note" data-tone="warn">
               {readiness.loading
@@ -1145,6 +1465,40 @@ function Draft() {
           </p>
         </section>
       </div>
+      {launchTaskId ? (
+        <TaskLaunchDialog
+          taskId={launchTaskId}
+          onClose={() => setLaunchTaskId(null)}
+          onStarted={() => useShell.getState().setBoardOpen(false)}
+        />
+      ) : null}
+      {splitPreview ? (
+        <SplitPreview
+          plan={splitPreview.plan}
+          loading={splitPreview.loading}
+          busy={splitPreview.busy}
+          error={splitPreview.error}
+          onChange={(plan) => setSplitPreview((current) => (current ? { ...current, plan, error: null } : current))}
+          onConfirm={() => void confirmDraftSplit()}
+          onSendWithout={sendDraftWithoutSplit}
+          onCancel={cancelDraftSplit}
+          onRefresh={refreshDraftSplit}
+          onSaveProjectBrief={async (briefText, expectedVersion) => {
+            if (!rpc) throw new Error('core 未连接')
+            const projectPath =
+              splitPreview.plan?.projectBrief?.projectPath ??
+              splitPreview.plan?.projects[0]?.path ??
+              project
+            if (!projectPath) throw new Error('没有项目，无法保存项目背景')
+            return rpc.call('conversations.splitProjectBriefSave', {
+              projectPath,
+              text: briefText,
+              expectedVersion,
+              source: 'split-preview'
+            })
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -1177,6 +1531,11 @@ export function App() {
   const coreActiveId = useCore((state) => state.activeId)
   const handoff = useCore((state) => state.handoff)
   const selectCore = useCore((state) => state.select)
+  // A plugin page (or another core-side reveal) asks the shell to bring its tab forward.
+  useEffect(() => {
+    if (!rpc) return
+    return rpc.on('browser.showTab', ({ tabId }) => openBrowserTab(tabId))
+  }, [rpc])
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
   const live = Boolean(active)
   const empty = coreStatus === 'connected' && !active && !draft
@@ -1225,7 +1584,8 @@ export function App() {
   }
 
   useEffect(() => {
-    void useCore.getState().connect()
+    // 有上限地等 core 写端点；等不到就进入错误态给出重试，而不是一直占着骨架屏。
+    void useCore.getState().connect(30)
   }, [])
 
   // 窄窗布局随窗口实时切换，不能只在挂载时取一次宽度：拖窄后右栏和侧栏都要立刻让出网格。
@@ -1292,8 +1652,8 @@ export function App() {
     void rpc.closed.then(() => {
       if (disposed) return
       useCore.setState({ rpc: null, error: null })
-      // core 更新或开发时重启通常几秒内回来；多等一会儿，连不上再交给连接提示重试。
-      void useCore.getState().connect(30)
+      // core 更新或开发时重启通常几秒内回来；等不到就交给连接提示重试，不再无限重连。
+      void useCore.getState().connect(20)
     })
     return () => {
       disposed = true
@@ -1347,19 +1707,15 @@ export function App() {
     } else setDockHidden((hidden) => !hidden)
   }
 
-  const fitDock = (value: number) => {
-    const sidebar = window.innerWidth <= 1180 ? 220 : 272
-    const max = Math.max(420, Math.min(900, window.innerWidth - sidebar - 320))
-    return Math.min(max, Math.max(420, value))
-  }
-
   useEffect(() => {
     const saved = Number(localStorage.getItem('assay.dockWidth'))
-    if (Number.isFinite(saved) && saved >= 420) setDockWidth(fitDock(saved))
+    if (Number.isFinite(saved) && saved >= 360) setDockWidth(fitDockWidth(saved, window.innerWidth))
   }, [])
 
   useEffect(() => {
-    const width = fitDock(dockWidth)
+    // 首次挂载时，上一个 effect 可能刚恢复了保存值，不能再用旧的默认宽度覆盖它。
+    if (dockWidth !== useShell.getState().dockWidth) return
+    const width = fitDockWidth(dockWidth, window.innerWidth)
     if (width !== dockWidth) {
       setDockWidth(width)
       return
@@ -1369,26 +1725,74 @@ export function App() {
   }, [dockWidth])
 
   useEffect(() => {
-    const onResize = () => setDockWidth(fitDock(useShell.getState().dockWidth))
+    const onResize = () => setDockWidth(fitDockWidth(useShell.getState().dockWidth, window.innerWidth))
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
   }, [setDockWidth])
 
+  const finishResize = useRef<(() => void) | null>(null)
+  useEffect(() => () => {
+    finishResize.current?.()
+  }, [narrowShell, dockHidden, draft, empty, coreStatus])
+
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || finishResize.current) return
     event.preventDefault()
+    const pointerId = event.pointerId
     const startX = event.clientX
-    const startWidth = dockWidth
+    // 网格可能已经为正文压缩了右栏，从分隔条实际位置起拖，避免先走一段空行程。
+    const rect = event.currentTarget.getBoundingClientRect()
+    const startWidth = window.innerWidth - (rect.left + rect.width / 2)
+    let width = dockWidth
+    let painted = width
+    let frame = 0
+    const { cursor, userSelect } = document.body.style
     document.body.style.cursor = 'col-resize'
     document.body.style.userSelect = 'none'
-    const move = (next: PointerEvent) => setDockWidth(fitDock(startWidth + startX - next.clientX))
-    const stop = () => {
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', stop)
+    // 每帧只预览最后一个位置，避免拖动期间全局更新和同步写入本地存储。
+    const paint = () => {
+      frame = 0
+      if (painted === width) return
+      document.documentElement.style.setProperty('--dock-width', width + 'px')
+      painted = width
     }
+    const update = (clientX: number) => {
+      width = fitDockWidth(
+        clientX === startX ? dockWidth : startWidth + startX - clientX,
+        window.innerWidth
+      )
+    }
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return
+      update(next.clientX)
+      if (!frame && width !== painted) frame = window.requestAnimationFrame(paint)
+    }
+    // 失焦、取消或切到窄窗时保留最后位置，松手早于下一帧时也要提交。
+    const stop = () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      width = fitDockWidth(width, window.innerWidth)
+      paint()
+      finishResize.current = null
+      document.body.style.cursor = cursor
+      document.body.style.userSelect = userSelect
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('blur', stop)
+      window.removeEventListener('resize', stop)
+      if (width !== useShell.getState().dockWidth) setDockWidth(width)
+    }
+    const end = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return
+      if (next.type === 'pointerup') update(next.clientX)
+      stop()
+    }
+    finishResize.current = stop
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', stop, { once: true })
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('blur', stop)
+    window.addEventListener('resize', stop)
   }
 
   const renameActive = async () => {
@@ -1728,7 +2132,12 @@ export function App() {
             type="button"
             className="btn primary"
             onClick={() => {
-              if (handoff.conversationId) void selectCore(handoff.conversationId)
+              if (handoff.conversationId) {
+                // Leave the draft before opening a conversation the handoff belongs to.
+                useShell.getState().openChat(handoff.conversationId)
+                void selectCore(handoff.conversationId)
+              }
+              openBrowserTab(handoff.tab.id)
             }}
           >
             打开

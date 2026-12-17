@@ -30,6 +30,28 @@ export function squadLeaderPrompt(squad: Squad): string {
   ].filter(Boolean).join('\n')
 }
 
+// 自动交叉评审：只读成员检查开发成员已完成的工作，并用固定结论行让 core 判断是否需要自动修复。
+export function squadReviewPrompt(task: Task, reviewer: SquadMember, target: SquadWork, targetMember: SquadMember, context: string): string {
+  return [
+    `你是团队成员「${reviewer.name}」，负责只读交叉评审。请检查成员「${targetMember.name}」已完成的工作，不要修改文件或运行会写入工作区的命令。`,
+    '请对照工作指令与实际工作区改动检查：是否完整实现、是否正确、是否有回归风险或遗漏的验证。不要只复述对方的结果。',
+    '在最终回复的最后一行必须写 `VERDICT: PASS`（无需修改）或 `VERDICT: CHANGES`（需要修改）；需要修改时，在前面逐条写出具体问题与修改要求。',
+    `被评审的工作指令：\n${target.instruction}`,
+    `被评审成员的结果：\n${target.result ?? ''}`,
+    `任务上下文：\n${context}`
+  ].join('\n\n')
+}
+
+// 自动修复：把评审意见交回原开发成员执行。
+export function squadFixPrompt(task: Task, developer: SquadMember, target: SquadWork, review: SquadWork, context: string): string {
+  return [
+    `你是团队成员「${developer.name}」。交叉评审认为你之前的工作需要修改，请根据评审意见修复并自行验证，完成后说明改动和验证结果。`,
+    `原工作指令：\n${target.instruction}`,
+    `评审意见：\n${review.result ?? ''}`,
+    `任务上下文：\n${context}`
+  ].join('\n\n')
+}
+
 export function squadMemberPrompt(task: Task, member: SquadMember, work: SquadWork, context: string): string {
   return [
     `你是团队成员「${member.name}」。职责：${member.role || member.name}。`,

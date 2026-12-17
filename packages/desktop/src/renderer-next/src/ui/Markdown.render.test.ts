@@ -27,6 +27,8 @@ describe('message markdown streaming', () => {
       createElement(Markdown, { text: '```bash\ncd app\nnpm test\n```', onRunCommand: () => {} })
     )
     expect(multiLine).not.toContain('md-code-run')
+    // 多行只粘贴到终端，避免每行被 shell 立刻执行。
+    expect(multiLine).toContain('md-code-paste')
   })
 
   it('renders a GitHub alert as a callout without the marker text', () => {
@@ -35,6 +37,16 @@ describe('message markdown streaming', () => {
     expect(html).toContain('data-alert="warning"')
     expect(html).not.toContain('[!WARNING]')
     expect(html).toContain('先备份再继续')
+  })
+
+  it('turns relative project paths in table code into file links', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '| 文件 | 用途 |\n| --- | --- |\n| `Scripts/2026-12-16/uspChangeSMTMaterial.sql` | 脚本 |'
+      })
+    )
+    expect(html).toContain('class="file-link"')
+    expect(html).toContain('Scripts/2026-12-16/uspChangeSMTMaterial.sql')
   })
 
   it('keeps a mermaid block as source while the reply is streaming', () => {

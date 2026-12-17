@@ -102,6 +102,17 @@ describe('ChatHost', () => {
     expect(recorded.offsets.at(-1)).toBe(daemon.sessions.get(sessionId)?.output.length)
   })
 
+  it('gives a turn a stable key for an agent that does not name one itself', async () => {
+    const { host, sessionId } = await started()
+    const reply = daemon.reply
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'hello')
+    const key = host.interruptTurnKey(STAGE.conversationId)
+    expect(key).toMatch(/^turn:/)
+    reply(sessionId, 'hello')
+    expect(host.interruptTurnKey(STAGE.conversationId)).toBeNull()
+  })
+
   it('accepts a stop arriving after the turn has already ended', async () => {
     const { host, sessionId } = await started()
     await host.send(STAGE.conversationId, 'hello')
@@ -500,6 +511,30 @@ describe('ChatHost', () => {
     expect(userFrames(sessionId).map((frame) => JSON.stringify(frame))).toEqual([
       expect.stringContaining('working'), expect.stringContaining('to send')
     ])
+  })
+
+  it('holds a message sent while stopping and sends it once the stop settles', async () => {
+    let stopping = true
+    const recorded = recordingSink()
+    const sink: ChatSink = { ...recorded.sink, maySendQueued: () => !stopping }
+    const { host, sessionId } = await started(sink)
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'first')
+    await host.interrupt(STAGE.conversationId)
+    await host.send(STAGE.conversationId, 'after stop', [], true, false, 'after-stop')
+    expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'after-stop', text: 'after stop', held: false, afterStop: true }] })
+    expect(userFrames(sessionId)).toHaveLength(1)
+    finish(sessionId, 'aborted_streaming')
+    await flushMicrotasks()
+    expect(userFrames(sessionId)).toHaveLength(1)
+    stopping = false
+    host.resumeSending(STAGE.conversationId)
+    await flushMicrotasks()
+    expect(userFrames(sessionId).map((frame) => JSON.stringify(frame))).toEqual([
+      expect.stringContaining('first'),
+      expect.stringContaining('after stop')
+    ])
+    expect(stateOf(host)).toMatchObject({ queue: [] })
   })
 
   it('sends a message queued during a turn once the turn completes', async () => {

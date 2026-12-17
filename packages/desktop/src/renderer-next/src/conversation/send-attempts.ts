@@ -20,6 +20,8 @@ export type SendAttempt = {
   quotes?: ReplyQuote[]
   /** 这条消息带了几张图片；回执到达时只清它自己的图片，用户随后新加的不受影响。 */
   images?: number
+  /** 发送时所用草稿图片的本地键；用于只清理这一条消息的图片，保留发送期间新贴的图片。 */
+  imageKeys?: string[]
 }
 
 const PREFIX = 'assay.sendAttempts.'
@@ -77,6 +79,11 @@ function normalizeAttempt(value: unknown): SendAttempt | null {
     typeof candidate.images === 'number' && Number.isInteger(candidate.images) && candidate.images > 0
       ? candidate.images
       : undefined
+  const imageKeys = Array.isArray(candidate.imageKeys)
+    ? candidate.imageKeys
+        .filter((key): key is string => typeof key === 'string' && key.length > 0)
+        .slice(0, 10)
+    : []
   return {
     ref: candidate.ref,
     attempt: candidate.attempt,
@@ -84,7 +91,8 @@ function normalizeAttempt(value: unknown): SendAttempt | null {
     text: candidate.text,
     quote: quotes[0] ?? fallback ?? null,
     ...(quotes.length || fallback ? { quotes: quotes.length ? quotes : [fallback!] } : {}),
-    ...(images !== undefined ? { images } : {})
+    ...(images !== undefined ? { images } : {}),
+    ...(imageKeys.length ? { imageKeys } : {})
   }
 }
 
@@ -95,10 +103,13 @@ export function newSendAttempt(input: {
   quotes?: readonly ReplyQuote[]
   /** 随这条消息发送的图片数；没有图片时不写入记录。 */
   images?: number
+  /** 随这条消息发送的草稿图片键；没有图片时不写入记录。 */
+  imageKeys?: readonly string[]
 }): SendAttempt {
   const quotes = (input.quotes ?? (input.quote ? [input.quote] : []))
     .slice(0, 20)
     .map((quote) => ({ author: quote.author, text: quote.text }))
+  const imageKeys = (input.imageKeys ?? []).filter((key) => key.length > 0).slice(0, 10)
   return {
     ref: uuid(),
     attempt: uuid(),
@@ -106,7 +117,8 @@ export function newSendAttempt(input: {
     text: input.text,
     quote: quotes[0] ?? null,
     ...(quotes.length ? { quotes } : {}),
-    ...(input.images && input.images > 0 ? { images: input.images } : {})
+    ...(input.images && input.images > 0 ? { images: input.images } : {}),
+    ...(imageKeys.length ? { imageKeys } : {})
   }
 }
 

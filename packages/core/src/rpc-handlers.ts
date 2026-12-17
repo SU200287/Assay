@@ -17,7 +17,7 @@ import { GitService } from './git-service'
 import type { TfsService } from './tfs-service'
 import type { DiagnosticsService } from './diagnostics-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatItem, type ChatPermissionMode, type PullRequestAutomation, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { SourceDeliveryInfo, agentDescriptor, canReuseConversation, CORE_FEATURES, isHelper, PROTOCOL_VERSION, type ChatItem, type ChatPermissionMode, type ConversationSplitBatch, type PullRequestAutomation, type PullRequestLink, type RpcParsedParams, type SplitExistingWork } from '@antumi/protocol'
 import { antumiPaths } from '@antumi/protocol/node'
 import { AttributionService } from './attribution-service'
 import packageJson from '../package.json' with { type: 'json' }
@@ -38,6 +38,8 @@ import { localSkillFolders } from './local-skills'
 import type { PluginService } from './plugin-service'
 import type { PetLibrary } from './pet-library'
 import type { SourceWriteback } from './source-writeback'
+import type { ShiftService } from './shift-service'
+import type { ProjectMemoryService } from './project-memory-service'
 import { condensedReport, condensePrompt } from './source-report-prompt'
 import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
@@ -81,6 +83,8 @@ import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit
 import { QuickRequests } from './quick-request'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
+import { ConversationSplitService } from './conversation-split-service'
+import type { ConversationSplitStore } from './conversation-split-store'
 import { DanmakuService } from './danmaku-service'
 import { DanmakuRoutes } from './danmaku-route'
 import type { DanmakuCorpusStore } from './danmaku-corpus'
@@ -109,6 +113,7 @@ import { drawImage, imageModels } from './agents/workbuddy/workbuddy-images'
 import { workbuddyDrawing } from './agents/workbuddy/workbuddy-drawing'
 import { workbuddyFilming } from './agents/workbuddy/workbuddy-filming'
 import type { WorkbuddyPlugins } from './agents/workbuddy/workbuddy-plugins'
+import { deepSeekStatus } from './deepseek-status'
 import { startVideo, videoModels, videoStatus } from './agents/workbuddy/workbuddy-video'
 import { downloadVideo } from './agents/workbuddy/workbuddy-download'
 
@@ -181,8 +186,25 @@ export function createRpcHandlers(
   tfs?: TfsService,
   diagnostics?: DiagnosticsService,
   // Called once the review service exists, so main can feed it finished turns.
-  onMemoryReviews?: (reviews: AgentMemoryReviews) => void
+  onMemoryReviews?: (reviews: AgentMemoryReviews) => void,
+  // 批量问题拆分：store 由 main 注入（与 conversations 同库），ready 回传服务实例，
+  // changed 负责广播批次变化，供 main 在回合结束/删除/重连时通知服务。
+  conversationSplit?: {
+    store: ConversationSplitStore
+    changed: (batch: ConversationSplitBatch) => void
+    ready?: (service: ConversationSplitService) => void
+  },
+  shift?: ShiftService,
+  projectMemories?: ProjectMemoryService
 ): RpcHandlers {
+  const shiftService = (): ShiftService => {
+    if (!shift) throw new Rejection('shift-unavailable')
+    return shift
+  }
+  const projectMemoryService = (): ProjectMemoryService => {
+    if (!projectMemories) throw new Rejection('project-memory-unavailable')
+    return projectMemories
+  }
   const envService = (): AppEnvironmentService => {
     if (!appEnvironments) throw new Rejection('environment-unavailable')
     return appEnvironments
@@ -196,7 +218,7 @@ export function createRpcHandlers(
     return wechat
   }
   const instanceId = randomUUID()
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs)) && (feature !== 'diagnostics' || Boolean(diagnostics))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs)) && (feature !== 'diagnostics' || Boolean(diagnostics)) && (feature !== 'conversation-split' || Boolean(conversationSplit)) && (feature !== 'shift-digest' || Boolean(shift)) && (feature !== 'project-memory' || Boolean(projectMemories)) && (!['squad-work-graph', 'squad-auto-review'].includes(feature) || Boolean(squads))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -426,6 +448,171 @@ export function createRpcHandlers(
   }) : null
   if (reviews) onMemoryReviews?.(reviews)
   const formatSuggestions = new FormatSuggestions(quick)
+  // 批量问题拆分服务：分类与摘要复用当前会话的小模型快速请求与路由，创建/发送复用
+  // conversations.create 与 continue/sendUserMessage，保留现有的权限、队列与 worktree 规则。
+  // 已有工作/会话目录：供拆分计划复用进行中的会话或 worktree，避免重复创建。
+  const splitExistingWork = (): SplitExistingWork[] => {
+    const rows: Array<{ at: number; work: SplitExistingWork }> = []
+    for (const conversation of conversations.listAll()) {
+      if (
+        conversation.channel || conversation.discussionId || conversation.squadRunId || conversation.routineId ||
+        conversation.parentConversationId || isHelper(conversation) || conversation.archivedAt != null
+      ) continue
+      const projectPath = conversation.projectPaths[0] ?? null
+      if (!projectPath) continue
+      const reusable =
+        canReuseConversation(conversation) &&
+        conversation.surface !== 'terminal' &&
+        conversation.source == null &&
+        conversation.autoInvestigationId == null &&
+        conversation.preparing == null
+      const state =
+        conversation.starting || conversation.chat?.turn === 'running'
+          ? 'running'
+          : conversation.chat?.turn === 'awaiting'
+            ? 'awaiting'
+            : 'idle'
+      if (reusable) {
+        rows.push({
+          at: conversation.updatedAt,
+          work: {
+            id: `conversation:${conversation.id}`,
+            kind: 'conversation',
+            title: conversation.title,
+            projectPath,
+            workspacePath: conversation.workspacePath !== projectPath ? conversation.workspacePath : null,
+            branch: null,
+            state,
+            conversationId: conversation.id
+          }
+        })
+      } else if (conversation.workspacePath && conversation.workspacePath !== projectPath) {
+        rows.push({
+          at: conversation.updatedAt,
+          work: {
+            id: `worktree:${conversation.workspacePath}`,
+            kind: 'worktree',
+            title: conversation.title,
+            projectPath,
+            workspacePath: conversation.workspacePath,
+            branch: null,
+            state,
+            conversationId: null
+          }
+        })
+      }
+    }
+    for (const task of service.list()) {
+      if (task.status === 'abandoned') continue
+      const primary = task.repos.find((repo) => !repo.reference) ?? task.repos[0]
+      if (!primary?.worktreePath) continue
+      const link = pullRequestStore?.store.list(task.id)[0]
+      rows.push({
+        at: task.updatedAt,
+        work: {
+          id: `task:${task.id}`,
+          kind: 'task',
+          title: task.title,
+          projectPath: primary.path,
+          workspacePath: primary.worktreePath,
+          branch: primary.branch,
+          state: task.status,
+          pr: link ? `#${link.number} (${link.status?.state ?? 'unknown'})` : null,
+          conversationId: null
+        }
+      })
+    }
+    rows.sort((left, right) => right.at - left.at)
+    const seen = new Set<string>()
+    const work: SplitExistingWork[] = []
+    for (const { work: entry } of rows) {
+      const key = entry.kind === 'conversation' ? `c:${entry.conversationId}` : `w:${entry.workspacePath}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      work.push(entry)
+      if (work.length >= 50) break
+    }
+    return work
+  }
+  const splitService = conversationSplit
+    ? new ConversationSplitService({
+        store: conversationSplit.store,
+        chats: {
+          get: (id) => conversations.get(id),
+          configuration: (id) => conversations.configuration(id),
+          allowsBypass: (id) => conversations.allowsBypass(id),
+          stageChatItems: (id, stageId) => conversations.stageChatItems(id, stageId),
+          latestStageId: (id) => conversations.stages(id).at(-1)?.id ?? null
+        },
+        registeredProjects: () => projects.recent(),
+        existingWork: () => splitExistingWork(),
+        ...(profiles ? { profiles: { get: (id: string) => profiles.get(id) } } : {}),
+        ask: async ({ agent, prompt, conversationId, providerId }) => {
+          const provider = conversationId
+            ? conversations.quickProvider(conversationId)
+            : providerId
+              ? conversations.quickProviderFor(providerId, agent)
+              : undefined
+          const { text } = await quick.ask(
+            agent,
+            prompt,
+            chatSettings.current().titleModels[agent],
+            {
+              kind: 'split',
+              conversationId,
+              baseline: () => (conversationId ? conversations.costBaseline(conversationId) : EMPTY_BASELINE)
+            },
+            provider
+          )
+          return text
+        },
+        createConversation: async ({ configuration, allowBypass, title, worktree }) => {
+          const profile = configuration.profileId ? profileService().get(configuration.profileId) : undefined
+          if (profile && profile.agent !== configuration.agent) {
+            throw new Rejection('invalid-params', '智能体配置与会话不匹配')
+          }
+          const group = await expandPickedGroup(configuration.projectPaths)
+          const model = configuration.model ?? profile?.model ?? undefined
+          const effort =
+            configuration.effort ??
+            (configuration.model && configuration.model !== profile?.model ? undefined : profile?.effort ?? undefined)
+          return conversations.create(
+            configuration.agent,
+            group ? group.repos : configuration.projectPaths,
+            allowBypass,
+            {
+              permissionMode:
+                profile?.capability === 'readOnly'
+                  ? agentDescriptor(configuration.agent).readOnlyMode
+                  : configuration.permissionMode ?? undefined,
+              model,
+              effort,
+              worktree,
+              // 与新建聊天一致：先建空会话，第一条消息发送前再启动 Agent / 准备 worktree。
+              deferStart: true,
+              deferWorkspace: true,
+              modelProvider: profile?.modelProvider ?? configuration.modelProvider ?? undefined,
+              profile,
+              ...(title ? { title } : {}),
+              ...(configuration.account ? { account: configuration.account } : {}),
+              ...(group ? { projectGroupPath: group.root } : {})
+            }
+          )
+        },
+        sendMessage: async ({ id, text, ref, queue }) => {
+          const conversation = conversations.get(id)
+          const allowBypass = conversations.allowsBypass(id) || conversation.chatOptions?.permissionMode === 'bypass'
+          await continueAsUser(id, allowBypass ? true : undefined)
+          await sendUserMessage({ id, text, queue, steer: false, ref })
+        },
+        changed: conversationSplit.changed
+      })
+    : null
+  if (splitService) conversationSplit?.ready?.(splitService)
+  const requireSplit = (): ConversationSplitService => {
+    if (!splitService) throw new Rejection('split-unavailable', '当前 core 不支持拆分会话')
+    return splitService
+  }
   const danmaku = danmakuCorpus ? new DanmakuService({
     quick,
     corpus: danmakuCorpus,
@@ -557,16 +744,24 @@ export function createRpcHandlers(
     })
   }
   const interruptUserTurn = async (id: string, check?: () => void, settle = false, target?: { sessionId: string; interruptTurnKey: string }) => {
-    if (target && !conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)) return OK
+    if (target && !conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)) {
+      // 普通迟到中断保持幂等，先停后发不能把新一轮当作已结束的旧轮。
+      if (settle) await conversations.requireSettled(id, 0)
+      return OK
+    }
     check?.()
     sources.automatic?.cancelRepairReply(id)
     const { agentCallId, parentConversationId } = conversations.get(id)
     if (target) {
       // Only ordinary chats expose a target. Do not redirect a stale click to a new managed run.
-      await profiles?.cancelForParent(id, () => conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey))
-      await conversations.interrupt(id, target)
+      const interrupt = () => conversations.interrupt(id, target)
+      if (profiles) {
+        await profiles.interruptParent(id, () => conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey), interrupt)
+      } else {
+        await interrupt()
+      }
     } else await stopTurn({ conversations, profiles, squads }, id, check)
-    if (settle && !(agentCallId && parentConversationId)) await conversations.settled(id)
+    if (settle && !(agentCallId && parentConversationId)) await conversations.requireSettled(id)
     return OK
   }
   const respondAsUser = async (id: string, requestId: string, answer: ChatAnswer) => {
@@ -805,6 +1000,11 @@ export function createRpcHandlers(
     'agentMemories.forget': ({ conversationId, id }) => ({ ...OK, text: memoryService().forget(conversationId, id).text }),
     'agentMemories.note': ({ conversationId, profileId, ...input }) => memoryService().note(conversationId, profileId, input),
     'agentMemories.readHistory': ({ conversationId, ...read }) => { memoryService().readHistory(conversationId, read); return OK },
+    'projectMemories.list': ({ project }) => projectMemoryService().list(project),
+    'projectMemories.save': ({ project, id, text }) => projectMemoryService().save(project, text, id),
+    'projectMemories.remove': ({ id }) => { projectMemoryService().remove(id); return OK },
+    'projectMemories.clear': async ({ project }) => { await projectMemoryService().clear(project); return OK },
+    'projectMemories.configure': async ({ project, enabled }) => { await projectMemoryService().configure(project, enabled); return OK },
     'agentCalls.list': ({ id, read }) => {
       return read ? profileService().read(id) : profileService().calls(id)
     },
@@ -835,7 +1035,7 @@ export function createRpcHandlers(
     'squads.setPermissionMode': ({ id, permissionMode }) => squadService().setPermissionMode(id, permissionMode),
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
     'squads.roster': ({ id }) => squadService().roster(id),
-    'squads.dispatch': ({ id, memberId, instruction, capability, retryOf }) => squadService().dispatch(id, memberId, instruction, capability, retryOf),
+    'squads.dispatch': ({ id, memberId, instruction, capability, retryOf, dependsOn }) => squadService().dispatch(id, memberId, instruction, capability, retryOf, dependsOn),
     'squads.finish': async ({ id, summary }) => { await squadService().finish(id, summary); return OK },
     'git.openProject': async ({ path }) => {
       const project = await git.openProject(path)
@@ -862,10 +1062,11 @@ export function createRpcHandlers(
       return { message: cleanCommitMessage(answer.text), model: answer.model }
     },
     // TFVC（仅 Windows）。同一项目同一时间只允许一个任务，由 core 的守卫在启动时拦截。
-    'tfs.detect': ({ path }) => requireTfs().detect(path),
+    'tfs.detect': ({ path }) => requireTfs().detect(path, true),
     'tfs.status': ({ project }) => requireTfs().status(project),
     'tfs.setIgnore': ({ project, rules }) => requireTfs().setIgnore(project, rules),
     'tfs.add': ({ project, files }) => requireTfs().add(project, files),
+    'tfs.scan': ({ project }) => requireTfs().scan(project),
     'tfs.checkin': ({ project, files, message }) => requireTfs().checkin(project, files, message),
     'tfs.watch': async ({ project }) => { await requireTfs().watch(project); return OK },
     'tfs.get': ({ project }) => requireTfs().get(project),
@@ -929,7 +1130,16 @@ export function createRpcHandlers(
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'files.stat': ({ conversationId, roots, path }) => files.stat(fileScope(conversationId, roots), path),
+    'files.create': ({ conversationId, roots, path, kind, text }) =>
+      files.createEntry(fileScope(conversationId, roots), path, kind, text),
+    'files.rename': ({ conversationId, roots, path, name }) =>
+      files.renameEntry(fileScope(conversationId, roots), path, name),
+    'files.delete': async ({ conversationId, roots, path }) => {
+      await files.deleteEntry(fileScope(conversationId, roots), path)
+      return OK
+    },
     'files.preview': ({ conversationId, roots, path }) => files.preview(fileScope(conversationId, roots), path),
+    'files.media': ({ conversationId, roots, path }) => files.media(fileScope(conversationId, roots), path),
     'files.attach': ({ conversationId, path }) => files.attach(conversationId, path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
       const roots = previewProjects(conversationId)
@@ -951,6 +1161,8 @@ export function createRpcHandlers(
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },
     'system.testAgentProxy': (params) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.test(params) },
     'system.chatSettings': () => chatSettings.current(),
+    'shift.digest': () => shiftService().digest(),
+    'shift.update': (patch) => shiftService().update(patch),
     'system.setChatSettings': (patch) => chatSettings.update(patch),
     'knowledge.vaults': () => readObsidianVaults(),
     'knowledge.inspect': ({ path }) => inspectKnowledgeFolder(path),
@@ -1094,6 +1306,18 @@ export function createRpcHandlers(
     'tasks.changes': ({ id }) => service.changes(id),
     'tasks.checks': ({ id }) => service.checks(id),
     'tasks.turnEvidence': ({ id }) => service.turnEvidence(id),
+    'tasks.reviewNotes': ({ id }) => service.reviewNotes(id),
+    'tasks.addReviewNote': ({ id, conversationId, label }) => {
+      const conversation = conversations.get(conversationId)
+      if (conversation.taskId !== id) throw new Rejection('invalid-params', '页面批注不属于这个任务')
+      return service.addReviewNote(id, conversationId, label)
+    },
+    'tasks.addReviewNotes': ({ id, conversationId, labels }) => {
+      const conversation = conversations.get(conversationId)
+      if (conversation.taskId !== id) throw new Rejection('invalid-params', '页面批注不属于这个任务')
+      return service.addReviewNotes(id, conversationId, labels)
+    },
+    'tasks.verifyReviewNote': ({ id, noteId, evidenceId }) => service.setReviewNoteVerified(id, noteId, evidenceId),
     'tasks.runCheck': ({ id }) => userTask(id, () => service.runCheck(id)),
     'tasks.checkRunning': ({ id }) => ({ running: service.checkRunning(id) }),
     'tasks.handoffChecks': ({ id, checkIds }) => {
@@ -1105,6 +1329,21 @@ export function createRpcHandlers(
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates }) => conversations.list(includeTasks, includeSquads, includeDelegates),
     'conversations.get': ({ id }) => conversations.get(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
+    'conversations.splitPlan': ({ source, text }) => requireSplit().plan(source, text),
+    'conversations.splitApply': ({ ref, source, plan }) => requireSplit().apply({ ref, source, plan }),
+    'conversations.splitList': ({ id }) => requireSplit().list(id),
+    'conversations.splitRetry': ({ ref, expectedVersion }) => requireSplit().retry(ref, expectedVersion),
+    'conversations.splitIntegrate': async ({ id, batchId, expectedVersion }) => {
+      await requireSplit().integrate(id, batchId, expectedVersion)
+      return OK
+    },
+    'conversations.splitFollowUpPlan': ({ id, text }) => requireSplit().followUpPlan(id, text),
+    'conversations.splitFollowUpSend': ({ id, childId, text, ref, expectedVersion }) =>
+      requireSplit().followUpSend({ parentId: id, childId, text, ref, expectedVersion }),
+    'conversations.splitProjectBriefGet': ({ projectPath }) => requireSplit().briefGet(projectPath),
+    'conversations.splitProjectBriefSave': ({ projectPath, text, expectedVersion, source }) =>
+      requireSplit().briefSave(projectPath, text, expectedVersion, source),
+    'conversations.splitEvents': ({ batchId }) => requireSplit().events(batchId),
     'conversations.ownsProcess': async ({ id, pid }, connection) => {
       if (connection.channelTools && !ownsChannelTools(connection, id)) throw new Rejection('channel-tools-only', 'only a channel conversation\'s own tools may ask this')
       const stageId = conversations.stages(id).findLast((stage) => stage.endedAt === null)?.id
@@ -1209,7 +1448,7 @@ export function createRpcHandlers(
       })
     },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
-    'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
+    'conversations.cancelQueued': ({ id, ref, requireQueued, editLease }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued, editLease); return OK },
     'conversations.pauseQueue': ({ id, reason }) => { notChannel(id); conversations.pauseQueue(id, reason); return OK },
     'conversations.resumeQueue': ({ id }) => { notChannel(id); conversations.resumeQueue(id); return OK },
     'conversations.clearQueue': ({ id }) => { notChannel(id); conversations.clearQueue(id); return OK },
@@ -1254,10 +1493,13 @@ export function createRpcHandlers(
       const current = () => conversations.matchesInterruptTurn(id, sessionId, interruptTurnKey)
       if (!current()) return conversations.get(id)
       // A call the turn handed out after the interrupt would come back and wake the stopped agent.
-      await profiles?.cancelForParent(id, current)
+      // 同一轮已封住委派回传且仍持有串行锁时，慢子任务不能挡住显式强停。
+      if (profiles && !profiles.parentInterruptInProgress(id)) {
+        await profiles.cancelForParent(id, current)
+      }
       if (!current()) return conversations.get(id)
       // No await between matching the turn and stop() reserving its owned session.
-      const stopped = await userActed(id, () => conversations.stop(id))
+      const stopped = await userActed(id, () => conversations.stop(id, true))
       sources.automatic?.takeover(id, 'user-stopped')
       return stopped
     },
@@ -1305,7 +1547,7 @@ export function createRpcHandlers(
         await profiles?.cancelForParent(id)
         const run = squads?.roster(id)
         if (run?.leaderConversationId === id && run.state === 'running') await squads?.control(run.id, 'stop')
-        return conversations.stop(id)
+        return conversations.stop(id, true)
       })
       sources.automatic?.takeover(id, 'user-stopped')
       return stopped
@@ -1325,6 +1567,7 @@ export function createRpcHandlers(
     'conversations.push': ({ id, project }) => conversations.push(id, project),
     'conversations.search': ({ query, includeTasks, includeDelegates }) => conversations.search(query, includeTasks, includeDelegates),
     'conversations.changes': ({ id }) => conversations.changes(id),
+    'conversations.turnChanges': ({ id }) => conversations.turnChanges(id),
     'conversations.diff': ({ id, project, file }) => conversations.diff(id, project, file),
     // The agent's side: its MCP server is launched for one conversation and names it here. The
     // token in core.json already grants everything, so this scopes correctness, not trust.
@@ -1609,6 +1852,7 @@ export function createRpcHandlers(
       projects.forget(path)
       return OK
     },
+    'deepseek.status': (input) => deepSeekStatus(input, { modelProviders }),
     'usage.list': ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, usage.list()),
     'usage.refresh': async ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, await usage.requestRefresh()),
     'usage.history': (filter) => { if (!analytics) throw new Rejection('usage-unavailable'); return analytics.history(filter) },

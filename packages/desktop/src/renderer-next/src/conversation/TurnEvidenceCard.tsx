@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { TurnEvidence } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { openBrowserTab } from '../dock/browser-focus'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { Icon } from '../ui/Icon'
 import { checkStatusLabel } from './turn-delivery'
+import { offlineSummary, reviewIssues } from './evidence-review'
+import { exportMarkdown, exportReview } from './local-export'
+import { readReviewNotes, reviewChanged, updateReviewNotes } from './review-notes'
+import { isTestCodePath } from './test-code-path'
 import './turn-evidence.css'
 
 const TURN_STATE_LABEL: Record<TurnEvidence['state'], string> = {
@@ -30,10 +35,128 @@ function revisionChanged(repo: TurnEvidence['repos'][number]): boolean {
 
 // 任务每轮结束时记录的证据。读取时 core 已按当前工作区重新判定过期状态，这里只展示真实数据，
 // 不从回合文案推断“复现/修复”等业务步骤。
+type ChecklistNote = { id: string; label: string; createdAt: number; verifiedBy: string | null }
+
+function ReviewChecklist({ evidence }: { evidence: TurnEvidence }) {
+  const rpc = useCore((state) => state.rpc)
+  const id = evidence.conversationId
+  const coreNotes = Boolean(rpc?.features.includes('task-review-notes'))
+  const [notes, setNotes] = useState<ChecklistNote[] | null>(() => coreNotes ? null : readReviewNotes(id))
+  const [message, setMessage] = useState('')
+  const [checking, setChecking] = useState(false)
+  const loadCoreNotes = async (): Promise<ChecklistNote[] | null> => {
+    if (!rpc) return null
+    try {
+      const list = await rpc.call('tasks.reviewNotes', { id: evidence.taskId })
+      return list.map((note) => ({ id: note.id, label: note.label, createdAt: note.createdAt, verifiedBy: note.verifiedBy }))
+    } catch {
+      return null
+    }
+  }
+  useEffect(() => {
+    let cancelled = false
+    if (coreNotes && rpc) {
+      void loadCoreNotes().then((loaded) => {
+        if (cancelled) return
+        setNotes(loaded)
+        setMessage('')
+      })
+      return () => {
+        cancelled = true
+      }
+    }
+    const refresh = () => {
+      setNotes(readReviewNotes(id))
+      setMessage('')
+    }
+    refresh()
+    window.addEventListener(reviewChanged, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(reviewChanged, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [id, evidence.id, evidence.taskId, rpc, coreNotes])
+  const relevant = notes?.filter((note) => note.createdAt <= evidence.settledAt)
+  const pending = relevant?.filter((note) => note.verifiedBy !== evidence.id)
+  const setVerified = async (note: ChecklistNote, checked: boolean) => {
+    const verifiedBy = checked ? evidence.id : null
+    if (coreNotes && rpc) {
+      try {
+        const updated = await rpc.call('tasks.verifyReviewNote', {
+          id: evidence.taskId, noteId: note.id, evidenceId: verifiedBy
+        })
+        setNotes((current) => current?.map((item) => item.id === updated.id
+          ? { id: updated.id, label: updated.label, createdAt: updated.createdAt, verifiedBy: updated.verifiedBy }
+          : item) ?? current)
+      } catch (error) {
+        setMessage(`标注状态保存失败：${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
+    const saved = updateReviewNotes(id, (all) => all.map((item) =>
+      item.id === note.id ? { ...item, verifiedBy } : item
+    ))
+    if (!saved) setMessage('标注状态保存失败')
+  }
+  const verify = async () => {
+    if (!rpc || checking) return
+    setChecking(true)
+    setMessage('')
+    try {
+      // 验收以刚读取的工作区为准。旧卡片通过后，工作区仍可能再次变化。
+      const list = await rpc.call('tasks.turnEvidence', { id: evidence.taskId })
+      const current = list.find((entry) => entry.id === evidence.id && entry.conversationId === id)
+      const latest = coreNotes ? await loadCoreNotes() : readReviewNotes(id)
+      if (!current || !latest) {
+        setMessage('无法读取本轮证据或标注，请重试')
+        return
+      }
+      setNotes(latest)
+      const issues = reviewIssues(current)
+      if (latest.some((note) => note.createdAt <= current.settledAt && note.verifiedBy !== current.id)) {
+        issues.push('还有标注未核对')
+      }
+      setMessage(issues.length ? issues.join('。') : '本次人工复验通过 · ' + new Date().toLocaleTimeString())
+    } catch {
+      setMessage('复验读取失败，请重新连接后再试')
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <div>
+      {relevant?.map((note) => (
+        <label key={note.id} className="turn-evidence-file">
+          <input
+            type="checkbox"
+            checked={note.verifiedBy === evidence.id}
+            onChange={(event) => void setVerified(note, event.currentTarget.checked)}
+          />
+          {note.label}
+        </label>
+      ))}
+      {!notes ? <p>无法读取复验清单，暂不能验收</p> : null}
+      <button
+        type="button"
+        className="turn-evidence-action"
+        disabled={!rpc || checking || !notes || Boolean(pending?.length)}
+        onClick={() => void verify()}
+      >
+        {checking ? '正在复验…' : pending?.length ? '还有 ' + pending.length + ' 项标注待核对' : '确认并复验本轮'}
+      </button>
+      <p role="status">{message}</p>
+    </div>
+  )
+}
+
 export function TurnEvidenceCard({ evidence }: { evidence: TurnEvidence }) {
+  const [reviewOpen, setReviewOpen] = useState(false)
   const checks = evidence.checks
+  const issues = reviewIssues(evidence)
   const screenshots = evidence.screenshots
-  const files = evidence.files
+  // 与「本轮交付」一致：测试文件不进入本轮改动列表。
+  const files = evidence.files.filter((file) => !isTestCodePath(file.path))
   const shownFiles = files.slice(0, 8)
   const shownShots = screenshots.slice(0, 4)
   const empty = files.length === 0 && screenshots.length === 0 && checks.length === 0
@@ -50,7 +173,7 @@ export function TurnEvidenceCard({ evidence }: { evidence: TurnEvidence }) {
     window.dispatchEvent(new CustomEvent('assay:open-delivery', { detail: { view: 'check' } }))
   }
   const openBrowser = () => {
-    window.dispatchEvent(new CustomEvent('assay:open-dock', { detail: { tab: 'browser' } }))
+    openBrowserTab()
   }
 
   return (
@@ -64,6 +187,28 @@ export function TurnEvidenceCard({ evidence }: { evidence: TurnEvidence }) {
         {evidence.staleReason ? <span className="turn-evidence-stale">已过期</span> : null}
       </div>
       {evidence.staleReason ? <p className="turn-evidence-warning">{evidence.staleReason}</p> : null}
+      <details onToggle={(event) => setReviewOpen(event.currentTarget.open)}>
+        <summary>
+          {issues.length ? '待复验 · ' + issues.length + ' 项' : '已记录的检查通过 · 待人工验收'}
+        </summary>
+        {issues.map((issue) => <p key={issue} className="turn-evidence-warning">{issue}</p>)}
+        {reviewOpen ? <ReviewChecklist key={evidence.id} evidence={evidence} /> : null}
+        <button
+          type="button"
+          className="turn-evidence-action"
+          title="仅导出结果和数量，不含路径、命令、日志或截图"
+          onClick={() => exportMarkdown('review-' + evidence.settledAt + '.md', offlineSummary(evidence))}
+        >
+          导出脱敏摘要
+        </button>
+        <button
+          type="button"
+          className="turn-evidence-action"
+          onClick={() => exportReview('review-' + evidence.settledAt + '.html', offlineSummary(evidence))}
+        >
+          导出离线网页
+        </button>
+      </details>
       {evidence.repos.some(hasRevision) ? (
         <div className="turn-evidence-revs">
           {evidence.repos.filter(hasRevision).map((repo) => (

@@ -1,11 +1,11 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, agentSupportsReadOnly, agentSupportsSquadPlanning, checkSquadStart, type ChatPermissionMode, SquadFields, squadModes, squadReadOnlyIssues, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentDescriptor, agentSupportsReadOnly, agentSupportsSquadPlanning, checkSquadStart, type ChatPermissionMode, SQUAD_AUTO_REVIEW_ROUNDS, SquadFields, squadAutoReviewer, squadModes, squadReadOnlyIssues, squadReviewVerdict, squadWorkDependenciesMet, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { readerMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
 import type { TaskService } from './task-service'
 import { Rejection } from './rejection'
-import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-prompt'
+import { squadFixPrompt, squadLeaderPrompt, squadMemberPrompt, squadPlanBrief, squadReviewPrompt } from './squad-prompt'
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; workFailed?: (notice: WorkFailureNotice) => void }
@@ -278,7 +278,7 @@ export class SquadService {
     if (!run || run.leaderConversationId !== conversationId || run.state !== 'running' || this.tasks.get(run.taskId).status !== 'running') throw new Rejection('squad-not-leader')
     return run
   }
-  async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string): Promise<SquadWork> {
+  async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string, dependsOn: readonly string[] = []): Promise<SquadWork> {
     const current = this.forLeader(conversationId)
     return this.serially(current.id, async () => {
       const run = this.forLeader(conversationId)
@@ -290,9 +290,14 @@ export class SquadService {
         throw new Rejection('squad-read-only-unsupported', `成员「${member.name}」使用的 ${agentDescriptor(member.agent).label} 不支持只读模式，请改派支持只读的成员${suffix}`)
       }
       this.memberAllowed(member)
+      const dependencies = [...new Set(dependsOn)]
+      if (dependencies.length > 10) throw new Rejection('squad-dependency-invalid', '一项工作最多依赖 10 项前置工作')
+      for (const dependency of dependencies) {
+        if (!run.works.some((each) => each.id === dependency)) throw new Rejection('squad-dependency-invalid', '前置工作不存在')
+      }
       if (retryOf) this.retireRetry(run, retryOf)
       const at = Date.now()
-      const work: SquadWork = { id: randomUUID(), memberId, instruction, capability, retryOf, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }
+      const work: SquadWork = { id: randomUUID(), memberId, instruction, capability, retryOf, dependsOn: dependencies, reviewOf: null, fixOf: null, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }
       this.announce(this.store.patchRun(run.id, { works: [...this.store.run(run.id).works, work] }))
       this.tick()
       return work
@@ -575,7 +580,7 @@ export class SquadService {
         this.failWork(run, work, '成员运行已中断，完成状态无法确认', null, conversation.lastExit?.code === null)
       }
     }
-    run = this.store.run(id)
+    run = this.autoReview(this.store.run(id))
     const leader = run.leaderConversationId ? this.chats.get(run.leaderConversationId) : null
     const leaderBusy = leader?.starting || leader?.chat?.turn === 'running' || leader?.chat?.turn === 'awaiting'
     if (run.summary && !leaderBusy) {
@@ -610,6 +615,7 @@ export class SquadService {
     if (leader?.sessionId) await this.chats.stop(leader.id)
     for (const work of this.store.run(id).works.filter((each) => each.state === 'queued')) {
       run = this.store.run(id)
+      if (!squadWorkDependenciesMet(run.works, work)) continue
       if (run.works.some((each) => squadWorkActive(each) && (each.memberId === work.memberId || (work.capability === 'develop' && each.capability === 'develop')))) continue
       const member = run.squad.members.find((each) => each.id === work.memberId)!
       if (!this.chats.capacityAvailable(member.agent)) continue
@@ -636,6 +642,69 @@ export class SquadService {
     }
     this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId))
   }
+  // 自动交叉评审闭环：开发完成后派只读成员评审；评审要求修改时派回原开发成员修复，最多自动修复两轮。
+  private autoReview(run: SquadRun): SquadRun {
+    if (!run.squad.autoReview || run.summary) return run
+    const reviewer = squadAutoReviewer(run.squad)
+    if (!reviewer) return run
+    const works = run.works
+    const additions: SquadWork[] = []
+    const at = Date.now()
+    const base = { conversationId: null, state: 'queued' as const, result: null, error: null, delivered: false, dependsOn: [], retryOf: null, createdAt: at, updatedAt: at }
+    for (const work of works) {
+      if (work.state !== 'completed') continue
+      if (work.capability === 'develop') {
+        if (works.some((each) => each.reviewOf === work.id) || additions.some((each) => each.reviewOf === work.id)) continue
+        const developer = run.squad.members.find((member) => member.id === work.memberId)
+        if (!developer) continue
+        additions.push({
+          ...base,
+          id: randomUUID(),
+          memberId: reviewer.id,
+          instruction: squadReviewPrompt(this.tasks.get(run.taskId), reviewer, work, developer, `任务：${this.tasks.get(run.taskId).title}`),
+          capability: 'readOnly',
+          reviewOf: work.id,
+          fixOf: null
+        })
+        continue
+      }
+      if (!work.reviewOf || squadReviewVerdict(work.result ?? '') !== 'changes') continue
+      if (works.some((each) => each.fixOf === work.id) || additions.some((each) => each.fixOf === work.id)) continue
+      const target = works.find((each) => each.id === work.reviewOf)
+      if (!target || target.capability !== 'develop') continue
+      if (this.reviewDepth([...works, ...additions], work) >= SQUAD_AUTO_REVIEW_ROUNDS) continue
+      const developer = run.squad.members.find((member) => member.id === target.memberId)
+      if (!developer) continue
+      additions.push({
+        ...base,
+        id: randomUUID(),
+        memberId: developer.id,
+        instruction: squadFixPrompt(this.tasks.get(run.taskId), developer, target, work, `任务：${this.tasks.get(run.taskId).title}`),
+        capability: 'develop',
+        reviewOf: null,
+        fixOf: work.id
+      })
+    }
+    if (!additions.length) return run
+    return this.announce(this.store.patchRun(run.id, { works: [...run.works, ...additions] }))
+  }
+
+  private reviewDepth(works: readonly SquadWork[], review: SquadWork): number {
+    let depth = 1
+    let current = review
+    const seen = new Set([review.id])
+    while (current.reviewOf) {
+      const target = works.find((each) => each.id === current.reviewOf)
+      if (!target?.fixOf) break
+      const previous = works.find((each) => each.id === target.fixOf)
+      if (!previous || seen.has(previous.id)) break
+      seen.add(previous.id)
+      depth += 1
+      current = previous
+    }
+    return depth
+  }
+
   private failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false, reason?: WorkFailureReason): void {
     this.announce(this.store.patchWork(run.id, work.id, { state: 'failed', error, result }))
     if (!cancelled && run.leaderConversationId) {

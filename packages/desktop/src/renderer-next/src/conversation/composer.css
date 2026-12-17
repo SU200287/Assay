@@ -1,10 +1,76 @@
 /* Composer 的三层结构、/ 与 @ 触发菜单和发送状态。颜色全部取自 tokens.css。 */
 
+.thread-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.thread-unread-divider::before,
+.thread-unread-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid currentColor;
+  opacity: 0.4;
+}
+
 .composer .composer-input {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+/* 输入框文字镜像层：textarea 文字透明，由下方镜像层绘制正文；图片标记只加底色不改字宽，光标仍按原字符定位。 */
+.composer-field {
+  position: relative;
+  min-width: 0;
+}
+
+.composer-field textarea {
+  display: block;
+  margin: 0;
+  padding: 0;
+}
+
+.composer-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  margin: 0;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  /* textarea 由浏览器重置为 normal/auto；镜像层跟随 body 的 letter-spacing 等字距会换行更早，导致光标错位。 */
+  letter-spacing: normal;
+  text-rendering: auto;
+  color: var(--text);
+  scrollbar-width: none;
+}
+
+.composer-mirror .composer-image-token {
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+.composer textarea.composer-textarea-mirrored {
+  color: transparent;
+  caret-color: var(--text);
+}
+
+.composer textarea.composer-textarea-mirrored::placeholder {
+  color: var(--text-3);
+}
+
+.composer textarea.composer-textarea-mirrored::selection {
+  background: var(--accent-bg);
+  color: var(--text);
 }
 
 /* 用户消息里的提及：显示短名，hover 看完整路径/标题。 */
@@ -18,6 +84,27 @@
   color: var(--text-2);
   white-space: nowrap;
   vertical-align: baseline;
+}
+
+/* 发送后留在正文原位置的图片名字胶囊，与输入框里的标记一一对应。 */
+.msg-user-text .msg-image-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 0.92em;
+  line-height: 1.45;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.msg-user-text .msg-image-chip svg {
+  flex: none;
+  color: var(--text-3);
 }
 
 /* 附件缩略图：在既有 64px 基础上略微收紧圆角，和输入框的层级更清晰。 */
@@ -246,6 +333,11 @@
   font-size: 11px;
 }
 
+.composer-error.turn-feedback {
+  color: var(--text-2);
+  border-color: var(--border);
+}
+
 .composer-error-text {
   flex: 1 1 160px;
   min-width: 0;
@@ -316,6 +408,16 @@
   height: 12px;
   border-color: transparent;
   border-top-color: var(--accent-text);
+}
+
+/* 停止按钮是深色底：进度圈用与图标相同的浅色。 */
+.composer .send.stop .send-spinner {
+  border-top-color: var(--surface);
+}
+
+/* “正在停止”期间按钮被禁用，但进度圈要清楚可见。 */
+.composer .send.stop:disabled {
+  opacity: 1;
 }
 
 /* Agent / Provider / 模型芯片保持同一行高和垂直基线。 */
@@ -525,14 +627,19 @@
   }
 }
 
-/* 焦点由整个输入框的单层细描边表达，textarea 自己不再套一圈粗橙框。
-   shell.css 的 :focus-within 还带 3px 外环，这里用同样的选择器覆盖成只有一条边。 */
-.composer textarea:focus-visible,
-.composer textarea:focus { outline: none !important; }
-/* theme-atmosphere.css 的 body .composer:focus-within 特异性更高，这里用 .main 前缀压过它。 */
+/* 编辑时加深外壳边线，键盘焦点由整块输入区承接，工具按钮仍有独立焦点。 */
 .main .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border-2));
-  box-shadow: var(--shadow-xs);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+.main :is(.composer, .draft-composer) textarea:focus-visible {
+  outline: none !important;
+}
+
+.main :is(.composer, .draft-composer):has(textarea:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* 底部控制区只保留信息本身：无边框、无箭头，hover 才出现轻背景。 */

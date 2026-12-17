@@ -1,24 +1,18 @@
 import { create } from 'zustand'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from 'react'
 import type { ChangedFile, DirectoryEntry, DirectoryListing, ProjectContentSearchResult, ProjectFileMatch } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
-import { useKeybindingLabel } from '../app/keybindings-store'
-import { Markdown } from '../ui/Markdown'
 import { Icon } from '../ui/Icon'
 import { confirmAction } from '../ui/confirm'
-import { closedFile, EMPTY_EXPLORER_TABS, openedFile, patchedFile, updateExplorerTabs, useExplorerTabs, type ExplorerFileTab } from './file-tabs'
+import { promptAction } from '../ui/prompt'
+import { EMPTY_EXPLORER_TABS, patchedFile, updateExplorerTabs, useExplorerTabs } from './file-tabs'
+import { openExplorerFile, type OpenFileTarget } from './explorer-files'
+import { focusTerminal } from './terminal-focus'
 import {
-  forgetClosedView,
-  rememberClosedView,
-  takeFileRestore,
-  useFileRestoreRequest,
-  type ClosedFileView
-} from './closed-views'
-import { parseFileTarget, scrollToLineInElement } from './file-target'
-import { diskTextOf, readFileFormat } from './file-format'
-import type { CodeEditorHandle } from './CodeEditor'
-import { useCodeWrap } from '../ui/code-wrap'
+  deleteFileDraftsUnder,
+  moveFileDrafts
+} from './explorer-drafts'
 import './explorer.css'
 
 function parentOf(path: string): string | null {
@@ -26,26 +20,8 @@ function parentOf(path: string): string | null {
   return index > 0 ? path.slice(0, index) : null
 }
 
-const CODE_LANGUAGE: Record<string, string> = { ts: 'ts', tsx: 'tsx', js: 'js', jsx: 'jsx', json: 'json', css: 'css', html: 'html', py: 'python', cs: 'csharp', sql: 'sql', sh: 'bash', yml: 'yaml', yaml: 'yaml', xml: 'xml', go: 'go', rs: 'rust', java: 'java' }
-
-function codeLanguage(path: string): string | null {
-  return CODE_LANGUAGE[path.split('.').at(-1)?.toLowerCase() ?? ''] ?? null
-}
-
-function fencedCode(text: string, language: string): string {
-  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length))
-  const fence = '`'.repeat(longest + 1)
-  return `${fence}${language}
-${text}
-${fence}`
-}
-
 function nameOf(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-}
-
-function isMarkdown(path: string): boolean {
-  return /\.(md|markdown|mdx)$/i.test(path)
 }
 
 // 文件图标按类型分组，颜色在 explorer.css 里由 token 混出低饱和品牌色。
@@ -65,6 +41,17 @@ const GIT_LETTER: Record<ChangedFile['kind'], string> = { added: 'A', modified: 
 const GIT_LABEL: Record<ChangedFile['kind'], string> = { added: '已新增', modified: '已修改', deleted: '已删除', renamed: '已重命名', untracked: '未跟踪' }
 
 // 把 git 返回的相对路径接回项目根；分隔符跟根目录保持一致。
+function childPath(parent: string, name: string): string {
+  const separator = parent.includes('\\') ? '\\' : '/'
+  return parent.endsWith('\\') || parent.endsWith('/') ? `${parent}${name}` : `${parent}${separator}${name}`
+}
+
+function replacePathPrefix(value: string, from: string, to: string): string {
+  if (value === from) return to
+  const prefix = from.endsWith('\\') || from.endsWith('/') ? from : `${from}${from.includes('\\') ? '\\' : '/'}`
+  return value.startsWith(prefix) ? `${to}${value.slice(from.length)}` : value
+}
+
 type ExplorerContextMenu = {
   x: number
   y: number
@@ -107,11 +94,6 @@ function ExplorerTail({ git, symlink }: { git?: ChangedFile['kind']; symlink?: b
 
 // 一个已加载的目录；'error' 只表示这次读取失败，刷新后会重试。
 type Listing = DirectoryListing | 'error'
-
-// 打开文件后要定位到的行（1-based）和列；只用于文本文件。
-type LineTarget = { path: string; line: number; col?: number }
-// 从关闭视图恢复时的阅读位置和展示模式；未保存草稿不会恢复，重新读取磁盘内容。
-type FileRestore = Pick<ClosedFileView, 'scrollTop' | 'scrollLeft' | 'source'>
 
 // 树在会话之间保留的部分：根、展开集合和已读到的目录。
 // 标签草稿仍在 file-tabs 里；这里只负责导航，切换 Dock 页签或会话回来时不必重新展开。
@@ -193,24 +175,23 @@ function ancestorsWithin(root: string, path: string): string[] {
 // 树列表的滚动位置不进 zustand：滚动时高频更新会把整棵树重渲染，这里只按会话记住内存值。
 const treeScroll = new Map<string, number>()
 
-// CodeMirror 和语言包比文件树大得多；只在真正点「编辑」时加载，打开 Dock 不背这块包。
-const CodeEditor = lazy(() =>
-  import('./CodeEditor').then((module) => ({ default: module.CodeEditor }))
-)
-
-export function ExplorerPanel({ conversationId, root }: { conversationId: string; root: string }) {
+export function ExplorerPanel({
+  conversationId,
+  root,
+  onOpenFileTab
+}: {
+  conversationId: string
+  root: string
+  // 文件读取成功后由右栏切成动态文件页签；面板自身只负责树。
+  onOpenFileTab?: () => void
+}) {
   const rpc = useCore((state) => state.rpc)
   const insertComposer = useShell((state) => state.insertComposer)
   const notify = useShell((state) => state.notify)
   // 标签按会话持久化：Dock 切到别的页签会卸载本组件，草稿不能跟着组件一起消失。
   const tabsState = useExplorerTabs((state) => state[conversationId] ?? EMPTY_EXPLORER_TABS)
   const nav = useExplorerNav((state) => state[conversationId] ?? EMPTY_EXPLORER_NAV)
-  // 重新打开关闭视图时，RealDock 先切到 Files 页签再放入请求；面板可能在下一帧才挂载，所以从 store 取。
-  const fileRestore = useFileRestoreRequest((state) => state[conversationId] ?? null)
   const [error, setError] = useState<string | null>(null)
-  const [savingPath, setSavingPath] = useState<string | null>(null)
-  // 干净标签被磁盘更新后短暂提示；有草稿的标签用标签内的 diskChanged 常驻提醒。
-  const [diskNotice, setDiskNotice] = useState<{ path: string; text: string } | null>(null)
   const [contextMenu, setContextMenu] = useState<ExplorerContextMenu | null>(null)
   const [search, setSearch] = useState('')
   const [matches, setMatches] = useState<ProjectFileMatch[]>([])
@@ -222,23 +203,12 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
   const [contentError, setContentError] = useState<string | null>(null)
   // 刷新时递增，旧的在途请求按 key 丢弃，避免旧目录内容覆盖刚刷新出来的列表。
   const [reload, setReload] = useState(0)
-  // 保存后递增，重新取一次 git 状态；不牵连目录列表。
-  const [gitNonce, setGitNonce] = useState(0)
-  // 从内容搜索、命令面板或文件链接点进来时，打开后要定位的行。
-  const [lineTarget, setLineTarget] = useState<LineTarget | null>(null)
   const [gitKinds, setGitKinds] = useState<Record<string, ChangedFile['kind']>>({})
-  // 视图切换只改行高密度；默认 30px 的舒适视图，紧凑视图给长目录留更多行。
+  // 视图切换只改行高密度；默认 26px 的舒适视图，紧凑视图给长目录留更多行。
   const [dense, setDense] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
-  const previewRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
-  const codeEditor = useRef<CodeEditorHandle>(null)
-  const [wrap, setWrap] = useCodeWrap()
-  // 同一帧内连按 Ctrl+S 时 savingPath 还没重渲染，用 ref 挡住重复写入。
-  const savingRef = useRef(false)
-  // 轮询文件 mtime 时避免上一轮还没结束就开下一轮。
-  const pollingRef = useRef(false)
   // 目录只请求一次；key 含会话、根和刷新次数，切走后返回的旧响应自然失效。
   const requested = useRef<{ key: string; paths: Set<string> }>({ key: '', paths: new Set() })
   const restoredKey = useRef<string | null>(null)
@@ -247,24 +217,16 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
   const revealPending = useRef<string | null>(null)
 
   const tabs = tabsState.tabs
-  const active = tabs.find((tab) => tab.path === tabsState.active) ?? null
-  const activePath = active?.path ?? null
-  // 保存组合来自统一注册表；按钮提示和编辑器按键读同一份覆盖值。
-  const saveShortcut = useKeybindingLabel('save-file')
+  const activePath = tabsState.active
   const query = search.trim()
   // An older core only knows name search; hide the content section instead of calling a method it
   // would reject.
   const contentSearchSupported = rpc?.features.includes('file-content-search') ?? false
+  const fileManagementSupported = rpc?.features.includes('file-management') ?? false
   // 根还没初始化完时按空树渲染，初始化 effect 会补上根并默认展开。
   const ready = nav.root === root
   const expanded = ready ? nav.expanded : EMPTY_EXPANDED
   const listings = ready ? nav.listings : EMPTY_LISTINGS
-
-  useEffect(() => {
-    if (!diskNotice) return
-    const timer = window.setTimeout(() => setDiskNotice(null), 4000)
-    return () => window.clearTimeout(timer)
-  }, [diskNotice])
 
   useEffect(() => {
     if (!contextMenu) return
@@ -402,7 +364,7 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
     return () => {
       disposed = true
     }
-  }, [rpc, conversationId, root, reload, gitNonce])
+  }, [rpc, conversationId, root, reload])
 
   // 更多菜单点外面收起，避免菜单浮在文件列表上挡住点击。
   useEffect(() => {
@@ -416,14 +378,6 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
 
   const rows = useMemo(() => treeRows(root, expanded, listings), [root, expanded, listings])
 
-  // 切换标签后恢复该标签的阅读位置；依赖只取路径和展示模式，滚动时更新 scrollTop 不会触发重置。
-  useLayoutEffect(() => {
-    const element = previewRef.current?.querySelector<HTMLElement>('[data-scroll]')
-    if (!element) return
-    element.scrollTop = active?.scrollTop ?? 0
-    element.scrollLeft = active?.scrollLeft ?? 0
-  }, [activePath, active?.editing, active?.source, active?.binary?.kind])
-
   // 重新打开面板时恢复树滚动位置；目录逐个加载完之前不要标记完成，等列表够高再补一次。
   useLayoutEffect(() => {
     const element = listRef.current
@@ -435,29 +389,6 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
     element.scrollTop = target
     restoredKey.current = key
   }, [conversationId, root, rows])
-
-  // 打开文件后定位到请求的行：
-  // - 编辑态：CodeEditor 自己按 line/col 放光标和滚动；
-  // - 预览态：按渲染后的文本节点滚到目标行，Markdown 行号对不上时退回按比例滚动。
-  // 用 RAF 等标签内容先挂载；定位一次后清空请求，之后普通滚动不会反复跳回。
-  useEffect(() => {
-    if (!active || !lineTarget || lineTarget.path !== active.path) return
-    const target = lineTarget
-    if (active.binary) {
-      setLineTarget(null)
-      return
-    }
-    if (active.editing) return
-    const frame = requestAnimationFrame(() => {
-      const host = previewRef.current
-      if (!host) return
-      const scroller = host.querySelector<HTMLElement>('[data-scroll]')
-      if (scroller) scrollToLineInElement(scroller, active.text, target.line, target.col ?? 1)
-      // 在滚动完成后再清空请求；提前 setState 会让 effect 清理取消掉这一帧。
-      setLineTarget(null)
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [active, lineTarget])
 
   // 当前文件被重新打开时展开它的祖先目录，让高亮行重新出现在树里。
   // 只在当前文件变化或根初始化时执行；用户之后手动折叠不会被这里反复打开。
@@ -506,137 +437,17 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
     if (query.length < 2) treeScroll.set(conversationId, event.currentTarget.scrollTop)
   }
 
-  const saveScroll = (event: UIEvent<HTMLElement>) => {
-    const path = active?.path
-    if (!path) return
-    const { scrollTop, scrollLeft } = event.currentTarget
-    updateExplorerTabs(conversationId, (state) => patchedFile(state, path, { scrollTop, scrollLeft }))
-  }
-
-  const openFile = async (
-    path: string,
-    name: string,
-    target?: { line?: number; col?: number },
-    restore?: FileRestore
-  ): Promise<boolean> => {
-    if (!rpc || !conversationId) return false
-    // 只接受正整数行号；0 或 NaN 当作“只打开文件”，免得滚到错误位置。
-    const wanted =
-      target?.line !== undefined && Number.isInteger(target.line) && target.line > 0
-        ? { path, line: target.line, ...(target.col !== undefined && target.col > 0 ? { col: target.col } : {}) }
-        : null
-    // 已打开的文件只切过去，避免重新读取覆盖尚未保存的草稿；同时记下要定位的行。
-    if (useExplorerTabs.getState()[conversationId]?.tabs.some((tab) => tab.path === path)) {
-      updateExplorerTabs(conversationId, (state) => {
-        const opened = restore
-          ? patchedFile(state, path, {
-              scrollTop: restore.scrollTop,
-              scrollLeft: restore.scrollLeft,
-              source: restore.source
-            })
-          : state
-        return { ...opened, active: path }
-      })
-      setLineTarget(wanted)
-      return true
-    }
+  // 打开文件只负责读取并写入标签状态；成功后由右栏切到对应的动态文件页签。
+  const openFile = async (path: string, target?: OpenFileTarget): Promise<boolean> => {
     setError(null)
-    setLineTarget(wanted)
-    try {
-      const read = await rpc.call('files.read', { conversationId, path })
-      if (read.kind === 'text') {
-        const formatted = readFileFormat(read.text, read)
-        const mtimeMs = read.mtimeMs ?? null
-        updateExplorerTabs(conversationId, (state) =>
-          openedFile(state, {
-            path,
-            text: formatted.text,
-            draft: formatted.text,
-            mtimeMs,
-            dirty: false,
-            editing: false,
-            binary: null,
-            source: restore?.source ?? false,
-            scrollTop: restore?.scrollTop ?? 0,
-            scrollLeft: restore?.scrollLeft ?? 0,
-            bom: formatted.bom,
-            lineEnding: formatted.lineEnding,
-            mixedLineEndings: formatted.mixedLineEndings,
-            diskChanged: false,
-            missing: false
-          })
-        )
-        return true
-      }
-      try {
-        const preview = await rpc.call('files.preview', { conversationId, path })
-        updateExplorerTabs(conversationId, (state) =>
-          openedFile(state, {
-            path,
-            text: '',
-            draft: '',
-            mtimeMs: null,
-            dirty: false,
-            editing: false,
-            binary: preview,
-            source: false,
-            scrollTop: restore?.scrollTop ?? 0,
-            scrollLeft: restore?.scrollLeft ?? 0
-          })
-        )
-        return true
-      } catch {
-        setLineTarget(null)
-        setError(`无法读取 ${name}：${read.reason}`)
-        return false
-      }
-    } catch (reason) {
-      setLineTarget(null)
-      setError(reason instanceof Error ? reason.message : String(reason))
+    const result = await openExplorerFile(conversationId, path, target)
+    if (!result.ok) {
+      setError(result.error)
       return false
     }
+    onOpenFileTab?.()
+    return true
   }
-
-  // 恢复关闭的文件标签：请求由 RealDock 放入，这里取走后重新读盘。
-  // 读取失败说明文件或工作区已经不存在，顺手清掉这条历史，避免之后再点到一个坏入口。
-  useEffect(() => {
-    if (!fileRestore) return
-    const request = takeFileRestore(conversationId, fileRestore.id)
-    if (!request) return
-    void openFile(
-      request.path,
-      nameOf(request.path),
-      request.line !== undefined ? { line: request.line, col: request.col } : undefined,
-      { scrollTop: request.scrollTop, scrollLeft: request.scrollLeft, source: request.source }
-    ).then((opened) => {
-      // 成功或失败都消费掉这条历史：失败说明文件已不存在，成功则视图已经打开。
-      if (!opened) setError(`重新打开失败：${request.path} 已不存在或无法读取。`)
-      forgetClosedView(request.id)
-    })
-  }, [fileRestore, conversationId, openFile])
-
-  // A file link in the transcript asks the files panel to open its file, on a line when given.
-  useEffect(() => {
-    const onOpen = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return
-      const detail: unknown = event.detail
-      if (!detail || typeof detail !== 'object' || !('path' in detail) || typeof detail.path !== 'string') return
-      // 路径本身可能带 `:line[:col]`；事件里的 line/col 优先，兼容旧的只传 path 的调用方。
-      const parsed = parseFileTarget(detail.path)
-      const path = parsed?.path ?? detail.path
-      const line =
-        'line' in detail && typeof detail.line === 'number' && Number.isInteger(detail.line) && detail.line > 0
-          ? detail.line
-          : parsed?.line
-      const col =
-        'col' in detail && typeof detail.col === 'number' && Number.isInteger(detail.col) && detail.col > 0
-          ? detail.col
-          : parsed?.col
-      void openFile(path, nameOf(path), line !== undefined ? { line, col } : undefined)
-    }
-    window.addEventListener('assay:open-file', onOpen)
-    return () => window.removeEventListener('assay:open-file', onOpen)
-  }, [openFile])
 
   const toggleDirectory = (path: string) => {
     updateExplorerNav(conversationId, (state) => {
@@ -660,7 +471,7 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
       toggleDirectory(row.path)
       return
     }
-    if (row.kind === 'file') await openFile(row.path, row.name)
+    if (row.kind === 'file') await openFile(row.path)
   }
 
   const chooseMatch = async (match: ProjectFileMatch) => {
@@ -668,7 +479,7 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
       revealDirectory(match.path)
       return
     }
-    await openFile(match.path, match.relative)
+    await openFile(match.path)
   }
 
   // 上下键在当前可见行之间移动；左右键只对目录生效，和常见文件树一致。
@@ -755,236 +566,134 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
     updateExplorerNav(conversationId, (state) => (state.root === root ? { ...state, listings: {} } : state))
   }
 
+  const openTerminalAt = async (directory: string) => {
+    if (!rpc) return
+    try {
+      const opened = await rpc.call('terminals.open', { cwd: directory })
+      focusTerminal(opened.id)
+      useShell.getState().setDockTab('terminal')
+    } catch (error) {
+      notify(`无法打开终端：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const createEntry = async (parent: string, kind: 'file' | 'directory') => {
+    if (!rpc || !conversationId || !fileManagementSupported) return
+    const isFile = kind === 'file'
+    const name = await promptAction({
+      title: isFile ? '新建文件' : '新建文件夹',
+      description: `在 ${nameOf(parent)} 中创建`,
+      label: '名称',
+      placeholder: isFile ? '例如 notes.md' : '例如 src',
+      maxLength: 255,
+      confirmLabel: '创建'
+    })
+    if (name === null) return
+    const value = name.trim()
+    if (!value) return
+    const target = childPath(parent, value)
+    try {
+      await rpc.call('files.create', {
+        conversationId,
+        path: target,
+        kind,
+        ...(isFile ? { text: '' } : {})
+      })
+      revealDirectory(parent)
+      refreshList()
+      if (isFile) {
+        const opened = await openFile(target)
+        if (opened) {
+          updateExplorerTabs(conversationId, (state) =>
+            patchedFile(state, target, { editing: true })
+          )
+        }
+      }
+      notify(isFile ? '已新建文件' : '已新建文件夹')
+    } catch (error) {
+      notify(`新建失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const renameEntry = async (entry: { path: string; name: string }) => {
+    if (!rpc || !conversationId || !fileManagementSupported || entry.path === root) return
+    const name = await promptAction({
+      title: '重命名',
+      label: '新名称',
+      initial: entry.name,
+      maxLength: 255,
+      confirmLabel: '重命名'
+    })
+    if (name === null) return
+    const value = name.trim()
+    if (!value || value === entry.name) return
+    try {
+      const result = await rpc.call('files.rename', {
+        conversationId,
+        path: entry.path,
+        name: value
+      })
+      await moveFileDrafts(conversationId, entry.path, result.path)
+      updateExplorerTabs(conversationId, (state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.path === entry.path ||
+          tab.path.startsWith(`${entry.path}${entry.path.includes('\\') ? '\\' : '/'}`)
+            ? { ...tab, path: replacePathPrefix(tab.path, entry.path, result.path) }
+            : tab
+        ),
+        active: state.active ? replacePathPrefix(state.active, entry.path, result.path) : null
+      }))
+      refreshList()
+      notify('已重命名')
+    } catch (error) {
+      notify(`重命名失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const deleteEntry = async (entry: ExplorerContextMenu) => {
+    if (!rpc || !conversationId || !fileManagementSupported || entry.path === root) return
+    const prefix = `${entry.path}${entry.path.includes('\\') ? '\\' : '/'}`
+    const affected = tabs.filter(
+      (tab) => tab.path === entry.path || tab.path.startsWith(prefix)
+    )
+    const confirmed = await confirmAction({
+      title: `删除「${entry.name}」？`,
+      description: [
+        entry.kind === 'directory' ? '文件夹里的内容会一起删除，且无法恢复。' : '这个操作无法恢复。',
+        affected.some((tab) => tab.dirty) ? '打开的文件里还有未保存的修改，会一起丢失。' : ''
+      ]
+        .filter(Boolean)
+        .join(' '),
+      details: entry.path,
+      confirmLabel: '删除',
+      danger: true
+    })
+    if (!confirmed) return
+    try {
+      await rpc.call('files.delete', { conversationId, path: entry.path })
+      await deleteFileDraftsUnder(conversationId, entry.path)
+      updateExplorerTabs(conversationId, (state) => {
+        const remaining = state.tabs.filter(
+          (tab) => tab.path !== entry.path && !tab.path.startsWith(prefix)
+        )
+        return {
+          tabs: remaining,
+          active: remaining.some((tab) => tab.path === state.active)
+            ? state.active
+            : remaining[0]?.path ?? null
+        }
+      })
+      refreshList()
+      notify('已删除')
+    } catch (error) {
+      notify(`删除失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   // 折叠所有子目录、保留根打开，长目录一键回到顶层。
   const collapseAll = () => {
     updateExplorerNav(conversationId, (state) => (state.root === root ? { ...state, expanded: { [root]: true } } : state))
   }
-
-  const closeTab = async (tab: ExplorerFileTab) => {
-    // 未保存的草稿会随标签一起丢弃，先让用户确认；确认后才关闭，与关闭终端一类动作保持一致。
-    if (tab.dirty) {
-      const confirmed = await confirmAction({
-        title: `关闭「${nameOf(tab.path)}」？`,
-        description: '这个文件有未保存的修改，关闭后会丢失。',
-        confirmLabel: '放弃修改并关闭',
-        danger: true
-      })
-      if (!confirmed) return
-    }
-    // 关闭后仍可从“重新打开上次关闭的视图”回到这个文件：只记阅读位置，未保存草稿不会恢复。
-    rememberClosedView({
-      kind: 'file',
-      conversationId,
-      path: tab.path,
-      ...(root ? { project: root } : {}),
-      ...(lineTarget?.path === tab.path
-        ? { line: lineTarget.line, ...(lineTarget.col !== undefined ? { col: lineTarget.col } : {}) }
-        : {}),
-      scrollTop: tab.scrollTop,
-      scrollLeft: tab.scrollLeft,
-      source: tab.source
-    })
-    updateExplorerTabs(conversationId, (state) => closedFile(state, tab.path))
-  }
-
-  const startEditing = (tab: ExplorerFileTab) => {
-    updateExplorerTabs(conversationId, (state) => patchedFile(state, tab.path, { draft: tab.text, editing: true, dirty: false }))
-    setError(null)
-  }
-
-  const cancelEditing = (tab: ExplorerFileTab) => {
-    // 取消等于放弃这次草稿，回到磁盘上的内容；切换标签不会走到这里，草稿仍会保留。
-    updateExplorerTabs(conversationId, (state) => patchedFile(state, tab.path, { draft: tab.text, editing: false, dirty: false }))
-  }
-
-  const save = async (tab: ExplorerFileTab, force = false, override?: string) => {
-    if (!rpc || !conversationId || savingRef.current || tab.missing) return
-    const text = override ?? tab.draft
-    // 编辑器里是 LF；写回磁盘时恢复打开时的 CRLF 和 BOM。
-    const diskText = diskTextOf({ draft: text, bom: tab.bom, lineEnding: tab.lineEnding })
-    const applySaved = (mtimeMs: number) => {
-      updateExplorerTabs(conversationId, (state) => {
-        // 保存请求期间用户可能又改了草稿：只把磁盘基线推进到刚写入的 text，草稿保持最新。
-        const current = state.tabs.find((each) => each.path === tab.path)
-        const dirty = Boolean(current && current.draft !== text)
-        return patchedFile(state, tab.path, {
-          text,
-          mtimeMs,
-          dirty,
-          editing: dirty,
-          diskChanged: false,
-          missing: false
-        })
-      })
-      // 刚写入的文件可能从 U 变成 M，重新取一次状态字母。
-      setGitNonce((value) => value + 1)
-    }
-    savingRef.current = true
-    setSavingPath(tab.path)
-    setError(null)
-    try {
-      const result = await rpc.call('files.write', {
-        conversationId,
-        path: tab.path,
-        text: diskText,
-        expectedMtimeMs: force ? null : tab.mtimeMs
-      })
-      if (result.kind === 'saved') {
-        applySaved(result.mtimeMs)
-        return
-      }
-      // 用户已经在上方提示里选择覆盖时不再追问第二次。
-      if (force) {
-        setError('保存失败：文件已被删除，或仍在被其他程序修改。')
-        return
-      }
-      // 文件在编辑期间被别的程序改过：先确认是否覆盖，确认后不再带旧 mtime 重写一次。
-      // 这与旧壳的「覆盖」入口一致，避免唯一一份未保存草稿只能丢弃。
-      const confirmed = await confirmAction({
-        title: '覆盖磁盘上的文件？',
-        description: '文件已被其他程序修改。用当前草稿覆盖后，对方的修改会丢失，且无法恢复。',
-        confirmLabel: '覆盖并保存',
-        danger: true
-      })
-      if (!confirmed) {
-        setError('文件已被其他程序修改；这次没有保存。')
-        return
-      }
-      const overwritten = await rpc.call('files.write', {
-        conversationId,
-        path: tab.path,
-        text: diskText,
-        expectedMtimeMs: null
-      })
-      if (overwritten.kind === 'saved') applySaved(overwritten.mtimeMs)
-      else setError('保存失败：文件已被删除，或仍在被其他程序修改。')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      savingRef.current = false
-      setSavingPath(null)
-    }
-  }
-
-  // 重新从磁盘读取一个标签。有草稿时必须由用户明确确认；自动轮询只处理干净标签。
-  const reloadFromDisk = useCallback(async (tab: ExplorerFileTab, confirmDirty = false): Promise<boolean> => {
-    if (!rpc || !conversationId) return false
-    if (tab.dirty) {
-      if (!confirmDirty) return false
-      const confirmed = await confirmAction({
-        title: '重新加载磁盘上的文件？',
-        description: '未保存的修改会丢失，无法恢复。',
-        confirmLabel: '丢弃修改并重新加载',
-        danger: true
-      })
-      if (!confirmed) return false
-    }
-    try {
-      setError(null)
-      const read = await rpc.call('files.read', { conversationId, path: tab.path })
-      if (read.kind !== 'text') {
-        setError(`无法重新加载 ${nameOf(tab.path)}：${read.reason}`)
-        return false
-      }
-      // 读取期间用户可能刚开始输入：自动重载遇到新草稿就放弃，交给下一轮提示。
-      const latest = useExplorerTabs
-        .getState()
-        [conversationId]?.tabs.find((each) => each.path === tab.path)
-      if (!latest || (latest.dirty && !confirmDirty)) return false
-      const formatted = readFileFormat(read.text, read)
-      updateExplorerTabs(conversationId, (state) =>
-        patchedFile(state, tab.path, {
-          text: formatted.text,
-          draft: formatted.text,
-          mtimeMs: read.mtimeMs ?? null,
-          dirty: false,
-          bom: formatted.bom,
-          lineEnding: formatted.lineEnding,
-          mixedLineEndings: formatted.mixedLineEndings,
-          diskChanged: false,
-          missing: false,
-          resetToken: (latest.resetToken ?? 0) + 1
-        })
-      )
-      setDiskNotice({ path: tab.path, text: '已从磁盘重新加载' })
-      setGitNonce((value) => value + 1)
-      return true
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-      return false
-    }
-  }, [rpc, conversationId])
-
-  // 打开中的文本标签每 2.5 秒查一次 mtime：干净标签自动重载，有草稿的只提示，绝不静默覆盖。
-  useEffect(() => {
-    if (!rpc || !conversationId || !rpc.features.includes('file-stat')) return
-    let disposed = false
-    const check = async () => {
-      if (disposed || pollingRef.current || savingRef.current) return
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      const current = useExplorerTabs.getState()[conversationId]?.tabs ?? []
-      const watched = current.filter((tab) => !tab.binary && tab.mtimeMs !== null)
-      if (!watched.length) return
-      pollingRef.current = true
-      try {
-        for (const snapshot of watched) {
-          if (disposed) return
-          const info = await rpc
-            .call('files.stat', { conversationId, path: snapshot.path })
-            .catch(() => null)
-          if (disposed || !info) continue
-          const latest = useExplorerTabs.getState()[conversationId]?.tabs.find(
-            (tab) => tab.path === snapshot.path
-          )
-          if (!latest) continue
-          if (info.kind !== 'file' || info.mtimeMs === null) {
-            if (!latest.missing) {
-              updateExplorerTabs(conversationId, (state) =>
-                patchedFile(state, latest.path, { missing: true, diskChanged: true })
-              )
-            }
-            continue
-          }
-          if (info.mtimeMs === latest.mtimeMs) {
-            if (latest.missing || latest.diskChanged) {
-              updateExplorerTabs(conversationId, (state) =>
-                patchedFile(state, latest.path, { missing: false, diskChanged: false })
-              )
-            }
-            continue
-          }
-          if (latest.dirty) {
-            if (!latest.diskChanged && !latest.missing) {
-              updateExplorerTabs(conversationId, (state) =>
-                patchedFile(state, latest.path, { diskChanged: true })
-              )
-            }
-            continue
-          }
-          await reloadFromDisk(latest)
-        }
-      } finally {
-        pollingRef.current = false
-      }
-    }
-    const timer = window.setInterval(() => void check(), 2500)
-    const focus = () => void check()
-    const visibility = () => {
-      if (document.visibilityState === 'visible') void check()
-    }
-    window.addEventListener('focus', focus)
-    document.addEventListener('visibilitychange', visibility)
-    void check()
-    return () => {
-      disposed = true
-      window.clearInterval(timer)
-      window.removeEventListener('focus', focus)
-      document.removeEventListener('visibilitychange', visibility)
-    }
-  }, [rpc, conversationId, reloadFromDisk])
-
-  const markdown = Boolean(active && isMarkdown(active.path))
-  const language = active ? codeLanguage(active.path) : null
 
   return (
     <div className="explorer" data-dense={dense || undefined}>
@@ -1018,6 +727,31 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
           </button>
           {moreOpen ? (
             <div className="explorer-menu" role="menu">
+              {fileManagementSupported && root ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      void createEntry(root, 'file')
+                    }}
+                  >
+                    新建文件…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      void createEntry(root, 'directory')
+                    }}
+                  >
+                    新建文件夹…
+                  </button>
+                  <span className="explorer-context-separator" role="separator" />
+                </>
+              ) : null}
               <button type="button" role="menuitem" onClick={() => { collapseAll(); setMoreOpen(false) }}>
                 折叠全部目录
               </button>
@@ -1091,7 +825,7 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
                     data-tree-row
                     className="explorer-row explorer-content-row"
                     title={`${match.path}:${match.lineNumber}`}
-                    onClick={() => void openFile(match.path, match.relative, { line: match.lineNumber })}
+                    onClick={() => void openFile(match.path, { line: match.lineNumber })}
                     onKeyDown={(event) => {
                       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                         event.preventDefault()
@@ -1168,200 +902,6 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
           </>
         )}
       </div>
-      {active ? (
-        <div className="explorer-preview" ref={previewRef}>
-          <div className="explorer-tabs" role="tablist" aria-label="打开的文件">
-            {tabs.map((tab) => (
-              <div
-                className="explorer-tab"
-                key={tab.path}
-                role="presentation"
-                data-active={tab.path === tabsState.active || undefined}
-                data-dirty={tab.dirty || undefined}
-                onContextMenu={(event) =>
-                  openContextMenu(event, tab.path, nameOf(tab.path), 'file')
-                }
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  className="explorer-tab-name"
-                  aria-selected={tab.path === tabsState.active}
-                  title={tab.dirty ? `${tab.path}（未保存）` : tab.path}
-                  onClick={() => updateExplorerTabs(conversationId, (state) => ({ ...state, active: tab.path }))}
-                >
-                  <span className="explorer-tab-label">{nameOf(tab.path)}</span>
-                  {tab.dirty ? <span className="explorer-tab-dirty" aria-label="有未保存的修改">•</span> : null}
-                </button>
-                <button type="button" className="explorer-tab-close" aria-label={`关闭 ${nameOf(tab.path)}`} title="关闭" onClick={() => void closeTab(tab)}>
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-          <div className="explorer-preview-head">
-            <span className="mono" title={active.path}>{nameOf(active.path)}</span>
-            {active.binary ? null : active.editing ? (
-              <>
-                <button
-                  type="button"
-                  className="btn small ghost"
-                  title="查找文件内容"
-                  onClick={() => codeEditor.current?.search()}
-                >
-                  查找
-                </button>
-                <button
-                  type="button"
-                  className="btn small ghost"
-                  aria-pressed={wrap}
-                  title={wrap ? '关闭自动换行' : '自动换行'}
-                  onClick={() => setWrap(!wrap)}
-                >
-                  换行
-                </button>
-                <button
-                  type="button"
-                  className="btn small primary"
-                  title={saveShortcut ? `保存（${saveShortcut}）` : '保存'}
-                  disabled={savingPath === active.path || active.missing}
-                  onClick={() => void save(active)}
-                >
-                  {savingPath === active.path ? '保存中…' : '保存'}
-                </button>
-                <button type="button" className="btn small ghost" disabled={savingPath === active.path} onClick={() => cancelEditing(active)}>
-                  取消
-                </button>
-              </>
-            ) : (
-              <>
-                {markdown ? (
-                  <button
-                    type="button"
-                    className="btn small"
-                    aria-pressed={active.source}
-                    onClick={() => updateExplorerTabs(conversationId, (state) => patchedFile(state, active.path, { source: !active.source }))}
-                  >
-                    {active.source ? '预览' : '原文'}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn small ghost"
-                  onClick={() => {
-                    const selected = window.getSelection()?.toString().trim() ?? ''
-                    insertComposer(
-                      [
-                        `文件：${active.path}`,
-                        selected ? `选中内容：\n${selected}` : '',
-                        '请基于这个文件继续处理。'
-                      ]
-                        .filter(Boolean)
-                        .join('\n\n')
-                    )
-                  }}
-                >
-                  交给 Agent
-                </button>
-                <button type="button" className="btn small" disabled={active.missing} onClick={() => startEditing(active)}>
-                  编辑
-                </button>
-              </>
-            )}
-          </div>
-          {active.diskChanged || active.missing ? (
-            <div className="explorer-disk-warning" role="alert">
-              <span>
-                {active.missing
-                  ? '文件已在磁盘上被删除。'
-                  : '文件已在磁盘上被修改，当前草稿不会自动覆盖它。'}
-              </span>
-              <span className="explorer-disk-actions">
-                {!active.missing ? (
-                  <button type="button" onClick={() => void reloadFromDisk(active, true)}>
-                    重新加载
-                  </button>
-                ) : null}
-                {!active.missing && active.dirty ? (
-                  <button type="button" className="is-danger" onClick={() => void save(active, true)}>
-                    用我的内容覆盖
-                  </button>
-                ) : null}
-                {active.missing ? (
-                  <button type="button" onClick={() => void closeTab(active)}>
-                    关闭标签
-                  </button>
-                ) : null}
-              </span>
-            </div>
-          ) : null}
-          {diskNotice?.path === active.path ? (
-            <div className="explorer-disk-notice" role="status">
-              <span>{diskNotice.text}</span>
-              <button type="button" aria-label="关闭提示" onClick={() => setDiskNotice(null)}>
-                ×
-              </button>
-            </div>
-          ) : null}
-          {active.mixedLineEndings && active.editing ? (
-            <div className="explorer-mixed-note">
-              这个文件混用了 CRLF 和 LF；保存会统一为 {active.lineEnding === 'crlf' ? 'CRLF' : 'LF'}。
-            </div>
-          ) : null}
-          {active.binary ? (
-            active.binary.kind === 'document' ? (
-              <iframe key={active.path} className="explorer-pdf" sandbox="" srcDoc={active.binary.html} title={nameOf(active.path)} />
-            ) : active.binary.kind === 'image' ? (
-              <img key={active.path} className="explorer-image" src={`data:${active.binary.mime};base64,${active.binary.data}`} alt={nameOf(active.path)} />
-            ) : (
-              <iframe key={active.path} className="explorer-pdf" src={`data:${active.binary.mime};base64,${active.binary.data}`} title={nameOf(active.path)} />
-            )
-          ) : active.editing ? (
-            <div
-              key={`${active.path}:${active.resetToken ?? 0}`}
-              className="explorer-editor-host"
-            >
-              <Suspense fallback={<div className="explorer-editor-loading">正在准备编辑器…</div>}>
-                <CodeEditor
-                  ref={codeEditor}
-                  path={active.path}
-                  text={active.draft}
-                  wrap={wrap}
-                  line={lineTarget?.path === active.path ? lineTarget.line : null}
-                  col={lineTarget?.path === active.path ? lineTarget.col ?? null : null}
-                  scrollTop={active.scrollTop}
-                  scrollLeft={active.scrollLeft}
-                  onChange={(draft) =>
-                    updateExplorerTabs(conversationId, (state) => {
-                      const current = state.tabs.find((tab) => tab.path === active.path)
-                      return current
-                        ? patchedFile(state, active.path, { draft, dirty: draft !== current.text })
-                        : state
-                    })
-                  }
-                  onSave={(text) => void save(active, false, text)}
-                  onLineRevealed={() => setLineTarget(null)}
-                  onScroll={(scrollTop, scrollLeft) =>
-                    updateExplorerTabs(conversationId, (state) =>
-                      patchedFile(state, active.path, { scrollTop, scrollLeft })
-                    )
-                  }
-                />
-              </Suspense>
-            </div>
-          ) : markdown && !active.source ? (
-            <div key={active.path} data-scroll className="explorer-markdown markdown" onScroll={saveScroll}>
-              <Markdown text={active.text} />
-            </div>
-          ) : language && active.text.length < 400_000 ? (
-            <div key={active.path} data-scroll className="explorer-markdown markdown" onScroll={saveScroll}>
-              <Markdown text={fencedCode(active.text, language)} />
-            </div>
-          ) : (
-            <pre key={active.path} data-scroll onScroll={saveScroll}>{active.text}</pre>
-          )}
-        </div>
-      ) : null}
       {contextMenu
         ? (() => {
             const menu = contextMenu
@@ -1398,6 +938,30 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
                     复制项目相对路径
                   </button>
                 ) : null}
+                {fileManagementSupported && menu.kind === 'directory' ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        void createEntry(menu.path, 'file')
+                      }}
+                    >
+                      新建文件…
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        void createEntry(menu.path, 'directory')
+                      }}
+                    >
+                      新建文件夹…
+                    </button>
+                  </>
+                ) : null}
                 {menu.kind === 'file' ? (
                   <button
                     type="button"
@@ -1409,6 +973,44 @@ export function ExplorerPanel({ conversationId, root }: { conversationId: string
                   >
                     添加到对话
                   </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setContextMenu(null)
+                    void openTerminalAt(
+                      menu.kind === 'directory' ? menu.path : parentOf(menu.path) ?? root
+                    )
+                  }}
+                >
+                  在终端中打开
+                </button>
+                {fileManagementSupported && menu.path !== root ? (
+                  <>
+                    <span className="explorer-context-separator" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null)
+                        void renameEntry(menu)
+                      }}
+                    >
+                      重命名…
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      onClick={() => {
+                        setContextMenu(null)
+                        void deleteEntry(menu)
+                      }}
+                    >
+                      删除…
+                    </button>
+                  </>
                 ) : null}
                 <span className="explorer-context-separator" role="separator" />
                 {reveal ? (

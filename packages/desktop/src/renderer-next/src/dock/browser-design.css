@@ -27,6 +27,54 @@
   background: var(--accent-bg);
 }
 
+.browser-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+
+.browser-batch-title {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.browser-batch-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 120px;
+}
+
+.browser-batch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-batch-item button {
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
 .browser-ownership {
   flex: none;
   display: flex;
@@ -334,3 +382,347 @@
   color: var(--text-3);
   font-size: 9.5px;
 }
+
+/* Address and tab strip: the user's tabs, the Agent's tabs and their owner are all visible. */
+.browser-address {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.browser-address .real-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.browser-tabs {
+  align-items: center;
+  min-height: 28px;
+}
+
+.browser-tab-shell {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 260px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.browser-tab-shell[data-active] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.browser-tab-shell .browser-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 226px;
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+}
+
+.browser-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-tab-owner {
+  flex: 0 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-3);
+  padding: 0 5px;
+  font-size: 9px;
+}
+
+.browser-tab-close {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-tab-close:hover { color: var(--danger); }
+
+.browser-tab-loading {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: browser-tab-pulse 900ms ease-in-out infinite alternate;
+}
+
+.browser-tab-focused {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.browser-tab-add {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-tab-add:hover { border-color: var(--accent); color: var(--accent); }
+
+@keyframes browser-tab-pulse {
+  from { opacity: 0.3; }
+  to { opacity: 1; }
+}
+
+/* Address star, history suggestions and the auxiliary drawers share the browser's surface. */
+.browser-star {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.browser-star[aria-pressed='true'] { color: var(--warn); }
+.browser-star:disabled { opacity: 0.35; cursor: default; }
+
+.browser-suggestions {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 3px;
+}
+
+.browser-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  padding: 5px 7px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.browser-suggestion:hover,
+.browser-suggestion[aria-selected='true'] { background: var(--fill-2); color: var(--text); }
+
+.browser-suggestion-title,
+.browser-suggestion-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-suggestion-title { font-size: 11px; }
+.browser-suggestion-url { color: var(--text-3); font-size: 9.5px; }
+
+.browser-aux-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.browser-viewport-select,
+.browser-share-select {
+  flex: 0 0 auto;
+  max-width: 150px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10px;
+}
+
+.browser-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+  min-height: 0;
+  max-height: min(46vh, 420px);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 7px 8px 8px;
+}
+
+.browser-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.browser-drawer-head strong {
+  flex: 1;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.browser-drawer-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.browser-downloads,
+.browser-bookmarks-panel,
+.browser-history-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.browser-downloads-head,
+.browser-download-meta,
+.browser-download-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.browser-download-list,
+.browser-bookmark-list,
+.browser-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browser-download-row,
+.browser-bookmark-row,
+.browser-history-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  border-radius: var(--radius-xs);
+  padding: 5px 6px;
+}
+
+.browser-download-row:hover,
+.browser-bookmark-row:hover,
+.browser-history-row:hover { background: var(--fill); }
+
+.browser-download-row { flex-direction: column; gap: 3px; }
+
+.browser-download-name,
+.browser-bookmark-title,
+.browser-history-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-download-name { width: 100%; }
+.browser-download-actions progress { flex: 1; height: 4px; }
+
+.browser-bookmark-open,
+.browser-history-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.browser-bookmark-title,
+.browser-history-title { color: var(--text); }
+
+.browser-bookmark-url,
+.browser-history-url,
+.browser-history-time {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-history-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.browser-history-tools .real-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.browser-history-tools select {
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10px;
+}
+
+.browser-history-agents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.browser-history-agents input { accent-color: var(--accent); }

@@ -1,16 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { ChatItem, TaskCheck } from '@antumi/protocol'
+import { useEffect, useState } from 'react'
+import type { ChatImage, ChatItem, TaskCheck } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { openBrowserTab } from '../dock/browser-focus'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { Icon } from '../ui/Icon'
 import {
   checkStatusLabel,
   durationLabel,
-  latestTurn,
-  turnBrowserEvidence,
   turnDurationLabel,
-  turnFileChanges,
-  turnUsageLabel
+  turnUsageLabel,
+  type TurnFileChange
 } from './turn-delivery'
 import { changedFileAbsolutePath, openChangedFile } from './changed-file-open'
 import './conversation-changes.css'
@@ -33,14 +32,21 @@ function fileType(path: string): string {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : 'FILE'
 }
 
-// 只汇总最新一回合的文件、浏览器证据和检查结果。工作区的整体改动属于 Git 页，
-// 这里保持“这一轮交付了什么”的视角，不重复右栏。
+// 每一轮的文件、浏览器证据和检查结果各自挂在该轮末尾（同 Orca 的 turn diff rollup）。
+// 工作区的整体改动属于 Git 页，这里保持“这一轮交付了什么”的视角，不重复右栏。
 export function ConversationChanges({
-  items,
-  projectPath
+  turn,
+  files,
+  evidence,
+  projectPath,
+  latest = true
 }: {
-  items: readonly ChatItem[]
+  turn: Extract<ChatItem, { kind: 'turn' }>
+  files: readonly TurnFileChange[]
+  evidence: readonly ChatImage[]
   projectPath: string
+  /** 任务检查是任务当前的全局结果，只挂在最新一轮，避免历史回合重复显示。 */
+  latest?: boolean
 }) {
   const rpc = useCore((state) => state.rpc)
   const taskId = useCore((state) => {
@@ -57,28 +63,9 @@ export function ConversationChanges({
   // 文件多时先给一眼能看完的几行，需要时再展开全部；收起后仍保留总数和 +/−。
   const [filesExpanded, setFilesExpanded] = useState(false)
 
-  const turn = useMemo(() => latestTurn(items), [items])
-  // 用户已经发出下一条消息时，上一轮的交付已经是历史，不能继续挂在最新消息下面。
-  // 等新回合结束，latestTurn 换成它自己的文件清单。
-  const superseded = useMemo(() => {
-    if (!turn) return false
-    let reached = false
-    for (const item of items) {
-      if (item === turn) reached = true
-      else if (reached && item.kind === 'user') return true
-    }
-    return false
-  }, [items, turn])
-  const taskRepos = useMemo(() => (taskId ? (task?.repos ?? []) : null), [taskId, task?.repos])
-  const files = useMemo(
-    () => (turn ? turnFileChanges(items, turn, projectPath, taskRepos) : []),
-    [items, turn, projectPath, taskRepos]
-  )
-  const evidence = useMemo(() => (turn ? turnBrowserEvidence(items, turn) : []), [items, turn])
-
   // 任务检查由右栏触发，聊天里不会多出消息；回合结束、工具新增或切换会话时重新读取。
   useEffect(() => {
-    if (!rpc || !taskId) {
+    if (!rpc || !taskId || !latest) {
       setCheckState(null)
       return
     }
@@ -94,12 +81,13 @@ export function ConversationChanges({
     return () => {
       cancelled = true
     }
-  }, [rpc, taskId, items.length, turn?.id, turn?.state])
+  }, [rpc, taskId, latest, turn.id, turn.state, files.length, evidence.length])
 
-  // 没有回合，或这一回合既没改文件也没有浏览器证据时，整张卡片不出现。
-  if (!turn || superseded || (!files.length && !evidence.length)) return null
+  // 这一回合既没改文件也没有浏览器证据时，整张卡片不出现。
+  if (!files.length && !evidence.length) return null
 
-  const latestCheck = checkState && checkState.taskId === taskId ? (checkState.checks[0] ?? null) : null
+  const latestCheck =
+    latest && checkState && checkState.taskId === taskId ? (checkState.checks[0] ?? null) : null
   const additions = files.reduce((total, file) => total + file.additions, 0)
   const deletions = files.reduce((total, file) => total + file.deletions, 0)
   const shownFiles = filesExpanded ? files : files.slice(0, 5)
@@ -130,7 +118,7 @@ export function ConversationChanges({
   }
 
   const openBrowser = () => {
-    window.dispatchEvent(new CustomEvent('assay:open-dock', { detail: { tab: 'browser' } }))
+    openBrowserTab()
   }
 
   return (
@@ -149,9 +137,11 @@ export function ConversationChanges({
       {files.length ? (
         <div className="conversation-changes-list">
           {shownFiles.map((file) => {
+            // 相对路径按文件所属仓库的实际 worktree/检出根解析，多仓库任务才不会落到主 worktree。
+            const workspace = file.root ?? projectPath
             // 删掉的文件没有当前内容可打开；相对路径在缺少工作区根时也无法定位。
             const openable =
-              file.change !== 'delete' && changedFileAbsolutePath(file.path, projectPath) !== null
+              file.change !== 'delete' && changedFileAbsolutePath(file.path, workspace) !== null
             return (
               <button
                 type="button"
@@ -165,7 +155,7 @@ export function ConversationChanges({
                       : `${file.path}（无法定位工作区）`
                 }
                 disabled={!openable}
-                onClick={() => openChangedFile(file.path, projectPath)}
+                onClick={() => openChangedFile(file.path, workspace)}
               >
                 <Icon name="file" size={11} />
                 <span className="conversation-change-name">{basename(file.displayPath)}</span>
@@ -236,7 +226,7 @@ export function ConversationChanges({
         <button type="button" className="conversation-changes-action" onClick={openGit}>
           Git
         </button>
-        {latestCheck || taskId ? (
+        {latest && (latestCheck || taskId) ? (
           <button type="button" className="conversation-changes-action" onClick={openCheck}>
             检查
           </button>

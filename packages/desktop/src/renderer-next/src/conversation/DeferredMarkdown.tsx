@@ -36,7 +36,7 @@ export const DeferredMarkdown = memo(function DeferredMarkdown({
   conversationId?: string | null
   stageId?: string
   /** 聊天视图的终端运行入口；流式回复不传。 */
-  onRunCommand?: (command: string) => void
+  onRunCommand?: (command: string, run: boolean) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(force)
@@ -82,13 +82,19 @@ export const DeferredMarkdown = memo(function DeferredMarkdown({
     if (!near) return
     const element = host.current
     if (!element) return
-    const measure = () => rememberDeferredHeight(id, element.getBoundingClientRect().height)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
+    // 流式追加时复用监听器，直接读取布局完成后的外框高度，避免逐字同步测量。
+    if (typeof ResizeObserver === 'undefined') {
+      rememberDeferredHeight(id, element.getBoundingClientRect().height)
+      return
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height
+      rememberDeferredHeight(id, height)
+    })
+    observer.observe(element, { box: 'border-box' })
     return () => observer.disconnect()
-  }, [near, id, text])
+  }, [near, id])
 
   const reserved = near ? 0 : deferredHeightOf(id) || estimateDeferredHeight(text)
   const visualizationScope = useMemo(

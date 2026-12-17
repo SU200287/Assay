@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { pickProjectFolder, useCore } from '../core/core'
+import { startNewChat } from './start-new-chat'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
 import { AgentMark } from '../ui/AgentMark'
@@ -17,7 +18,6 @@ export function Welcome() {
   const recent = useCore((state) => state.recentProjects)
   const conversations = useCore((state) => state.conversations)
   const rememberProject = useCore((state) => state.rememberProject)
-  const createDeferred = useCore((state) => state.createDeferred)
   const select = useCore((state) => state.select)
   const openChat = useShell((state) => state.openChat)
   const notify = useShell((state) => state.notify)
@@ -44,8 +44,7 @@ export function Welcome() {
     if (picking) return
     setPicking(true)
     try {
-      const id = await createDeferred([path], { agent: 'claude' })
-      openChat(id)
+      await startNewChat(path)
     } catch (error) {
       notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -60,8 +59,7 @@ export function Welcome() {
       const path = await pickProjectFolder()
       if (!path) return
       rememberProject(path)
-      const id = await createDeferred([path], { agent: 'claude' })
-      openChat(id)
+      await startNewChat(path)
     } catch (error) {
       notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {

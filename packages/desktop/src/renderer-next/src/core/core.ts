@@ -1,5 +1,6 @@
 import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
+import { withinTimeLimit } from './timeout'
 import {
   deleteConversationCache,
   forgetPrefetchedConversation,
@@ -11,6 +12,14 @@ import {
 } from './conversation-cache'
 
 export type CoreStatus = 'demo' | 'connecting' | 'connected' | 'error'
+
+// 结束一轮（interrupt）应当很快；杀死进程（stop）要等退出，给的时间更长。
+const STOP_TURN_BUDGET_MS = 15_000
+const STOP_KILL_BUDGET_MS = 30_000
+// 读取端点和建立连接本身也要有上限：preload/主进程或 socket 卡住时，
+// “正在连接 core”不能永远留在界面上，失败后要能进入错误态给出重试。
+const ENDPOINT_BUDGET_MS = 3_000
+const CONNECT_BUDGET_MS = 5_000
 
 export type NewChatOptions = {
   agent: AgentKind
@@ -63,6 +72,8 @@ type CoreState = {
   deleteConversation: (id: string) => Promise<void>
   removeConversation: (id: string) => void
   select: (id: string) => Promise<void>
+  // 补拉一个已加载会话的尾页并重新订阅实时消息；漏掉的回合条目由它接回来。
+  resyncChat: (id: string) => Promise<void>
   // 取下一页更早的条目；真正取到一页返回 true，没有更多或已有一页在跑返回 false。
   loadEarlier: () => Promise<boolean>
   // 跳到一条尚未加载的消息：取以它结尾的一页，并用一条缺口提示接上已加载内容。
@@ -72,7 +83,7 @@ type CoreState = {
   requestReveal: (conversationId: string, itemId: string) => void
   clearRevealRequest: () => void
   send: (text: string) => Promise<void>
-  stop: () => Promise<void>
+  stop: (force?: boolean) => Promise<void>
   setOption: (option: ChatOption, value: string) => Promise<void>
   handoffToAgent: (id: string, agent: AgentKind, note: string) => Promise<void>
   retryTurn: (id: string, stageId: string, itemId: string) => Promise<void>
@@ -89,7 +100,12 @@ type CoreState = {
 async function resolveEndpoint(): Promise<CoreEndpoint | null> {
   const bridge = window.antumi
   if (bridge?.getCoreEndpoint) {
-    const parsed = CoreEndpoint.nullable().safeParse(await bridge.getCoreEndpoint())
+    const endpoint = await withinTimeLimit(
+      bridge.getCoreEndpoint(),
+      ENDPOINT_BUDGET_MS,
+      'core 端点读取超时'
+    )
+    const parsed = CoreEndpoint.nullable().safeParse(endpoint)
     return parsed.success ? parsed.data : null
   }
   const query = new URLSearchParams(window.location.search)
@@ -226,6 +242,8 @@ const CHAT_AROUND_LIMIT = 120
 const loadingEarlier = new Map<string, Promise<boolean>>()
 // 跳到旧消息时同一会话只允许一个 detached 窗口在拼，避免两次跳转把顺序交叉。
 const loadingAround = new Set<string>()
+// 同一会话的补拉一次只跑一份：发送回执、回合状态变化和窗口聚焦可能同时触发。
+const resyncing = new Set<string>()
 let selectGeneration = 0
 
 export function hasEarlierChatPage(page: { before: string | null; cursor?: string | null } | undefined): boolean {
@@ -315,7 +333,15 @@ export const useCore = create<CoreState>((set, get) => ({
     const tries = attempts ?? (bridged ? 60 : 1)
 
     const open = async (endpoint: CoreEndpoint) => {
-      const rpc = await connectRpc(coreUrl(endpoint))
+      const pending = connectRpc(coreUrl(endpoint))
+      let rpc: RpcConnection
+      try {
+        rpc = await withinTimeLimit(pending, CONNECT_BUDGET_MS, '连接 core 超时')
+      } catch (error) {
+        // 超时后才连上的 socket 没有人持有它：连上后立即关掉，避免泄漏。
+        void pending.then((late) => late.close()).catch(() => {})
+        throw error
+      }
       // 两次重连重叠时只留后建立的那条连接，避免旧连接把新连接的状态覆盖回去。
       const current = get().rpc
       if (current && current !== rpc) {
@@ -345,6 +371,20 @@ export const useCore = create<CoreState>((set, get) => ({
         })
         if (unread !== state.unread) writeUnread(unread)
         set({ conversations, unread })
+        // core 在同一个 flush 里先发 chatItems 再广播 changed；界面上若还没有这一轮
+        // 所属 stage 的条目，说明实时通知漏了，补拉尾页（watchChat 同时恢复订阅）。
+        // 运行中不补：长回合会把上一轮的 turn 挤出尾页，此时它缺失是正常的。
+        const stage = conversation.lastTurn?.stageId
+        const items = state.itemsByConversation[conversation.id]
+        if (
+          state.activeId === conversation.id &&
+          conversation.chat?.turn !== 'running' &&
+          stage &&
+          items?.length &&
+          !items.some((item) => item.stageId === stage)
+        ) {
+          void get().resyncChat(conversation.id)
+        }
       })
       rpc.on('tasks.changed', ({ task }) => {
         set((state) => ({ tasks: [task, ...state.tasks.filter((each) => each.id !== task.id)] }))
@@ -423,6 +463,7 @@ export const useCore = create<CoreState>((set, get) => ({
       set({ status: 'connected' })
     }
 
+    let connectFailures = 0
     for (let attempt = 0; attempt < tries; attempt++) {
       const endpoint = await resolveEndpoint().catch(() => null)
       if (!endpoint) {
@@ -430,7 +471,10 @@ export const useCore = create<CoreState>((set, get) => ({
           await new Promise((resolve) => setTimeout(resolve, 1000))
           continue
         }
-        set({ status: 'demo' })
+        // 桌面端等不到 core 写端点：core 没在运行，不能悄悄进演示模式。
+        set(bridged
+          ? { status: 'error', error: '没有找到 core 端点（core.json），请确认 core 已启动' }
+          : { status: 'demo' })
         return
       }
       try {
@@ -444,11 +488,16 @@ export const useCore = create<CoreState>((set, get) => ({
         set({ status: 'error', error: 'core 连接后立即断开，请重试' })
         return
       } catch (error) {
-        if (attempt < tries - 1) {
+        connectFailures += 1
+        const message = error instanceof Error ? error.message : String(error)
+        // 端点存在却连不上，通常是 core 没在运行：试三次就进入错误态给出重试。
+        // 端口无响应时每次都要等到连接超时，不能按重试次数一直占着骨架屏。
+        if (connectFailures < 3 && attempt < tries - 1) {
           await new Promise((resolve) => setTimeout(resolve, 1000))
           continue
         }
-        set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
+        set({ status: 'error', error: message })
+        return
       }
     }
   },
@@ -761,6 +810,45 @@ export const useCore = create<CoreState>((set, get) => ({
     }
   },
 
+  // core 的 watchChat 除了返回尾页，还会把这条连接重新记进该会话的订阅集合。
+  // 所以通知丢失或订阅意外丢失后，调用它既补回落掉的回合条目，也让后续流式输出继续到达；
+  // 按已有的 afterSequence 让 core 连同中间漏掉的批次一起返回。
+  resyncChat: async (id) => {
+    const { rpc, selectingId } = get()
+    if (!rpc || resyncing.has(id) || selectingId === id) return
+    resyncing.add(id)
+    try {
+      let page: { items: ChatItem[]; sequence?: number }
+      if (rpc.features.includes('chat-item-cursor')) {
+        const supportsResume = rpc.features.includes('chat-resume') && rpc.instance !== undefined
+        const afterSequence = supportsResume ? get().chatSequences[id] : undefined
+        page = await rpc.call('conversations.watchChat', {
+          id,
+          limit: CHAT_TAIL_LIMIT,
+          cursorMode: true,
+          ...(afterSequence !== undefined ? { afterSequence } : {})
+        })
+      } else {
+        page = await rpc.call('conversations.watchChat', { id, limit: 1000 })
+      }
+      set((state) => {
+        // 没加载过的会话交给 select 建首屏；补齐只对已经在看的会话生效。
+        const current = state.itemsByConversation[id]
+        if (!current) return state
+        return {
+          itemsByConversation: { ...state.itemsByConversation, [id]: mergeItems(current, page.items) },
+          ...(page.sequence !== undefined
+            ? { chatSequences: { ...state.chatSequences, [id]: page.sequence } }
+            : {})
+        }
+      })
+    } catch {
+      // 补拉是恢复路径：失败时安静结束，下一次回合状态变化或窗口回到前台会再试。
+    } finally {
+      resyncing.delete(id)
+    }
+  },
+
   loadEarlier: async () => {
     const { rpc, activeId, pages } = get()
     if (!rpc || !activeId) return false
@@ -874,12 +962,32 @@ export const useCore = create<CoreState>((set, get) => ({
     await rpc.call('conversations.send', { id: activeId, text })
   },
 
-  stop: async () => {
-    const { rpc, activeId } = get()
+  // 强制结束只能由用户单独选择，交给 core 再次核对目标进程和回合。
+  stop: async (force = false) => {
+    const { rpc, activeId, conversations } = get()
     if (!activeId) return
-    // 断开时不能静默返回：界面上还显示“执行中”，用户点了停止却没有任何反馈。
     if (!rpc) throw new Error('core 未连接，请先重连再停止')
-    await rpc.call('conversations.stop', { id: activeId })
+    const conversation = conversations.find((each) => each.id === activeId)
+    const target = conversation?.sessionId && conversation.chat?.interruptTurnKey
+      ? { id: activeId, sessionId: conversation.sessionId, interruptTurnKey: conversation.chat.interruptTurnKey }
+      : null
+    if (force) {
+      if (!target || !rpc.features.includes('chat-interrupt-recovery') || conversation?.starting ||
+          conversation?.chat?.betweenTurns || conversation?.chat?.turn === 'idle') {
+        throw new Error('无法安全地强制停止，请刷新回合状态')
+      }
+      await withinTimeLimit(
+        rpc.call('conversations.stopInterruptedTurn', target),
+        STOP_KILL_BUDGET_MS,
+        '尚未确认进程退出，请检查当前回合'
+      )
+      return
+    }
+    await withinTimeLimit(
+      rpc.call('conversations.interrupt', target ?? { id: activeId }),
+      STOP_TURN_BUDGET_MS,
+      '停止请求超时，请再试一次'
+    )
   },
 
   setOption: async (option, value) => {

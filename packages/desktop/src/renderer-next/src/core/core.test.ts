@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { conversationRunState, hasEarlierChatPage } from './core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { conversationRunState, hasEarlierChatPage, useCore } from './core'
 
 const settled = (state: 'completed' | 'interrupted' | 'failed') => ({
   stageId: 'stage-1',
@@ -57,5 +57,164 @@ describe('hasEarlierChatPage', () => {
     expect(hasEarlierChatPage({ before: 'stage-1' })).toBe(true)
     expect(hasEarlierChatPage({ before: null })).toBe(false)
     expect(hasEarlierChatPage(undefined)).toBe(false)
+  })
+})
+
+describe('stopping a turn', () => {
+  const connected = (calls: Array<{ method: string; params: unknown }>, answer: () => Promise<unknown> = async () => ({})) => {
+    useCore.setState({
+      activeId: 'chat-1',
+      rpc: {
+        features: ['chat-interrupt-recovery'],
+        call: (method: string, params: unknown) => {
+          calls.push({ method, params })
+          return answer()
+        }
+      } as never
+    })
+  }
+
+  afterEach(() => {
+    useCore.setState({ rpc: null, activeId: null, conversations: [] })
+    vi.useRealTimers()
+  })
+
+  it('ends the turn first so the agent stays for the next message', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    connected(calls)
+
+    await useCore.getState().stop()
+
+    expect(calls).toEqual([{ method: 'conversations.interrupt', params: { id: 'chat-1' } }])
+  })
+
+  it('never escalates an unscoped stop', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    connected(calls)
+    await expect(useCore.getState().stop(true)).rejects.toThrow('无法安全地强制停止')
+    expect(calls).toEqual([])
+  })
+
+  it('binds explicit escalation to the original agent and turn', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    connected(calls)
+    const target = { id: 'chat-1', sessionId: 'session-1', interruptTurnKey: '1' }
+    useCore.setState({
+      conversations: [
+        { id: target.id, sessionId: target.sessionId, chat: { turn: 'running', interruptTurnKey: '1' } }
+      ] as never
+    })
+    await useCore.getState().stop(true)
+    expect(calls).toEqual([{ method: 'conversations.stopInterruptedTurn', params: target }])
+  })
+
+  it('interrupts the turn that was running when Stop was pressed', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    connected(calls)
+    useCore.setState({
+      conversations: [
+        { id: 'chat-1', sessionId: 'session-1', chat: { turn: 'running', interruptTurnKey: 'turn-key-1' } }
+      ] as never
+    })
+
+    await useCore.getState().stop()
+
+    expect(calls).toEqual([
+      {
+        method: 'conversations.interrupt',
+        params: { id: 'chat-1', sessionId: 'session-1', interruptTurnKey: 'turn-key-1' }
+      }
+    ])
+  })
+
+  it('gives up on a stop core never answers instead of leaving the button held', async () => {
+    vi.useFakeTimers()
+    connected([], () => new Promise(() => {}))
+
+    const stopping = useCore.getState().stop()
+    const rejected = expect(stopping).rejects.toThrow('停止请求超时')
+    await vi.advanceTimersByTimeAsync(15_000)
+    await rejected
+  })
+
+  it('says so when there is no connection left to stop through', async () => {
+    useCore.setState({ rpc: null, activeId: 'chat-1' })
+    await expect(useCore.getState().stop()).rejects.toThrow('core 未连接')
+  })
+})
+
+describe('resyncing a conversation after missed notifications', () => {
+  afterEach(() => {
+    useCore.setState({ rpc: null, activeId: null, itemsByConversation: {}, chatSequences: {}, selectingId: null })
+  })
+
+  it('resumes from the last sequence and merges the missed items', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    const current = {
+      id: 'u:1',
+      stageId: 'stage-1',
+      revision: 1,
+      at: 1,
+      kind: 'user',
+      text: 'hi',
+      images: []
+    }
+    const updated = { ...current, revision: 2 }
+    const missed = {
+      id: 'a:1',
+      stageId: 'stage-1',
+      revision: 1,
+      at: 2,
+      kind: 'assistant',
+      text: 'reply',
+      streaming: false
+    }
+    useCore.setState({
+      activeId: 'chat-1',
+      itemsByConversation: { 'chat-1': [current as never] },
+      chatSequences: { 'chat-1': 12 },
+      rpc: {
+        instance: 'core-1',
+        features: ['chat-item-cursor', 'chat-resume'],
+        call: (method: string, params: unknown) => {
+          calls.push({ method, params })
+          return Promise.resolve({ items: [updated, missed], before: null, cursor: null, sequence: 14 })
+        }
+      } as never
+    })
+
+    await useCore.getState().resyncChat('chat-1')
+
+    expect(calls).toEqual([
+      {
+        method: 'conversations.watchChat',
+        params: { id: 'chat-1', limit: 120, cursorMode: true, afterSequence: 12 }
+      }
+    ])
+    const items = useCore.getState().itemsByConversation['chat-1'] ?? []
+    expect(items.map((item) => item.id)).toEqual(['u:1', 'a:1'])
+    expect(items[0]?.revision).toBe(2)
+    expect(useCore.getState().chatSequences['chat-1']).toBe(14)
+  })
+
+  it('leaves a conversation that was never opened to select', async () => {
+    const calls: Array<{ method: string; params: unknown }> = []
+    useCore.setState({
+      activeId: 'chat-1',
+      itemsByConversation: {},
+      rpc: {
+        instance: 'core-1',
+        features: ['chat-item-cursor', 'chat-resume'],
+        call: (method: string, params: unknown) => {
+          calls.push({ method, params })
+          return Promise.resolve({ items: [], before: null, cursor: null })
+        }
+      } as never
+    })
+
+    await useCore.getState().resyncChat('chat-1')
+
+    expect(calls).toHaveLength(1)
+    expect(useCore.getState().itemsByConversation['chat-1']).toBeUndefined()
   })
 })

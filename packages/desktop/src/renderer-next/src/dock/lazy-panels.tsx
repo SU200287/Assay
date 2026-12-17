@@ -151,7 +151,6 @@ function DockPanelFallback({ label }: { label: string }) {
 }
 
 type AgentPanelProps = ComponentProps<typeof AgentPanel>
-type BrowserPanelProps = ComponentProps<typeof BrowserPanel>
 type PortsPanelProps = ComponentProps<typeof PortsPanel>
 type PullRequestsPanelProps = ComponentProps<typeof PullRequestsPanel>
 type ReviewGuideProps = ComponentProps<typeof ReviewGuide>
@@ -169,12 +168,12 @@ export function LazyAgentPanel(props: AgentPanelProps) {
   )
 }
 
-export function LazyBrowserPanel(props: BrowserPanelProps) {
+export function LazyBrowserPanel() {
   const { Component: Panel, retry } = useRetryableLazy(loadBrowserPanel)
   return (
     <DockPanelBoundary label="浏览器" onRetry={retry}>
       <Suspense fallback={<DockPanelFallback label="浏览器" />}>
-        <Panel {...props} />
+        <Panel />
       </Suspense>
     </DockPanelBoundary>
   )

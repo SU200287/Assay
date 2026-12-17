@@ -51,12 +51,15 @@ type ShellState = {
   committed: boolean
   boardOpen: boolean
   composerSeed: { text: string; nonce: number } | null
+  /** 终端等面板把一段文字作为引用放进当前输入框。 */
+  composerQuoteSeed: { author: string; text: string; nonce: number } | null
   // 所有待展示的通知；ToastHost 只同时挂载前三条，其余自然排队。
   toasts: ToastMessage[]
   setView: (view: View) => void
   setDockTab: (tab: DockTab) => void
   setBoardOpen: (open: boolean) => void
   insertComposer: (text: string) => void
+  insertComposerQuote: (quote: { author: string; text: string }) => void
   openChat: (id: string) => void
   openDraft: (mode?: 'chat' | 'task') => void
   setDraftProject: (project: string) => void
@@ -107,12 +110,24 @@ export const useShell = create<ShellState>((set, get) => ({
   committed: false,
   boardOpen: false,
   composerSeed: null,
+  composerQuoteSeed: null,
   toasts: [],
 
   setView: (view) => set({ view, dockTab: view === 'accept' ? 'accept' : view === 'dock' ? 'files' : 'turn', draft: false }),
   setDockTab: (dockTab) => set({ dockTab, draft: false, view: dockTab === 'accept' ? 'accept' : dockTab === 'files' ? 'dock' : 'thread' }),
   setBoardOpen: (boardOpen) => set({ boardOpen }),
   insertComposer: (text) => set({ composerSeed: { text, nonce: Date.now() } }),
+  insertComposerQuote: (quote) => {
+    const text = quote.text.trim()
+    if (!text) return
+    set({
+      composerQuoteSeed: {
+        author: quote.author,
+        text,
+        nonce: Date.now()
+      }
+    })
+  },
   openChat: (activeChatId) => set({ activeChatId, draft: false, view: 'thread', dockTab: 'turn' }),
   openDraft: (draftMode = 'chat') => set({ draft: true, draftMode, view: 'thread', dockTab: 'turn' }),
   setDraftProject: (draftProject) => set({ draftProject }),

@@ -36,6 +36,8 @@ import { AgentMemoryStore } from './agent-memory-store'
 import { AgentMemoryService } from './agent-memory-service'
 import type { AgentMemoryReviews } from './agent-memory-review'
 import { AgentMemoryNotes } from './agent-memory-note'
+import { ProjectMemoryStore } from './project-memory-store'
+import { ProjectMemoryService } from './project-memory-service'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
@@ -63,6 +65,8 @@ import type { PullRequestService } from './pull-request-service'
 import { PetLibrary } from './pet-library'
 import { DanmakuCorpusStore } from './danmaku-corpus'
 import { createRpcHandlers } from './rpc-handlers'
+import { ConversationSplitStore } from './conversation-split-store'
+import type { ConversationSplitService } from './conversation-split-service'
 import { SessionImports } from './session-imports'
 import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
@@ -78,6 +82,7 @@ import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
 import { RoutineService } from './routine-service'
+import { ShiftService } from './shift-service'
 import { UsageService } from './usage-service'
 import { UsageAnalytics } from './usage-analytics'
 import type { ScanRoot } from './usage-scan'
@@ -171,6 +176,7 @@ const pullRequestStore = new PullRequestStore(paths.database)
 const pullRequestAutomation = new PullRequestAutomationStore(paths.database)
 const daemon = new DaemonClient(paths.daemonSocket)
 const conversationsStore = new ConversationStore(paths.database)
+const conversationSplitStore = new ConversationSplitStore(paths.database)
 const runs = new AgentRunStore(paths.database)
 // Reads its turns from the conversations, which are built below; nothing is read until they run.
 const turns = new ChatTurnStore(paths.database, {
@@ -208,6 +214,9 @@ let server: RpcServer | null = null
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers; a finished turn is fed to it here once it exists.
 let memoryReviews: AgentMemoryReviews | null = null
+// 批量问题拆分服务同样在 RPC handlers 中创建（需要小模型快速请求）；这里接回合结束、
+// 会话删除与重连续传。
+let conversationSplit: ConversationSplitService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
@@ -259,6 +268,7 @@ const conversations = new ConversationService(
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
       server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      conversationSplit?.observeConversation(event.conversation)
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -271,6 +281,7 @@ const conversations = new ConversationService(
       refreshAwake()
     } else if (event.type === 'deleted') {
       sourceInvestigations?.deleted(event.id)
+      conversationSplit?.conversationDeleted(event.id)
       server?.broadcast('conversations.deleted', { id: event.id })
       smallModels.interruptConversation(event.id)
       schedules.conversationDeleted(event.id)
@@ -299,6 +310,11 @@ const conversations = new ConversationService(
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)
+      if (event.items.some((item) => item.kind === 'state' || item.kind === 'usageLimit' || item.kind === 'question' || item.kind === 'approval' || item.kind === 'turn')) {
+        try {
+          conversationSplit?.observeConversation(conversations.get(event.conversationId))
+        } catch { /* conversation may be gone */ }
+      }
       for (const id of new Set(event.items.map((item) => item.stageId))) {
         const stage = conversationsStore.stage(id)
         if (stage) analytics.observe(stage, event.items.filter((item) => item.stageId === id))
@@ -314,6 +330,9 @@ const conversations = new ConversationService(
         // messages alone miss what the agent actually had to run and work around.
         const turn = event.items.find((item) => item.kind === 'turn')
         if (turn) void memoryReviews?.turnEnded(event.conversationId, conversations.stageChatItems(event.conversationId, turn.stageId))
+        for (const item of event.items) {
+          if (item.kind === 'turn') conversationSplit?.observeTurn(event.conversationId, item.stageId, item.state)
+        }
       }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
@@ -329,6 +348,9 @@ const conversations = new ConversationService(
     } else if (event.type === 'forked') {
       // Outside content that reached the source is in the chat the fork goes on from.
       memories.forked(event.sourceId, event.id)
+    } else if (event.type === 'turnChanges') {
+      // 本轮工作区改动落盘后通知客户端重新读取；客户端按自己的当前会话过滤。
+      server?.broadcast('conversations.turnChangesChanged', { conversationId: event.conversationId })
     } else {
       const { conversationId, stageId, itemId, append } = event
       watchers(conversationId).forEach((c) => c.notify('conversations.chatDelta', { conversationId, stageId, itemId, append }))
@@ -425,13 +447,14 @@ service.useAttachmentSweeper(attachmentSweeper)
 // TFVC：任务在现有映射目录里就地运行，同一项目同一时间只允许一个任务或会话；不同项目并行。
 // tf.exe 默认从 PATH / vswhere 找，ANTUMI_TF_PATH 可覆盖。TFS 只在 Windows 上提供。
 const tfs = process.platform === 'win32'
-  ? new TfsService(new TfsSettingsStore(paths.database), service, conversations, (project) => server?.broadcast('tfs.changed', { project }), {
+  ? new TfsService(new TfsSettingsStore(paths.database), (project) => server?.broadcast('tfs.changed', { project }), {
       tfPath: process.env.ANTUMI_TF_PATH
     })
   : undefined
 if (tfs) {
   service.setTfsGuard((taskId, dirs) => tfs.guardTask(taskId, dirs))
   conversations.setTfsGuard((id, dirs) => tfs.guardConversation(id, dirs))
+  conversations.setWorkspaceTfs(tfs)
 }
 
 const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
@@ -694,6 +717,8 @@ const standingUsage = {
   refresh: async () => { await usage.refresh(); return standingUsage.list() }
 }
 
+const shift = new ShiftService(paths.database, { tasks: service, conversations, usage: standingUsage })
+
 const schedules = new ScheduleService(paths.database, {
   beforeQuotaWait: (agent) => automation.ensureQuota(agent),
   tasks: {
@@ -802,7 +827,22 @@ const memories = new AgentMemoryService(memoryStore, {
   unreadable: (directory, reason) => console.error(`[antumi-core] agent memory: ${directory} is given no project entries: ${reason}`)
 })
 browser.onPageServed((conversationId) => memories.readOutside(conversationId))
-const memoryNotes = new AgentMemoryNotes(memories)
+const projectMemoryStore = new ProjectMemoryStore(paths.database)
+const projectMemories = new ProjectMemoryService(projectMemoryStore, {
+  changed: (project) => server?.broadcast('projectMemories.changed', { project })
+})
+// 项目共享记忆注入所有项目会话（含没有 Agent Profile 的会话），但排除渠道、群聊和辅助会话。
+const memoryNotes = new AgentMemoryNotes(memories, Date.now, {
+  inUse: async (conversationId) => {
+    try {
+      const conversation = conversations.get(conversationId)
+      if (conversation.channel || conversation.discussionId || conversation.helperOf) return []
+      return projectMemories.inUse(await memories.projectOf(conversationId))
+    } catch {
+      return []
+    }
+  }
+})
 conversations.setAgentMemory(memoryNotes)
 service.setSquads(squads)
 conversations.setSquadGuard((conversation, byUser) => { squads.guardMember(conversation); return profiles.guard(conversation, byUser) })
@@ -1081,6 +1121,7 @@ daemon.onConnect(() => {
       await profiles.reconcile()
       await squadCalls?.reconcile()
       delegationDelivery?.tick()
+      void conversationSplit?.resumePending()
       await conversations.tidyDelegates()
       await profiles.forgetCalls()
       void environment.check(true).catch((error: unknown) => console.error('[antumi-core] agent discovery failed', error))
@@ -1418,7 +1459,11 @@ server = await startRpcServer({
         if (visible.length > 0) connection.notify('pullRequests.automationChanged', { taskId, states: visible })
       }),
       ready: (service) => { pullRequests.current = service }
-    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs, diagnostics, (reviews) => { memoryReviews = reviews })
+    }, browserSites, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, appEnvironments, workflows, computerAudit, computerUseSettings, tfs, diagnostics, (reviews) => { memoryReviews = reviews }, {
+    store: conversationSplitStore,
+    changed: (batch) => server?.broadcast('conversations.splitChanged', { parentConversationId: batch.parentConversationId, batch }),
+    ready: (service) => { conversationSplit = service }
+  }, shift, projectMemories)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 channels.start()
@@ -1480,6 +1525,7 @@ async function shutdown(): Promise<void> {
   await agentProxy.close()
   await analytics.close()
   routines.stop()
+  shift.close()
   autoArchive.stop()
   worktreeAutoClean.stop()
   await delegationDelivery?.close()
@@ -1513,6 +1559,7 @@ async function shutdown(): Promise<void> {
   sourceUpdateStore.close()
   store.close()
   conversationsStore.close()
+  conversationSplitStore.close()
   runs.close()
   turns.close()
   smallModels.close()
@@ -1523,6 +1570,7 @@ async function shutdown(): Promise<void> {
   bookmarks.close()
   browserHistory.close()
   memoryStore.close()
+  projectMemoryStore.close()
   browserSites.close()
   channelStore.close()
   wechatStore.close()

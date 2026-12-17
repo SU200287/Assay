@@ -48,8 +48,7 @@ kbd {
 }
 .side-brand { display: flex; align-items: center; gap: 8px; padding: 12px 12px 4px; }
 .side-brand .mark {
-  width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
-  background: var(--text); color: var(--surface);
+  width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
 }
 .brand-name { font-weight: 600; font-size: 13px; letter-spacing: -0.01em; }
 .side-brand .icon-btn { margin-left: auto; width: 26px; height: 26px; border: 0; background: transparent; }
@@ -188,14 +187,24 @@ kbd {
   display: grid; place-items: center; border-radius: 6px;
   background: var(--fill); color: var(--text-3);
 }
+/* 会话状态徽标：不靠颜色单独表意——执行中是旋转环，已完成是对勾，等待是叹号，空闲不显示。 */
 .agent-state-dot {
-  position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px;
-  border-radius: 50%; border: 1.5px solid var(--bg); background: var(--text-3);
+  position: absolute; right: -5px; bottom: -5px; width: 14px; height: 14px;
+  display: grid; place-items: center;
+  border-radius: 50%; border: 1.5px solid var(--bg);
+  background: var(--text-3); color: var(--bg);
 }
-.agent-state-dot.run { background: var(--info); animation: pulse 1.6s ease-in-out infinite; }
+.agent-state-dot.run {
+  background: var(--bg);
+  border: 2px solid color-mix(in srgb, var(--info) 28%, transparent);
+  border-top-color: var(--info);
+  border-right-color: var(--info);
+  animation: status-spin 0.9s linear infinite;
+}
 .agent-state-dot.wait { background: var(--warn); }
 .agent-state-dot.ok { background: var(--ok); }
-.agent-state-dot.idle { background: var(--text-3); }
+.agent-state-dot.idle { display: none; }
+@keyframes status-spin { to { transform: rotate(360deg); } }
 .agent-avatar.is-run { box-shadow: 0 0 0 2px var(--info); animation: avatar-pulse 1.8s ease-in-out infinite; }
 .agent-avatar.is-wait { box-shadow: 0 0 0 2px var(--warn); }
 .chat-title.unread { font-weight: 600; }
@@ -270,7 +279,25 @@ kbd {
 
 /* Thread */
 .thread-scroll { flex: 1; overflow-y: auto; padding: 32px 28px 16px; min-height: 0; }
-.column { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+.column {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.column .assistant-block .markdown,
+.column .reply,
+.column .msg-user {
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.column .msg-user {
+  padding: 12px 16px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+}
 .day { text-align: center; color: var(--text-3); font-size: 11px; }
 .msg-user {
   align-self: flex-end; max-width: 78%; background: var(--user-bubble); border: 1px solid var(--user-bubble-border);
@@ -824,6 +851,7 @@ kbd {
 .board-head > div { display: flex; align-items: baseline; gap: 9px; }
 .board-head strong { font-size: 13px; font-weight: 600; }
 .board-head span { color: var(--text-3); font-size: 10.5px; }
+.board-head > .board-head-actions { align-items: center; gap: 6px; }
 .board-columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 12px; overflow: auto; min-height: 0; }
 .board-column { display: flex; flex-direction: column; gap: 7px; min-width: 0; background: var(--bg); border: 1px solid var(--border-2); border-radius: 10px; padding: 8px; }
 .board-column-head { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 11px; font-weight: 550; }
@@ -1188,6 +1216,16 @@ kbd {
 .status-bad { color: var(--danger); }
 .status-version { margin-left: 4px; padding-left: 8px; border-left: 1px solid var(--border); color: var(--text-3); }
 .status-usage { display: inline-flex; align-items: center; gap: 5px; }
+.status-deepseek { display: inline-flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
+.status-deepseek-balance { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.status-deepseek-tokens { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.status-deepseek-unit { color: var(--text-3); font-weight: 400; }
+.status-deepseek-refresh { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); }
+.status-deepseek-refresh:hover:not(:disabled) { background: var(--fill); color: var(--text); }
+.status-deepseek-refresh:disabled { cursor: default; opacity: .6; }
+.status-deepseek-refresh.is-loading svg { animation: status-deepseek-spin 700ms linear infinite; }
+@keyframes status-deepseek-spin { to { transform: rotate(360deg); } }
+
 .status-meter { width: 34px; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
 .status-meter i { display: block; height: 100%; background: var(--ok); }
 
@@ -1202,9 +1240,16 @@ kbd {
 
 /* Composer refinement */
 .composer-wrap { padding: 10px 24px 14px; }
-.composer { border-radius: 16px; border-color: var(--border); box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 24px rgb(0 0 0 / 4%); padding: 10px 12px 8px; }
-.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
-.composer textarea { min-height: 48px; font-size: 13.5px; line-height: 1.65; }
+.composer {
+  border-radius: var(--radius-xl);
+  padding: 12px 16px;
+}
+
+.composer textarea {
+  min-height: 48px;
+  font-size: 15px;
+  line-height: 1.7;
+}
 .composer-bar { flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
 .composer-bar .composer-actions { gap: 6px; }
 .composer-bar .grow { flex: 1 1 12px; min-width: 0; }
@@ -1315,26 +1360,62 @@ kbd {
 
 /* Right dock: tabs read as three groups, the header is one calm status line, panels share one rhythm. */
 .dock-tabs {
-  min-height: 0; padding: 7px 8px 0; gap: 2px;
-  flex-wrap: wrap; align-items: center; overflow-x: visible;
+  padding: 8px;
+  gap: 2px;
+  align-items: center;
 }
+
 .dock-tab {
-  padding: 6px 8px; border-bottom: 0; border-radius: 6px;
-  font-size: 10.5px; gap: 4px;
+  padding: 8px 6px;
+  border-bottom: 0;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  gap: 4px;
 }
-.dock-tab:hover { background: var(--fill); }
+
+.dock-tab:hover {
+  background: var(--fill);
+}
+
 .dock-tab[aria-selected='true'] {
-  background: var(--fill-2); border-bottom-color: transparent;
-  box-shadow: inset 0 0 0 1px var(--border-2);
-  font-weight: 550;
+  font-weight: 600;
 }
+
 .dock-tab .badge { min-width: 14px; height: 14px; font-size: 9px; }
 .dock-tab-sep { width: 1px; height: 14px; margin: 0 3px; background: var(--border-2); flex: none; }
+/* 动态文件页签：名字按钮负责选中，旁边独立的 × 关闭文件，避免嵌套交互按钮。 */
+.dock-tab-file {
+  display: inline-flex; align-items: center; flex: 0 0 auto; min-width: 0; max-width: 190px;
+  border-radius: var(--radius-sm); color: var(--text-3);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.dock-tab-file:hover { background: var(--fill); color: var(--text); }
+.dock-tab-file[data-active] { background: var(--accent-bg); color: var(--accent); }
+.dock-tab-file-name.dock-tab {
+  min-width: 0; overflow: hidden; padding: 8px 2px 8px 8px;
+  background: transparent; color: inherit; border-bottom: 0; font-weight: inherit;
+}
+.dock-tab-file-name.dock-tab:hover { background: transparent; color: inherit; }
+.dock-tab-file-name.dock-tab[aria-selected='true'] {
+  background: transparent; color: inherit; box-shadow: none; font-weight: 600;
+}
+.dock-tab-file-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-tab-dirty { flex: none; color: var(--accent); font-size: 12px; line-height: 1; }
+.dock-tab-close {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 18px; height: 18px; margin-right: 3px; border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: inherit; opacity: 0.7; font-size: 12px; line-height: 1; cursor: pointer;
+}
+.dock-tab-close:hover { opacity: 1; background: var(--fill-2); color: var(--text); }
 .dock-head {
   flex-direction: row; align-items: center; justify-content: space-between;
   padding: 8px 12px; gap: 10px;
 }
-.dock-path { flex: 1; min-width: 0; font-size: 10px; }
+.dock-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+}
 .dock-follow {
   flex: none; padding: 3px 6px 3px 8px; border: 1px solid var(--border);
   border-radius: 999px; background: var(--bg); font-size: 10px;
@@ -1350,7 +1431,11 @@ kbd {
 .agent-call,
 .browser-card { border-radius: 8px; }
 .real-file { padding: 7px 9px; }
-.section-label { font-size: 10.5px; letter-spacing: 0.04em; }
+.section-label {
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+}
 .dock-empty {
   padding: 12px 10px; text-align: center; line-height: 1.6;
   border: 1px dashed var(--border-2); border-radius: 8px; background: var(--bg);
@@ -1416,3 +1501,18 @@ kbd {
 /* Model failures carry an explanation and an action; keep the copy readable and the buttons together. */
 .notice-card .notice-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .notice-card .notice-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+
+.status-browser {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  padding: 0 2px;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.status-browser:hover { color: var(--accent); }

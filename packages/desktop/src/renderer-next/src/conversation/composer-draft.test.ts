@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearDraft,
+  draftSaveFailed,
   flushDraft,
+  flushDrafts,
   loadDraftImages,
   readDraft,
   saveDraftImages,
@@ -48,6 +50,21 @@ afterEach(() => {
 })
 
 describe('composer drafts', () => {
+  it('retains a failed draft in memory and retries it on page hide', () => {
+    const storage = localStorage
+    vi.spyOn(storage, 'setItem').mockImplementationOnce(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    writeDraftText('full-storage', '不要丢掉')
+    flushDraft('full-storage')
+    expect(draftSaveFailed('full-storage')).toBe(true)
+    expect(draftSaveFailed('other')).toBe(false)
+    expect(readDraft('full-storage').text).toBe('不要丢掉')
+    flushDrafts()
+    expect(draftSaveFailed('full-storage')).toBe(false)
+    expect(storage.getItem(storage.key(0)!)).toContain('不要丢掉')
+  })
+
   it('round-trips text and the reply quote per conversation', () => {
     writeDraftText('chat-a', 'half-written idea')
     writeDraftQuote('chat-a', { author: 'Claude', text: 'the quoted answer' })
@@ -183,6 +200,26 @@ describe('composer drafts', () => {
 
     expect(readDraft('chat-plain')).toEqual({ text: '', quote: null, images: [], references: [] })
     expect(localStorage.getItem('assay.draft.chat-plain')).toBeNull()
+  })
+
+  it('removes only the sent images when their keys are known', () => {
+    writeDraftText('chat-keys', 'look at this')
+    writeDraftImages('chat-keys', [{ key: 'img-sent', file: imageFile('old.png') }])
+    // 发送期间用户又贴了一张新图，它不属于刚才那条消息。
+    writeDraftImages('chat-keys', [
+      { key: 'img-sent', file: imageFile('old.png') },
+      { key: 'img-next', file: imageFile('new.png') }
+    ])
+
+    const remaining = settleAcceptedDraft('chat-keys', {
+      text: 'look at this',
+      quotes: [],
+      images: 1,
+      imageKeys: ['img-sent']
+    })
+
+    expect(remaining).toMatchObject({ text: '', images: [{ key: 'img-next' }] })
+    expect(readDraft('chat-keys').images.map((image) => image.key)).toEqual(['img-next'])
   })
 
   it('clears the images and text an accepted message carried', () => {

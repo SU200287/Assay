@@ -1,4 +1,4 @@
-.file-link { position: relative; display: inline-block; max-width: 100%; vertical-align: bottom; }
+.file-link { display: inline-block; max-width: 100%; vertical-align: bottom; }
 .file-link-name {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   border: 0; border-radius: 4px; background: transparent; color: var(--accent);
@@ -7,17 +7,12 @@
   text-underline-offset: 2px; cursor: pointer;
 }
 .file-link-name:hover { background: var(--accent-bg); text-decoration-color: var(--accent); }
+/* 菜单挂到 body 上并用 fixed 定位，避免放在 Markdown 表格等 overflow 容器里被裁掉。 */
 .file-link-menu {
-  position: absolute; left: 0; top: calc(100% + 5px); z-index: 40;
+  position: fixed; z-index: 90;
   min-width: 196px; display: flex; flex-direction: column; gap: 1px; padding: 4px;
   border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface-raised);
   box-shadow: var(--shadow-float);
-  opacity: 0; visibility: hidden; transform: translateY(3px); pointer-events: none;
-  transition: opacity 140ms ease, transform 140ms ease, visibility 140ms ease;
-}
-.file-link:hover .file-link-menu,
-.file-link:focus-within .file-link-menu {
-  opacity: 1; visibility: visible; transform: none; pointer-events: auto;
 }
 .file-link-menu button {
   display: flex; align-items: center; gap: 7px; width: 100%;
@@ -26,4 +21,3 @@
 }
 .file-link-menu button:hover { background: var(--fill); color: var(--text); }
 .file-link-menu svg { flex: none; color: var(--text-3); }
-@media (prefers-reduced-motion: reduce) { .file-link-menu { transition: none; } }

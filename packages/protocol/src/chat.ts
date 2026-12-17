@@ -250,7 +250,10 @@ export const ChatQueued = z.object({
   // A core-added note may hide the user-supplied reference or quote that made this a literal prompt.
   literalSlashPrompt: z.boolean().optional(),
   // The options in force when it was queued, applied when it goes out. Older cores leave it out.
-  options: ChatQueuedOptions.optional()
+  options: ChatQueuedOptions.optional(),
+  // 停止结算期间写入的消息：只等停止结束就自动发出，不因被中断的旧回合转为手动放行。
+  // 旧 core 不会返回此字段。
+  afterStop: z.boolean().optional()
 })
 export type ChatQueued = z.infer<typeof ChatQueued>
 
@@ -356,7 +359,7 @@ export const ChatItem = z.discriminatedUnion('kind', [
     smallModelCost: SmallModelCost.optional(),
     // Tokens the turn sent and received, where the agent reports them; older cores leave it out.
     usage: z.union([
-      z.object({ input: z.number(), output: z.number() }),
+      z.object({ input: z.number(), output: z.number(), cacheRead: z.number().int().nonnegative().optional() }),
       z.object({ total: z.number() })
     ]).nullable().optional(),
     // The turn began on its own, not from a message: something the agent left working in the
@@ -426,6 +429,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     models: z.array(ChatModel),
     effort: z.string().nullable(),
     context: ChatContextUse.nullable(),
+    // 上下文被 Agent 明确清空（/clear 或没有剩余量的压缩）：旧读数不再代表当前会话，
+    // 客户端应留空等下一次请求，而不是回退到清空前的数字。旧 core 不发送这个字段。
+    contextCleared: z.boolean().optional(),
     todos: z.array(ChatTodo),
     // What the agent says it is doing right now.
     activity: z.string().nullable(),

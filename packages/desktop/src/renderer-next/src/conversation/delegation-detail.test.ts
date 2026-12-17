@@ -173,8 +173,8 @@ describe('time labels', () => {
   it('reads short and long durations without guessing', () => {
     expect(formatDuration(500)).toBe('<1s')
     expect(formatDuration(12_000)).toBe('12s')
-    expect(formatDuration(65_000)).toBe('1m5s')
-    expect(formatDuration(120_000)).toBe('2m')
+    expect(formatDuration(65_000)).toBe('1分5秒')
+    expect(formatDuration(120_000)).toBe('2分0秒')
   })
 
   it('uses endedAt when the call is over and now while it runs', () => {

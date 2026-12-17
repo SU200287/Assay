@@ -55,7 +55,14 @@ export class StageState {
   }
 
   setContext(context: ChatContextUse): void {
-    this.set({ context })
+    // 新读数落地，旧的一次清空（/clear、没有剩余量的压缩）不再算数。
+    this.set({ context, contextCleared: false })
+  }
+
+  // The agent wiped the conversation: what the last request read no longer fills this one.
+  // Null with the flag, so a client shows nothing rather than the figure from before.
+  clearContext(): void {
+    this.set({ context: null, contextCleared: true })
   }
 
   // The checklist changed during the turn `ref`: the stage's state and that turn's todos item follow.
