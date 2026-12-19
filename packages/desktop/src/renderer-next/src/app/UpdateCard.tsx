@@ -5,6 +5,7 @@ import {
   installUpdate,
   revealUpdate,
   skipUpdate,
+  formatBytes,
   updateCardKey,
   updateErrorText,
   useUpdate,
@@ -53,8 +54,16 @@ export function UpdateCard() {
       </header>
       {state.status === 'downloading' ? (
         <div className="update-popup-progress" role="status">
-          <progress max={100} value={percent} aria-label="下载进度" />
-          <span>{percent}%</span>
+          <progress
+            max={100}
+            value={state.progress !== null ? percent : undefined}
+            aria-label="下载进度"
+          />
+          <span>
+            {state.progress !== null
+              ? `${percent}% · ${formatBytes(state.downloadedBytes)}`
+              : formatBytes(state.downloadedBytes)}
+          </span>
         </div>
       ) : null}
       {errorText ? <p className="update-popup-error">{errorText}</p> : null}

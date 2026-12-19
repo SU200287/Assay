@@ -6,7 +6,7 @@ import { openBrowserTab } from '../dock/browser-focus'
 import { Icon } from '../ui/Icon'
 import { AgentMark, DeepSeekMark } from '../ui/AgentMark'
 import { openSettingsAt } from './settings-deeplink'
-import { updateOffered, useUpdate } from './update-state'
+import { formatBytes, updateOffered, useUpdate } from './update-state'
 import './shift-panel.css'
 
 function minuteToClock(minute: number): string {
@@ -220,7 +220,9 @@ export function StatusBar() {
   // 底栏只做提示与入口；下载进度、安装、跳过和发布说明都收在 设置 → 通用 → 软件更新。
   const updateBusy = updateState?.status === 'downloading' || updateState?.status === 'installing'
   const updateLabel = updateState?.status === 'downloading'
-    ? `正在下载更新 ${Math.round((updateState.progress ?? 0) * 100)}%`
+    ? updateState.progress !== null
+      ? `正在下载更新 ${Math.round(updateState.progress * 100)}%（${formatBytes(updateState.downloadedBytes)}）`
+      : `正在下载更新（${formatBytes(updateState.downloadedBytes)}）`
     : updateState?.status === 'installing'
       ? '正在安装更新…'
       : `新版本 v${updateState?.latest?.version ?? ''}`

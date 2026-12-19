@@ -94,6 +94,7 @@ import {
   setUpdateAutomatic,
   setUpdatePrerelease,
   skipUpdate,
+  downloadProgressText,
   updateErrorText,
   useUpdate
 } from './update-state'
@@ -933,7 +934,7 @@ function monitorScaleLabel(monitor: ComputerMonitor): string {
 // 应用更新状态的完整说明：检查、下载、已下载、安装和失败分别说清下一步。
 function updateStatusText(state: UpdateState): string {
   if (state.status === 'checking') return '正在检查更新…'
-  if (state.status === 'downloading') return `正在下载更新 ${Math.round((state.progress ?? 0) * 100)}%`
+  if (state.status === 'downloading') return downloadProgressText(state)
   if (state.status === 'installing') return '正在安装更新…'
   if (state.status === 'error' && !state.latest) return `检查更新失败：${updateErrorText(state.error ?? '')}`
   if (state.status === 'error') return `更新失败：${updateErrorText(state.error ?? '')}`
@@ -1071,8 +1072,12 @@ function UpdateCard() {
           )}
           {state.status === 'downloading' ? (
             <div className="sr-update-progress" role="status">
-              <span>{updateStatusText(state)}</span>
-              <progress max={100} value={Math.round((state.progress ?? 0) * 100)} />
+              <span>{downloadProgressText(state)}</span>
+              <progress
+                max={100}
+                value={state.progress !== null ? Math.round(state.progress * 100) : undefined}
+                aria-label="下载进度"
+              />
             </div>
           ) : null}
           {state.status === 'installing' ? (

@@ -150,7 +150,7 @@ export class AppUpdater {
   private currentRoute: Route | null = null
 
   constructor(private readonly options: UpdaterOptions) {
-    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, downloadedPath: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
+    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, downloadedBytes: 0, totalBytes: null, downloadedPath: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
   }
 
   // True when installation took over startup and will relaunch the application.
@@ -280,7 +280,7 @@ export class AppUpdater {
   private async downloadRelease(release: Release, asset: ReleaseAsset): Promise<string> {
     const file = join(this.options.downloads, asset.name)
     if (!this.hasDownload(asset)) {
-      this.set({ status: 'downloading', progress: 0, error: null, blockers: [], downloadedPath: null })
+      this.set({ status: 'downloading', progress: 0, downloadedBytes: 0, totalBytes: null, error: null, blockers: [], downloadedPath: null })
       await this.download(asset, file)
       // A complete, verified installer survives quitting; partial files are never marked pending.
       if (asset.digest?.match(/^sha256:[0-9a-f]{64}$/)) {
@@ -344,6 +344,8 @@ export class AppUpdater {
     this.set({
       status: 'error',
       progress: null,
+      downloadedBytes: 0,
+      totalBytes: null,
       error: error instanceof Error ? error.message : String(error),
       blockers: error instanceof InstallBlocked ? error.blockers : [],
       downloadedPath: this.downloaded
@@ -363,6 +365,9 @@ export class AppUpdater {
     this.set({
       status: asset && this.hasDownload(asset) ? 'ready' : 'available',
       canInstall,
+      progress: null,
+      downloadedBytes: 0,
+      totalBytes: null,
       downloadedPath: asset && this.hasDownload(asset) ? join(this.options.downloads, asset.name) : null,
       latest: { version: versionOf(release), notes: (release.body ?? '').slice(0, NOTES_LIMIT), page: release.html_url, download: asset ? this.assetUrl(asset) : null }
     })
@@ -656,12 +661,19 @@ export class AppUpdater {
     const out = createWriteStream(file)
     let received = 0
     let shown = 0
+    let shownBytes = 0
+    let lastPublish = 0
     try {
       const response = await this.options.fetch(this.routeUrl(route, asset.browser_download_url), {
         headers: this.headers,
         signal: controller.signal
       })
       if (!response.ok || !response.body) throw new Error('download-failed')
+      // Checksum-only releases carry no asset size, so the mirror's Content-Length supplies the
+      // total; without it the UI still counts received bytes instead of staying at 0%.
+      const headerLength = Number(response.headers.get('content-length'))
+      const total = asset.size > 0 ? asset.size : Number.isFinite(headerLength) && headerLength > 0 ? headerLength : 0
+      this.set({ progress: total > 0 ? 0 : null, downloadedBytes: 0, totalBytes: total > 0 ? total : null })
       keepAlive()
       const reader = response.body.getReader()
       for (;;) {
@@ -671,12 +683,17 @@ export class AppUpdater {
         hash.update(value)
         received += value.byteLength
         if (!out.write(value)) await new Promise((resolve) => out.once('drain', resolve))
-        const progress = asset.size > 0 ? Math.min(1, received / asset.size) : 0
-        if (progress - shown >= 0.01) {
-          shown = progress
-          this.set({ progress })
+        const progress = total > 0 ? Math.min(1, received / total) : null
+        const now = Date.now()
+        const due = progress !== null ? progress - shown >= 0.005 || now - lastPublish >= 250 : received - shownBytes >= 256 * 1024 || now - lastPublish >= 250
+        if (due) {
+          if (progress !== null) shown = progress
+          shownBytes = received
+          lastPublish = now
+          this.set({ progress, downloadedBytes: received, totalBytes: total > 0 ? total : null })
         }
       }
+      if (received !== shownBytes) this.set({ progress: total > 0 ? 1 : null, downloadedBytes: received, totalBytes: total > 0 ? total : null })
     } finally {
       clearTimeout(timer)
       await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())))

@@ -82,6 +82,22 @@ export function updateOffered(state: UpdateState | null): boolean {
   return state.latest.version !== state.skipped && ['available', 'ready', 'checking', 'error'].includes(state.status)
 }
 
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${Math.round(bytes)} B`
+}
+
+// 下载中的进度文案：总大小已知时给百分比和已下载/总大小，未知时给已下载量。
+export function downloadProgressText(state: UpdateState): string {
+  const size = state.totalBytes && state.totalBytes > 0
+    ? `${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)}`
+    : formatBytes(state.downloadedBytes)
+  if (state.progress !== null) return `正在下载更新 ${Math.round(state.progress * 100)}%（${size}）`
+  return `正在下载更新（${size}）`
+}
+
 // 主进程返回的错误码转成用户能看懂的说明；未知错误原样展示。
 export function updateErrorText(error: string): string {
   if (error.startsWith('net::')) return '连不上更新服务器，请检查网络或代理后重试'

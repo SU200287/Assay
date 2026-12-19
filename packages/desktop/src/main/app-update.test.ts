@@ -598,6 +598,34 @@ describe('AppUpdater', () => {
     expect(instance.current()).toMatchObject({ status: 'error', error: 'GitHub 404' })
   })
 
+  it('reports progress from Content-Length when checksum metadata has no asset size', async () => {
+    const payload = new Uint8Array(100)
+    const digest = createHash('sha256').update(payload).digest('hex')
+    const assetName = 'Assay-0.19.5-macos-arm64.dmg'
+    const serve = async (url: string, init?: { headers?: Record<string, string> }) => {
+      if (!url.startsWith('https://fast.example.com/')) {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        return new Response('', { status: 404 })
+      }
+      const target = url.slice('https://fast.example.com/'.length)
+      if (target.endsWith('/releases.atom')) return new Response(feed('v0.19.5'))
+      if (target.endsWith('/SHA256SUMS')) return new Response(`${digest}  ${assetName}\n`)
+      if (target.endsWith(`/${assetName}`)) {
+        const isProbe = init?.headers?.range !== undefined
+        return new Response(payload, isProbe ? undefined : { headers: { 'content-length': String(payload.length) } })
+      }
+      return new Response('', { status: 404 })
+    }
+    const { instance, states } = updater([], new Uint8Array(0), {
+      mirrors: ['https://fast.example.com/'],
+      serve
+    })
+    await instance.check()
+    const downloading = states.filter((state) => state.status === 'downloading')
+    expect(downloading.some((state) => state.totalBytes === payload.length)).toBe(true)
+    expect(downloading.some((state) => state.downloadedBytes === payload.length && state.progress === 1)).toBe(true)
+  })
+
   it('downloads on demand when installing is unavailable and reports the saved path', async () => {
     const payload = new Uint8Array([1, 2, 3, 4])
     const digest = `sha256:${createHash('sha256').update(payload).digest('hex')}`

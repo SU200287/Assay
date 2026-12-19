@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UpdateState } from '../../../shared/app-update'
 import { CARD_UPDATE, rankSettingsSearch, resolveSettingsSearchTarget } from './settings-search'
-import { updateCardKey, updateErrorText, updateOffered } from './update-state'
+import { downloadProgressText, formatBytes, updateCardKey, updateErrorText, updateOffered } from './update-state'
 
 function state(change: Partial<UpdateState> = {}): UpdateState {
   return {
@@ -10,6 +10,8 @@ function state(change: Partial<UpdateState> = {}): UpdateState {
     latest: { version: '0.23.0', notes: '', page: 'https://example.com', download: null },
     canInstall: true,
     progress: null,
+    downloadedBytes: 0,
+    totalBytes: null,
     downloadedPath: null,
     error: null,
     blockers: [],
@@ -40,6 +42,16 @@ describe('updateCardKey', () => {
     expect(updateCardKey(state({ status: 'downloading', progress: 0.3 }))).toBe('0.23.0:active')
     expect(updateCardKey(state({ status: 'ready', downloadedPath: 'C:/x/Assay-0.23.0.exe' }))).toBe('0.23.0:active')
     expect(updateCardKey(state({ skipped: '0.23.0' }))).toBeNull()
+  })
+})
+
+describe('download progress text', () => {
+  it('shows percent with received and total size, or bytes alone when the size is unknown', () => {
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(1536)).toBe('2 KB')
+    expect(formatBytes(12 * 1024 * 1024)).toBe('12.0 MB')
+    expect(downloadProgressText(state({ status: 'downloading', progress: 0.5, downloadedBytes: 62_537_537, totalBytes: 125_075_074 }))).toContain('50%')
+    expect(downloadProgressText(state({ status: 'downloading', progress: null, downloadedBytes: 2048, totalBytes: null }))).toBe('正在下载更新（2 KB）')
   })
 })
 

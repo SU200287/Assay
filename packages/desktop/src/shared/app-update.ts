@@ -15,6 +15,9 @@ export const UpdateState = z.object({
   // Whether main can replace this packaged macOS app or Windows installation.
   canInstall: z.boolean(),
   progress: z.number().min(0).max(1).nullable(),
+  // 下载已接收与总字节数；总大小未知时 totalBytes 为 null，界面仍能显示已下载量。
+  downloadedBytes: z.number().min(0).default(0),
+  totalBytes: z.number().min(0).nullable().default(null),
   // 已下载并通过校验的安装包在本机的完整路径；没有时为 null。
   downloadedPath: z.string().nullable().default(null),
   error: z.string().nullable(),
