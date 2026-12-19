@@ -68,6 +68,7 @@ export function updateOffered(state: UpdateState | null): boolean {
 export function updateErrorText(error: string): string {
   if (error.startsWith('net::')) return '连不上更新服务器，请检查网络或代理后重试'
   if (/abort|timed? out/i.test(error)) return '连接更新服务器超时，请检查网络后重试'
+  if (error === 'GitHub 404') return '更新源不存在或尚未发布版本（GitHub 404），请确认仓库公开且有 Release'
   if (error === 'GitHub 403' || error === 'GitHub 429') return 'GitHub 接口限流，请稍后再试'
   switch (error) {
     case 'download-failed':

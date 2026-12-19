@@ -586,6 +586,27 @@ describe('AppUpdater', () => {
     expect(fullDownloads).toEqual(['https://fast.example.com', 'https://backup.example.com'])
   })
 
+  it('reports a definitive failure over a sibling mirror timeout', async () => {
+    const { instance } = updater([], new Uint8Array(4), {
+      mirrors: ['https://timeout.example.com/', 'https://missing.example.com/'],
+      serve: (url) => {
+        if (url.startsWith('https://missing.example.com/')) return new Response('', { status: 404 })
+        return Promise.reject(new Error('This operation was aborted'))
+      }
+    })
+    await instance.check()
+    expect(instance.current()).toMatchObject({ status: 'error', error: 'GitHub 404' })
+  })
+
+  it('skips a mirror that answers with HTML instead of GitHub data', async () => {
+    const { instance } = updater([release('v0.19.5')], new Uint8Array(4), {
+      mirrors: ['https://spam.example.com/'],
+      serve: (url) => url.startsWith('https://spam.example.com/') ? new Response('<html>not github</html>') : undefined
+    })
+    await instance.check()
+    expect(instance.current()).toMatchObject({ status: 'available', latest: { version: '0.19.5' } })
+  })
+
   it('falls back to direct GitHub when every mirror is unavailable', async () => {
     const payload = new Uint8Array([1, 2, 3, 4])
     const digest = `sha256:${createHash('sha256').update(payload).digest('hex')}`

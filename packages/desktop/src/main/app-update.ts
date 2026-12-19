@@ -35,9 +35,7 @@ const INSTALLER = new RegExp(`^${PRODUCT_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\
 // traffic; the installer is still verified against the SHA-256 from the release's checksums.
 export const DEFAULT_MIRRORS = [
   'https://gh-proxy.com/',
-  'https://ghfast.top/',
-  'https://ghproxy.net/',
-  'https://github.moeyy.xyz/'
+  'https://gh-proxy.org/'
 ] as const
 type Route = { readonly kind: 'direct' } | { readonly kind: 'mirror'; readonly prefix: string }
 const REQUEST_TIMEOUT = 15_000
@@ -59,6 +57,10 @@ export function viaMirror(prefix: string, url: string): string {
 
 function routeKey(route: Route): string {
   return route.kind === 'direct' ? 'direct' : route.prefix
+}
+
+function isInterruption(error: unknown): boolean {
+  return /abort|timed? out/i.test(error instanceof Error ? error.message : String(error))
 }
 
 // Whether a file in the download folder is one of this updater's installers.
@@ -416,7 +418,7 @@ export class AppUpdater {
       const controllers = routes.map(() => new AbortController())
       let settled = false
       let failed = 0
-      let lastError: unknown = new Error('mirror-unavailable')
+      let reported: unknown = null
       const finish = (action: () => void) => {
         if (settled) return
         settled = true
@@ -427,9 +429,10 @@ export class AppUpdater {
         attempt(route, controllers[index]!.signal).then(
           (value) => finish(() => resolve({ value, route })),
           (error) => {
-            lastError = error
+            // Keep a definitive answer (for example 404 or 500) over a sibling mirror timing out.
+            if (reported === null || (isInterruption(reported) && !isInterruption(error))) reported = error
             failed += 1
-            if (failed === routes.length) finish(() => reject(lastError instanceof Error ? lastError : new Error(String(lastError))))
+            if (failed === routes.length) finish(() => reject(reported instanceof Error ? reported : new Error(String(reported))))
           }
         )
       })
@@ -538,9 +541,12 @@ export class AppUpdater {
     const direct = `${this.site}/${RELEASES_REPO}/releases.atom`
     const feed = await this.request(viaMirror(prefix, direct), this.headers, signal)
     if (!feed.ok) throw new Error(`GitHub ${feed.status}`)
+    const xml = await feed.text()
+    // A mirror that answers 200 with an HTML landing page is not serving GitHub's feed.
+    if (!/<feed\b/.test(xml)) throw new Error('invalid-feed')
     // The feed has neither assets nor a pre-release flag; the release workflow marks a version
     // with a pre-release part as one, and assets come from its checksums once one is picked.
-    const tags = [...(await feed.text()).matchAll(FEED_TAG)].map((match) => decodeURIComponent(match[1] ?? ''))
+    const tags = [...xml.matchAll(FEED_TAG)].map((match) => decodeURIComponent(match[1] ?? ''))
     return {
       feed: true,
       releases: tags.map((tag) => ({ tag_name: tag, body: '', html_url: `${this.site}/${RELEASES_REPO}/releases/tag/${tag}`, draft: false, prerelease: tag.includes('-'), assets: [] }))
@@ -558,7 +564,9 @@ export class AppUpdater {
       const winner = await this.raceRoutes(this.routeList(), async (each, signal) => {
         const response = await this.request(viaMirror(each.kind === 'mirror' ? each.prefix : '', `${directBase}/SHA256SUMS`), this.headers, signal)
         if (!response.ok) throw new Error(`GitHub ${response.status}`)
-        return response.text()
+        const body = await response.text()
+        if (!body.split(/\r?\n/).some((line) => CHECKSUM_LINE.test(line.trim()))) throw new Error('invalid-checksums')
+        return body
       })
       text = winner.value
       route = winner.route

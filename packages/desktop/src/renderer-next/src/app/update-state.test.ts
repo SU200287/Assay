@@ -35,6 +35,7 @@ describe('updateErrorText', () => {
   it('explains network, digest and install failures in Chinese', () => {
     expect(updateErrorText('net::ERR_CONNECTION_TIMED_OUT')).toContain('连不上更新服务器')
     expect(updateErrorText('This operation was aborted')).toContain('超时')
+    expect(updateErrorText('GitHub 404')).toContain('尚未发布版本')
     expect(updateErrorText('GitHub 403')).toContain('限流')
     expect(updateErrorText('digest-mismatch')).toContain('校验失败')
     expect(updateErrorText('agents-running')).toContain('会话正在运行')
