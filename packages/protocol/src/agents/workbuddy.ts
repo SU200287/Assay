@@ -24,7 +24,7 @@ export const workbuddy: AgentDescriptor = {
     accountKeys: {
       editions: [{ id: 'china', label: 'China (workbuddy.cn)' }, { id: 'international', label: 'International (workbuddy.ai)' }],
       only: true,
-      hint: 'Sign in in the browser as WorkBuddy’s own app does; or give an API key made in the console of the site. Antumi does not read the WorkBuddy app’s own sign-in.'
+      hint: 'Sign in in the browser as WorkBuddy’s own app does; or give an API key made in the console of the site. Assay does not read the WorkBuddy app’s own sign-in.'
     }
   } },
   label: 'WorkBuddy',
@@ -58,6 +58,6 @@ export const workbuddy: AgentDescriptor = {
   accountKeys: {
     editions: [{ id: 'china', label: '国内版（workbuddy.cn）' }, { id: 'international', label: '国际版（workbuddy.ai）' }],
     only: true,
-    hint: '在浏览器里登录，和 WorkBuddy 桌面应用一样；也可以用站点控制台创建的 API Key。Antumi 不读取 WorkBuddy 桌面应用自己的登录。'
+    hint: '在浏览器里登录，和 WorkBuddy 桌面应用一样；也可以用站点控制台创建的 API Key。Assay 不读取 WorkBuddy 桌面应用自己的登录。'
   }
 }

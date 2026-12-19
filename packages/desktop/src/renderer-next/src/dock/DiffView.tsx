@@ -24,6 +24,7 @@ import {
 } from './diff-review'
 import { findDiffMatches, stepDiffMatch } from './diff-find'
 import { splitReviewRows, type SplitCell } from './split-diff'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // 大 diff 首屏先渲染的行数；继续滚动或点“显示更多”时按批追加，避免一次建出上万行 DOM。
 const INITIAL_LINES = 600
@@ -172,7 +173,7 @@ function CommentEditor({
   const submitShortcut = useKeybindingLabel('submit-form')
   return (
     <div className="diff-comment">
-      <textarea
+      <AutoGrowTextarea
         autoFocus
         value={draft}
         onChange={(event) => onDraftChange(event.target.value)}

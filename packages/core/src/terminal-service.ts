@@ -247,7 +247,7 @@ export class TerminalService {
     const id = randomUUID()
     if (unsetEnv?.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) {
       ({ env, unsetEnv } = blankProxyUnset({ env, unsetEnv }))
-      if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Antumi 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
+      if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Assay 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
     }
     const launch = { ...argv, agent, cwd, env: { ...terminalEnv(), ...env, ...ownedBy({ kind: 'terminal', id }) }, ...(unsetEnv?.length ? { unsetEnv: [...unsetEnv] } : {}) }
     const { sessionId } = io === 'pipe' ? await this.daemon.request('spawnPipe', launch) : await this.daemon.request('spawn', { ...launch, cols: 120, rows: 32 })

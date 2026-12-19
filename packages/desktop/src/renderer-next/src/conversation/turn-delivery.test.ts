@@ -286,6 +286,25 @@ describe('workspace turn files', () => {
       change: 'add'
     })
   })
+
+  it('strips the opened project folder from workspace files outside the session workspace', () => {
+    const project = 'E:\\Projects\\SKTME100\\SKTMOM_ZJLJC_9_1_0'
+    const files = workspaceTurnFileChanges(
+      change([
+        {
+          path: 'SKTMOM_Libraries/PartsRepairRepository.cs',
+          root: `${project}\\net core\\04-Libraries`,
+          change: 'update',
+          additions: 1,
+          deletions: 1
+        }
+      ]),
+      'C:\\Users\\jing.su\\.workbench\\worktrees\\task-1\\SKTMOM_ZJLJC_9_1_0',
+      null,
+      [project]
+    )
+    expect(files[0]?.displayPath).toBe('net core/04-Libraries/SKTMOM_Libraries/PartsRepairRepository.cs')
+  })
 })
 
 function repo(path: string, worktreePath: string, extra: Partial<TaskRepo> = {}): TaskRepo {
@@ -394,6 +413,43 @@ describe('task change repo routing', () => {
       diffs: [{ path: 'D:\\other\\b.ts', change: 'update' as const, patch: '@@\n+one' }]
     } satisfies ChatItem
     const outside = turnFileChanges([outsideEdit, latest], latest, 'E:\\代码\\星际荣耀\\LeanMES_8_5_7_XJRY')
+    expect(outside[0]?.displayPath).toBe('D:/other/b.ts')
+  })
+
+  it('shows files relative to the opened folder when the workspace lives elsewhere', () => {
+    const latest = requireTurn(items)
+    const project = 'E:\\Projects\\SKTME100\\SKTMOM_ZJLJC_9_1_0'
+    const editInProject = {
+      ...firstEdit,
+      diffs: [
+        {
+          path: `${project}\\net core\\04-Libraries\\SKTMOM_Libraries\\PartsRepairRepository.cs`,
+          change: 'update' as const,
+          patch: '@@\n+one'
+        }
+      ]
+    } satisfies ChatItem
+    const inside = turnFileChanges(
+      [editInProject, latest],
+      latest,
+      'C:\\Users\\jing.su\\.workbench\\worktrees\\task-1\\SKTMOM_ZJLJC_9_1_0',
+      null,
+      [project]
+    )
+    expect(inside[0]?.displayPath).toBe('net core/04-Libraries/SKTMOM_Libraries/PartsRepairRepository.cs')
+
+    // 不在打开的文件夹下时才保留完整路径。
+    const outsideEdit = {
+      ...firstEdit,
+      diffs: [{ path: 'D:\\other\\b.ts', change: 'update' as const, patch: '@@\n+one' }]
+    } satisfies ChatItem
+    const outside = turnFileChanges(
+      [outsideEdit, latest],
+      latest,
+      'C:\\Users\\jing.su\\.workbench\\worktrees\\task-1\\SKTMOM_ZJLJC_9_1_0',
+      null,
+      [project]
+    )
     expect(outside[0]?.displayPath).toBe('D:/other/b.ts')
   })
 })

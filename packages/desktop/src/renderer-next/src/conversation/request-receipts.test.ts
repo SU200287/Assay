@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ChatItem } from '@antumi/protocol'
+import { ALLOW_SITE_ALWAYS, type ChatItem } from '@antumi/protocol'
 import {
   approvalOptions,
   approvalReceipt,
@@ -80,6 +80,32 @@ describe('approval requests', () => {
     expect(options.map((option) => option.key)).toEqual(['allow-session', 'allow-once', 'deny'])
     expect(options.at(-1)?.denies).toBe(true)
     expect(options[0]?.label).toBe('本会话允许')
+  })
+
+  it('labels the site-approval choices by their scope instead of repeating the conversation option', () => {
+    const site = { kind: 'host' as const, values: ['www.speedtest.cn'], behavior: 'allow' as const }
+    const host: ApprovalItem = {
+      ...approval,
+      tool: 'browser_host',
+      title: 'www.speedtest.cn',
+      detail: 'https://www.speedtest.cn/',
+      choices: [
+        { id: 'allow', decision: 'allow', grants: [] },
+        { id: 'allowForSession', decision: 'allowForSession', grants: [{ ...site, scope: 'run' }] },
+        { id: ALLOW_SITE_ALWAYS, decision: 'allowForSession', grants: [{ ...site, scope: 'user' }] },
+        { id: 'deny', decision: 'deny', grants: [] }
+      ]
+    }
+    expect(approvalOptions(host).map((option) => option.label)).toEqual([
+      '允许一次',
+      '本会话允许',
+      '始终允许这个网站',
+      '拒绝'
+    ])
+    expect(approvalReceipt({ ...host, resolution: 'allowedForSession', chosen: ALLOW_SITE_ALWAYS })).toEqual({
+      tone: 'ok',
+      label: '已允许 · 始终允许这个网站'
+    })
   })
 
   it('falls back to protocol decisions when the agent offers no choices', () => {

@@ -32,7 +32,7 @@ const viewportProperty = {
     type: 'object',
     properties: { width: { type: 'integer' }, height: { type: 'integer' } },
     required: ['width', 'height'],
-    description: '页面尺寸（像素），默认跟随 Antumi 的浏览器面板；要看手机布局时给 390×844 这类值，之后一直保持到再改'
+    description: '页面尺寸（像素），默认跟随 Assay 的浏览器面板；要看手机布局时给 390×844 这类值，之后一直保持到再改'
   }
 }
 
@@ -82,7 +82,7 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: BrowserToolKin
     name: browserToolName('navigate'),
     title: '打开页面',
     description:
-      '在 Antumi 托管的浏览器里打开一个 URL，或在当前标签页里后退、前进、刷新；返回页面的无障碍树快照。' +
+      '在 Assay 托管的浏览器里打开一个 URL，或在当前标签页里后退、前进、刷新；返回页面的无障碍树快照。' +
       '验证功能时不要用它直达目标页或弹窗：直接地址会丢失父级菜单带入的数据、筛选条件和会话状态；' +
       '从项目入口用 browser_snapshot + browser_click 逐级进入。' +
       '本地开发地址（localhost、127.0.0.1、*.localhost、*.test）直接打开；第一次访问其他站点时会在对话里请用户确认，' +
@@ -292,7 +292,7 @@ export const BROWSER_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: BrowserToolKin
   },
   {
     kind: 'downloads', name: browserToolName('downloads'), title: '查看下载文件',
-    description: '列出这个会话在 Antumi 浏览器中的下载，包含进度、状态和浏览器所在机器的保存路径。tabId 可筛选一个标签页；下载结束后仍可查看。',
+    description: '列出这个会话在 Assay 浏览器中的下载，包含进度、状态和浏览器所在机器的保存路径。tabId 可筛选一个标签页；下载结束后仍可查看。',
     inputSchema: { type: 'object', properties: { ...tabIdProperty }, additionalProperties: false }, annotations: readOnly
   }
 ]
@@ -333,7 +333,7 @@ function failureText(error: unknown): string {
   if (error instanceof RpcError && error.reason) {
     switch (error.reason) {
       case 'browser-app-closed':
-        return '浏览器在 Antumi 应用里运行，现在应用没有打开。请用户打开 Antumi 应用后再试。'
+        return '浏览器在 Assay 应用里运行，现在应用没有打开。请用户打开 Assay 应用后再试。'
       case 'browser-app-outdated':
         return `${error.message}。`
       case 'browser-tab-not-found':

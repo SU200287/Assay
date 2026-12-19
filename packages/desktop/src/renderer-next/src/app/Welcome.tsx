@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { pickProjectFolder, useCore } from '../core/core'
 import { startNewChat } from './start-new-chat'
+import { openProjectDialog, projectDialogNote } from './project-dialog'
+import {
+  projectDisplayKey,
+  projectDisplayName,
+  projectFolderName,
+  useProjectDisplay
+} from '../core/project-display'
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
 import { AgentMark } from '../ui/AgentMark'
@@ -8,10 +15,6 @@ import { OnboardingChecklist } from './OnboardingChecklist'
 import { openSettingsAt } from './settings-deeplink'
 import { useOnboardingState } from './onboarding-store'
 import './welcome.css'
-
-function nameOf(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-}
 
 export function Welcome() {
   const status = useCore((state) => state.status)
@@ -22,6 +25,8 @@ export function Welcome() {
   const openChat = useShell((state) => state.openChat)
   const notify = useShell((state) => state.notify)
   const onboardingActive = useOnboardingState().status === 'active'
+  const projectNames = useProjectDisplay((state) => state.names)
+  const projectDisplay = (path: string) => projectNames[projectDisplayKey(path)] ?? projectFolderName(path)
   const [picking, setPicking] = useState(false)
 
   const running = conversations.filter((conversation) => conversation.starting || conversation.chat?.turn === 'running').length
@@ -58,10 +63,13 @@ export function Welcome() {
     try {
       const path = await pickProjectFolder()
       if (!path) return
-      rememberProject(path)
-      await startNewChat(path)
+      const result = await openProjectDialog({ path, allowStartChat: true, allowBranchSelection: true })
+      if (!result) return
+      rememberProject(result.path)
+      if (result.startChat) await startNewChat(result.path, { branch: result.branch })
+      notify(`${result.existing ? '已更新项目' : '已添加项目'}：${projectDisplayName(result.path)}${projectDialogNote(result)}`)
     } catch (error) {
-      notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
+      notify(`添加项目或新建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setPicking(false)
     }
@@ -121,7 +129,7 @@ export function Welcome() {
                       <Icon name="folder" size={14} />
                     </span>
                     <span className="welcome-project-text">
-                      <strong>{nameOf(path)}</strong>
+                      <strong>{projectDisplay(path)}</strong>
                       <small>{path}</small>
                     </span>
                     <Icon name="chevron" size={12} className="welcome-project-go" />
@@ -163,7 +171,7 @@ export function Welcome() {
                     <span className="welcome-recent-text">
                       <strong>{conversation.title}</strong>
                       <small>
-                        {nameOf(conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath)} · {chatState(conversation)}
+                        {projectDisplay(conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath)} · {chatState(conversation)}
                       </small>
                     </span>
                     <Icon name="chevron" size={11} className="welcome-project-go" />

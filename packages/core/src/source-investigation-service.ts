@@ -751,7 +751,7 @@ export class SourceInvestigationService {
       catch (error) { throw new Rejection('agent-exited', `Agent 没能重新启动，请稍后再点继续：${error instanceof Error ? error.message : String(error)}`) }
       finally { this.resuming.delete(run.id) }
     }
-    if (this.stopped) throw new Rejection('core-stopping', 'Antumi 正在退出')
+    if (this.stopped) throw new Rejection('core-stopping', 'Assay 正在退出')
     const facts = await this.deps.checks?.facts(run, `analysis:${run.id}`) ?? null
     if (this.stopped) return
     const current = this.require(run.id)

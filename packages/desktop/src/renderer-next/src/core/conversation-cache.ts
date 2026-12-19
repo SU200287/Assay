@@ -21,7 +21,8 @@ const STORE = 'conversations'
 const MAX_JSON_LENGTH = 4 * 1024 * 1024
 const MAX_ENTRIES = 20
 const MAX_AGE_MS = 30 * 24 * 60 * 60_000
-const PREFETCH_LIMIT = 10
+// 内存里只留最近停留过的少量快照：每份最多 4 MiB，留太多会明显抬高渲染进程常驻内存。
+const PREFETCH_LIMIT = 3
 
 let opening: Promise<IDBDatabase | null> | null = null
 const prefetched = new Map<string, CachedConversation>()

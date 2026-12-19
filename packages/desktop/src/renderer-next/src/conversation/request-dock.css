@@ -30,7 +30,7 @@
   color: var(--text-2);
   padding: 3px 8px;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -51,7 +51,7 @@
   padding-left: 6px;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -87,7 +87,7 @@
   border-radius: 3px;
   background: var(--warn-bg);
   color: var(--warn);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
@@ -98,7 +98,7 @@
 
 .request-card-tool {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .request-card-spacer {
@@ -109,14 +109,14 @@
 .request-card-count {
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .request-card-question,
 .request-card-title {
   margin: 0;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 500;
   line-height: 1.6;
   overflow-wrap: anywhere;
@@ -125,7 +125,7 @@
 .request-card-note {
   margin: 0;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -139,14 +139,14 @@
   padding: 7px 9px;
   color: var(--text-2);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
   white-space: pre-wrap;
 }
 
 .request-card-hint {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -163,7 +163,7 @@
   background: var(--fill);
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--fs-caption);
   line-height: 1;
 }
 
@@ -195,7 +195,7 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-small);
   text-align: left;
   cursor: pointer;
   outline: none;
@@ -231,7 +231,7 @@
   border-radius: 4px;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .request-option-text {
@@ -249,14 +249,14 @@
 
 .request-option-text small {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
 .request-recommended {
   margin-left: 6px;
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
@@ -283,7 +283,7 @@
   color: var(--text);
   padding: 6px 8px;
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   outline: none;
 }
 
@@ -334,7 +334,7 @@
   color: var(--text-3);
   padding: 2px 6px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -356,7 +356,7 @@
 
 .request-plan-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.5;
@@ -366,7 +366,7 @@
   margin: 0;
   padding-left: 18px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.7;
 }
 
@@ -380,7 +380,7 @@
   cursor: pointer;
   padding: 6px 9px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .request-plan-body {
@@ -397,7 +397,7 @@
   white-space: pre-wrap;
   color: var(--text-2);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
 }
 
@@ -420,7 +420,7 @@
   flex: none;
   margin-left: auto;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 /* 处理回执：默认占一行，展开后逐题核对选项和自填答案。 */
@@ -452,7 +452,7 @@
   flex: none;
   margin-left: auto;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .request-receipt-rows {
@@ -472,7 +472,7 @@
 
 .request-receipt-question {
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   line-height: 1.55;
 }
 
@@ -482,7 +482,7 @@
   border-radius: 3px;
   background: var(--fill-2);
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .request-receipt-answers {
@@ -500,7 +500,7 @@
   background: var(--ok-bg);
   color: var(--text);
   padding: 2px 7px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -511,12 +511,12 @@
 
 .request-receipt-typed {
   color: var(--text-3);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .request-receipt-none {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .request-plan-receipt {
@@ -532,7 +532,7 @@
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
   cursor: pointer;
 }
@@ -593,13 +593,13 @@
 
 .request-context-kind {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
 }
 
 .request-context-heading h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-body);
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.45;
@@ -634,7 +634,7 @@
   margin: 0;
   overflow: auto;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.55;
   overflow-wrap: anywhere;
 }

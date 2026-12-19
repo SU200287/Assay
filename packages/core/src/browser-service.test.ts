@@ -307,7 +307,7 @@ describe('BrowserService', () => {
     await expect(service.snapshot(CONV_A, opened.tab.id)).rejects.toMatchObject({ reason: 'browser-tab-not-found' })
     // The app is gone: its file with it, and nothing answers until it is back.
     rmSync(hostFile)
-    await expect(service.status()).resolves.toMatchObject({ state: 'app-closed', running: false, message: expect.stringContaining('Antumi 应用') })
+    await expect(service.status()).resolves.toMatchObject({ state: 'app-closed', running: false, message: expect.stringContaining('Assay 应用') })
     await expect(service.open(CONV_A)).rejects.toMatchObject({ reason: 'browser-app-closed' })
     host = fakeBrowserHost()
     await writePrivateJson(hostFile, host.endpoint(2))

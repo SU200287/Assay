@@ -60,7 +60,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--danger) 8%, transparent);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .chat-open-error span {

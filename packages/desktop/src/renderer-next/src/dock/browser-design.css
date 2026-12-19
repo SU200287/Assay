@@ -10,7 +10,7 @@
 
 .browser-actions .btn {
   padding: 3px 8px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -36,7 +36,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   background: var(--surface);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   color: var(--text-2);
 }
 
@@ -85,7 +85,7 @@
   border-radius: var(--radius-xs);
   color: var(--text-2);
   background: var(--surface);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .browser-ownership[data-owner='agent'] {
@@ -138,7 +138,7 @@
   background: transparent;
   color: var(--text-3);
   padding: 3px 7px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -171,7 +171,7 @@
   align-items: baseline;
   justify-content: space-between;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -196,7 +196,7 @@
   padding: 2px 3px;
   border-radius: var(--radius-xs);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   color: var(--text-2);
 }
 
@@ -241,7 +241,7 @@
   background: var(--accent-bg);
   color: var(--accent);
   padding: 0 5px;
-  font-size: 9px;
+  font-size: var(--fs-caption);
   line-height: 15px;
 }
 
@@ -261,7 +261,7 @@
   max-height: 150px;
   overflow: auto;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
@@ -286,7 +286,7 @@
   margin: 0;
   padding: 3px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .browser-net-error {
@@ -295,7 +295,7 @@
   background: var(--danger-bg);
   color: var(--danger);
   padding: 4px 6px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   overflow-wrap: anywhere;
 }
 
@@ -306,7 +306,7 @@
 }
 
 .browser-net-form .real-input {
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .browser-net-form textarea.real-input {
@@ -369,7 +369,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   color: var(--text);
 }
 
@@ -380,7 +380,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 /* Address and tab strip: the user's tabs, the Agent's tabs and their owner are all visible. */
@@ -441,7 +441,7 @@
   background: var(--fill);
   color: var(--text-3);
   padding: 0 5px;
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .browser-tab-close {
@@ -484,7 +484,7 @@
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1;
   cursor: pointer;
 }
@@ -506,7 +506,7 @@
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--fs-body);
   line-height: 1;
   cursor: pointer;
 }
@@ -550,8 +550,8 @@
   white-space: nowrap;
 }
 
-.browser-suggestion-title { font-size: 11px; }
-.browser-suggestion-url { color: var(--text-3); font-size: 9.5px; }
+.browser-suggestion-title { font-size: var(--fs-caption); }
+.browser-suggestion-url { color: var(--text-3); font-size: var(--fs-caption); }
 
 .browser-aux-toggle[aria-pressed='true'] {
   border-color: var(--accent);
@@ -569,7 +569,7 @@
   background: var(--surface);
   color: var(--text-2);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .browser-drawer {
@@ -594,14 +594,14 @@
 .browser-drawer-head strong {
   flex: 1;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
 .browser-drawer-empty {
   margin: 0;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -623,7 +623,7 @@
   justify-content: space-between;
   gap: 6px;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .browser-download-list,
@@ -659,7 +659,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -690,7 +690,7 @@
 .browser-history-time {
   overflow: hidden;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -714,7 +714,7 @@
   background: var(--surface);
   color: var(--text-2);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .browser-history-agents {
@@ -722,7 +722,7 @@
   align-items: center;
   gap: 4px;
   color: var(--text-2);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .browser-history-agents input { accent-color: var(--accent); }

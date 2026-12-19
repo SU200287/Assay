@@ -32,7 +32,7 @@ export function videoToolsOverCore(withCore: <T>(work: (rpc: RpcConnection) => P
     if (starting && (!a.model || !a.prompt)) return text('要拍视频，model 和 prompt 都要给；只想看有哪些模型，什么都不给。', true)
     try {
       return await withCore(async (rpc): Promise<McpResult> => {
-        if (!rpc.features.includes('workbuddy-video')) return text('这个版本的 Antumi 不支持用 WorkBuddy 拍视频。', true)
+        if (!rpc.features.includes('workbuddy-video')) return text('这个版本的 Assay 不支持用 WorkBuddy 拍视频。', true)
         if (a.task) {
           const followed = await rpc.call('workbuddy.followVideo', { conversationId, task: a.task })
           switch (followed.state) {

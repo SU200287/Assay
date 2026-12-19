@@ -81,7 +81,7 @@ export class IlinkApi {
         if (command.pin) url.searchParams.set('verify_code', command.pin)
         return { type: 'scan', value: Scan.parse(await this.json(url, 37_000)) }
       }
-      const base_info = { channel_version: `${COMPATIBILITY_VERSION}/antumi`, bot_agent: 'Antumi' }
+      const base_info = { channel_version: `${COMPATIBILITY_VERSION}/antumi`, bot_agent: 'Assay' }
       const { origin, token, owner } = command.account
       if (command.type === 'poll') {
         const url = new URL('/ilink/bot/getupdates', officialIlinkOrigin(origin))

@@ -674,7 +674,7 @@ describe('ConversationService', () => {
     expect(store.get(parent.id)).not.toBeNull()
   })
 
-  it('keeps helpers out of lists and search, but includes them in git and capacity accounting', async () => {
+  it('keeps helpers out of lists and search, but includes them in listAll', async () => {
     const parent = await service.create('claude', [root], false, { deferStart: true })
     const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
     store.startStage(parent.id, 'claude', null, 0)
@@ -684,10 +684,6 @@ describe('ConversationService', () => {
     expect(service.list(true, true).map((conversation) => conversation.id)).toEqual([parent.id])
     expect(service.listAll().map((conversation) => conversation.id)).toContain(helper.id)
     expect(service.search('needle')).toEqual([{ conversationId: parent.id, snippet: 'needle in main' }])
-    service.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
-    await service.continue(helper.id)
-    expect(service.capacityAvailable('claude')).toBe(false)
-    await expect(service.continue(parent.id)).rejects.toMatchObject({ reason: 'agent-capacity' })
   })
 
   it.each(['delete', 'archive'] as const)('removes the helper when its parent is %s, leaving project files', async (action) => {
@@ -1289,7 +1285,7 @@ describe('ConversationService', () => {
     const remote = path.join(root, 'origin.git')
     execFileSync('git', ['init', '--bare', '-q', remote])
     execFileSync('git', ['init', '-q', '-b', 'main', repo])
-    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Antumi Test'])
+    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Assay Test'])
     execFileSync('git', ['-C', repo, 'config', 'user.email', 'antumi@example.com'])
     execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', remote])
     writeFileSync(path.join(repo, 'note.txt'), 'hello\n')
@@ -1598,35 +1594,27 @@ describe('ConversationService', () => {
     expect(daemon.spawns[1]?.args).toEqual(expect.arrayContaining(['--resume', providerId]))
   })
 
-  it('limits live agents by machine and provider, then admits a new one after a process exits', async () => {
-    let released = 0
-    service.setCapacity({ maxConcurrentAgents: 2, agentConcurrency: { claude: 1, codex: 2 } }, () => { released++ })
-    const claude = await service.create('claude', [])
+  it('starts agents without a concurrency limit even when capacity settings are small', async () => {
+    service.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 0, codex: 0 } }, () => {})
+    const first = await service.create('claude', [])
+    const second = await service.create('claude', [])
     const codex = await codexOpens(service.create('codex', []))
-    expect(service.capacityAvailable('claude')).toBe(false)
-    expect(service.capacityAvailable('codex')).toBe(false)
-    await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
-    await expect(service.create('codex', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
-    expect(daemon.spawns).toHaveLength(2)
-
-    daemon.exit(claude.sessionId!, 0)
-    expect(released).toBeGreaterThan(0)
+    const third = await service.create('claude', [])
     expect(service.capacityAvailable('claude')).toBe(true)
     expect(service.capacityAvailable('codex')).toBe(true)
-    await codexOpens(service.create('codex', []), 'thread-2')
-    expect(daemon.spawns).toHaveLength(3)
+    expect(daemon.spawns).toHaveLength(4)
     expect(service.get(codex.id).sessionId).toBe(codex.sessionId)
+    expect(new Set([first.id, second.id, codex.id, third.id]).size).toBe(4)
   })
 
-  it('counts persisted live sessions while core reconnects to the daemon', async () => {
+  it('starts another agent alongside persisted live sessions after reconnecting', async () => {
     const first = await service.create('claude', [])
     const recovered = serve()
-    recovered.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
-    expect(recovered.capacityAvailable('claude')).toBe(false)
     await recovered.reconcile((await daemon.request('list', {})).sessions)
-    expect(recovered.capacityAvailable('claude')).toBe(false)
-    daemon.exit(first.sessionId!, 0)
     expect(recovered.capacityAvailable('claude')).toBe(true)
+    const second = await recovered.create('claude', [])
+    expect(second.id).not.toBe(first.id)
+    expect(daemon.spawns).toHaveLength(2)
   })
 
   it('uses the first of multiple projects as cwd and grants every extra directory to both agents', async () => {
@@ -1740,6 +1728,18 @@ describe('ConversationService', () => {
     expect(opened.id).toBe(created.id)
     expect(daemon.spawns[0]?.cwd).toBe(realpathSync(app))
     expect(store.workspacePreparation(created.id)).toBeNull()
+  })
+
+  it('refuses to start in a workspace folder that is gone, saying which, instead of a bare exit', async () => {
+    const created = await service.create('claude', [], false, { deferStart: true })
+    rmSync(created.workspacePath, { recursive: true, force: true })
+    await expect(service.continue(created.id)).rejects.toMatchObject({
+      reason: 'invalid-workspace',
+      message: `工作目录不存在：${created.workspacePath}`
+    })
+    expect(daemon.spawns).toHaveLength(0)
+    expect(service.stages(created.id)).toEqual([])
+    expect(service.get(created.id).starting).toBe(false)
   })
 
   it('opens before worktree preparation, persists the plan and can skip untrusted setup once', async () => {
@@ -1953,6 +1953,8 @@ describe('ConversationService', () => {
       store.addCleanedWorktree(created.id, { dir, repo: from, branch, head: git(dir, 'rev-parse', 'HEAD') })
       git(from, 'worktree', 'remove', dir)
     }
+    // 清理中断可能留下空目录：它不算已恢复的工作树。
+    mkdirSync(appDir!)
     // Another checkout took lib's branch meanwhile, so lib comes back at its commit instead.
     git(lib, 'switch', '-q', branch)
 
@@ -1961,6 +1963,32 @@ describe('ConversationService', () => {
     expect(git(libDir!, 'branch', '--show-current')).toBe('')
     expect(git(libDir!, 'rev-parse', 'HEAD')).toBe(git(lib, 'rev-parse', 'HEAD'))
     expect(store.cleanedWorktrees(created.id)).toEqual([])
+  })
+
+  it('repairs a conversation left on an empty worktree folder at startup', async () => {
+    const app = path.join(root, 'app')
+    const git = (...args: string[]) => execFileSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    git('commit', '-q', '--allow-empty', '-m', 'init')
+
+    // 分支仍在：原位恢复工作树。
+    const keptBranch = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    rmSync(keptBranch.workspacePath, { recursive: true, force: true })
+    mkdirSync(keptBranch.workspacePath)
+    await service.repairBrokenWorktrees()
+    expect(service.get(keptBranch.id).workspacePath).toBe(keptBranch.workspacePath)
+    expect(existsSync(path.join(keptBranch.workspacePath, '.git'))).toBe(true)
+
+    // 分支已删：回到项目主目录，避免停在空目录。
+    const lostBranch = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    git('worktree', 'remove', lostBranch.workspacePath)
+    git('branch', '-D', `antumi/${lostBranch.id.slice(0, 8)}`)
+    mkdirSync(lostBranch.workspacePath)
+    await service.repairBrokenWorktrees()
+    expect(service.get(lostBranch.id)).toMatchObject({
+      workspacePath: realpathSync(app),
+      projectPaths: [realpathSync(app)]
+    })
   })
 
   it('starts on the branch picked: a worktree from it, or the project switched to it', async () => {
@@ -2219,7 +2247,7 @@ describe('ConversationService', () => {
     expect(service.get(own.id).taskId).toBe(owner.id)
   })
 
-  it('deletes a conversation with its agent and files, but keeps the workspace Antumi made for it', async () => {
+  it('deletes a conversation with its agent and files, but keeps the workspace Assay made for it', async () => {
     const created = await service.create('claude', [])
     await service.send(created.id, 'Hello')
     await settle()
@@ -2332,11 +2360,11 @@ describe('ConversationService', () => {
     await service.stop(created.id)
     const handed = await service.handoff(created.id, 'claude', 'watch the tests', false)
     const [first] = daemon.written(handed.sessionId!).filter((frame) => JSON.stringify(frame).includes('"type":"user"'))
-    expect(JSON.stringify(first)).toContain('请先阅读 Antumi 移交文件')
+    expect(JSON.stringify(first)).toContain('请先阅读 Assay 移交文件')
     expect(JSON.stringify(first)).toContain('watch the tests')
     await settle()
     expect(service.messages(created.id).filter((message) => message.role === 'user').map((message) => message.text)).toEqual(['watch the tests'])
-    expect(service.get(created.id).title).not.toContain('Antumi')
+    expect(service.get(created.id).title).not.toContain('Assay')
   })
 
   it.each(['Look at these screenshots', ''])('attaches images to the first handoff message with note %j', async (note) => {
@@ -2346,7 +2374,7 @@ describe('ConversationService', () => {
     const handed = await service.handoff(created.id, 'claude', note, true, undefined, { images: [first.id, second.id, first.id] })
     await settle()
     expect(daemon.written(handed.sessionId!).at(-1)).toMatchObject({ message: { content: [
-      { type: 'image' }, { type: 'image' }, { type: 'text', text: expect.stringContaining('请先阅读 Antumi 移交文件') }
+      { type: 'image' }, { type: 'image' }, { type: 'text', text: expect.stringContaining('请先阅读 Assay 移交文件') }
     ] } })
     const users = service.chatPage(handed.id).items.filter((item) => item.kind === 'user')
     expect(users).toHaveLength(1)
@@ -2564,14 +2592,17 @@ describe('ConversationService', () => {
     expect(conversation?.sessionId).toBeNull()
   })
 
-  it('remembers a switched option for the next start, and bypass only when allowed', async () => {
+  it('remembers a switched option for the next start, and grants bypass when picked explicitly', async () => {
     const created = await service.create('claude', [])
     await service.setOption(created.id, 'permissionMode', 'plan')
     expect(daemon.written(created.sessionId!).at(-1)).toMatchObject({ request: { subtype: 'set_permission_mode', mode: 'plan' } })
-    await expect(service.setOption(created.id, 'permissionMode', 'bypass')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    // 用户明确选择全部放行后，会话获得 bypass 授权并重启到带该权限的阶段。
+    await service.setOption(created.id, 'permissionMode', 'bypass')
+    expect(service.allowsBypass(created.id)).toBe(true)
+    expect(service.get(created.id).chatOptions?.permissionMode).toBe('bypass')
     await service.stop(created.id)
     await service.continue(created.id, true)
-    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'plan', '--allow-dangerously-skip-permissions']))
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions']))
   })
 
   it('remembers the mode the stage was left in, as approving a plan leaves it', async () => {
@@ -3210,14 +3241,22 @@ describe('ConversationService', () => {
       await handshake(p6, 'session/new')
       const withAcct = await creatingWithAcct
       expect(service.stageChatItems(withAcct.id, service.stages(withAcct.id).at(-1)!.id).findLast((item) => item.kind === 'state')?.permissionModes).toEqual(['ask', 'acceptEdits', 'auto', 'plan'])
-      await expect(service.setOption(withAcct.id, 'permissionMode', 'bypass')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      // 用户明确选全部放行：放开授权并在同一 backend/account/model/effort 上重启。
+      const p7 = `pipe-${daemon.spawns.length + 1}`
+      const granting = service.setOption(withAcct.id, 'permissionMode', 'bypass')
+      await handshake(p7, 'session/resume')
+      await granting
+      expect(service.allowsBypass(withAcct.id)).toBe(true)
+      expect(service.get(withAcct.id).chatOptions?.permissionMode).toBe('bypass')
+      expect(daemon.spawns.at(-1)?.args).toContain('--dangerously-skip-permissions')
+      expect(service.stages(withAcct.id).at(-1)).toMatchObject({ backend: 'agy-cli', account: 'acct-a' })
       const switchingModel = service.setOption(withAcct.id, 'model', 'gemini-3.8-flash')
-      await vi.waitFor(() => expect(daemon.written(p6)).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'session/set_config_option', params: expect.objectContaining({ configId: 'model', value: 'gemini-3.8-flash' }) })])))
-      const reqId = daemon.written(p6).flatMap((frame) => {
+      await vi.waitFor(() => expect(daemon.written(p7)).toEqual(expect.arrayContaining([expect.objectContaining({ method: 'session/set_config_option', params: expect.objectContaining({ configId: 'model', value: 'gemini-3.8-flash' }) })])))
+      const reqId = daemon.written(p7).flatMap((frame) => {
         if (typeof frame !== 'object' || frame === null || !('method' in frame) || frame.method !== 'session/set_config_option' || !('id' in frame)) return []
         return [frame.id]
       }).at(-1)
-      daemon.emit(p6, { id: reqId, result: opened('gemini-3.8-flash', 'low') })
+      daemon.emit(p7, { id: reqId, result: opened('gemini-3.8-flash', 'low') })
       await switchingModel
       expect(store.chatOptions(withAcct.id).antigravity).toEqual({ account: 'acct-a', model: 'gemini-3.8-flash', effort: 'low' })
       await service.stop(withAcct.id)
@@ -3642,7 +3681,7 @@ describe('ConversationService', () => {
     expect(args).not.toContain('--resume')
     expect(args).toEqual(expect.arrayContaining(['--allowedTools', expect.stringContaining('handoffs')]))
     const sessionId = service.get(moved.id).sessionId!
-    expect(JSON.stringify(daemon.written(sessionId))).toContain('请先阅读 Antumi 移交文件')
+    expect(JSON.stringify(daemon.written(sessionId))).toContain('请先阅读 Assay 移交文件')
     expect(service.stages(moved.id).map((each) => each.planOnly)).toEqual([true, false])
   })
 
@@ -3673,7 +3712,7 @@ describe('ConversationService', () => {
     expect(regrouped.projectPaths).toEqual([realpathSync(root), realpathSync(web)])
     expect(daemon.spawns).toHaveLength(2)
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--resume', sessionArg(first), '--add-dir', realpathSync(web)]))
-    expect(JSON.stringify(daemon.written(service.get(started.id).sessionId!))).not.toContain('请先阅读 Antumi 移交文件')
+    expect(JSON.stringify(daemon.written(service.get(started.id).sessionId!))).not.toContain('请先阅读 Assay 移交文件')
   })
 
   it('restarts an idle chat agent on its session to give it the additional projects, the primary kept', async () => {

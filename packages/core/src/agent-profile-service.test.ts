@@ -703,7 +703,9 @@ describe('reusable agent roles and delegated work', () => {
 
   it('returns the caller slot through the delivery coordinator before starting a queued member', async () => {
     await chats.send(parentId, 'Get a review')
-    chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 1 } }, () => { profiles.tick(); delivery?.tick() })
+    // 模拟并发已满：调用者自己占着唯一位置，成员等它的回合结束。
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockImplementation((_agent, conversationId) =>
+      Boolean(conversationId) || chats.get(parentId).sessionId === null)
     const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
     // The caller's own slot is the one it waits on, so it waits on the caller's turn, not on a slot.
     await waitFor(() => store.call(call.id).waiting === 'parent')
@@ -713,6 +715,7 @@ describe('reusable agent roles and delegated work', () => {
     await waitFor(() => chats.get(parentId).sessionId === null)
     await waitFor(() => store.call(call.id).state === 'running')
     expect(store.call(call.id).waiting).toBeNull()
+    capacity.mockRestore()
   })
 
   it('finishes a member that leaves a command running, stopping it and saying so', async () => {
@@ -744,10 +747,11 @@ describe('reusable agent roles and delegated work', () => {
   it('says a member waits for a free slot', async () => {
     const other = await chats.create('claude', chats.get(parentId).projectPaths, false, { permissionMode: 'ask' })
     await chats.send(other.id, 'Busy elsewhere')
-    chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 1 } }, () => { profiles.tick(); delivery?.tick() })
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockReturnValue(false)
     const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
     await waitFor(() => store.call(call.id).waiting === 'capacity')
     expect(store.call(call.id).state).toBe('queued')
+    capacity.mockRestore()
   })
 
   it('shows a member back at work as soon as its request is answered', async () => {

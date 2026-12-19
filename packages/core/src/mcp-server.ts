@@ -434,7 +434,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) {
-      throw new Error('Antumi core 没有运行')
+      throw new Error('Assay core 没有运行')
     }
     const rpc = await connectRpc(coreUrl(endpoint))
     try {

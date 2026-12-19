@@ -14,7 +14,7 @@ type TurnItem = Extract<ChatItem, { kind: 'turn' }>
 
 export type TurnFileChange = {
   path: string
-  // 相对所属仓库根的展示路径，统一用 / 分隔；文件在仓库外时退回原路径。
+  // 相对打开的项目文件夹或工作区根的展示路径，统一用 / 分隔；文件在所有文件夹之外时退回完整路径。
   // 行内只放相对路径，否则 Windows 盘符前缀会把文件名挤出可视区域。
   displayPath: string
   // core 接受的仓库路径：任务取用户选择的 repo.path，自由会话取项目目录。
@@ -70,18 +70,41 @@ export function taskRepoForFile(filePath: string, repos: readonly TaskRepo[]): s
   return matchTaskRepo(filePath, repos)?.project ?? null
 }
 
-// 展示路径统一成正斜杠，只剥掉匹配仓库根的前缀；比较时忽略盘符大小写，切片仍保留原大小写。
-// 绝对路径落在仓库外时保留完整路径，由行内省略号处理（至少文件名还能单独显示）。
-function displayPathFor(filePath: string, root: string | null): string {
+// 展示路径统一成正斜杠，剥掉匹配的打开文件夹/工作区根前缀；多个嵌套根取最长匹配。
+// 比较时忽略盘符大小写，切片仍保留原大小写；绝对路径落在所有打开文件夹之外时保留完整路径，
+// 由行内省略号处理（至少文件名还能单独显示）。
+function displayPathFor(filePath: string, roots: readonly (string | null | undefined)[]): string {
   const normalized = filePath.replace(/\\/g, '/')
   const isAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\|[\\/])/.test(filePath)
-  if (!root || !isAbsolute) return normalized
-  const comparableRoot = comparablePath(root)
+  if (!isAbsolute) return normalized
   const comparableFile = comparablePath(normalized)
-  if (comparableFile === comparableRoot) return ''
-  return comparableFile.startsWith(`${comparableRoot}/`)
-    ? normalized.slice(comparableRoot.length + 1)
-    : normalized
+  let matched: string | null = null
+  for (const root of roots) {
+    if (!root) continue
+    const parent = comparablePath(root)
+    if (comparableFile !== parent && !comparableFile.startsWith(`${parent}/`)) continue
+    if (!matched || parent.length > matched.length) matched = parent
+  }
+  if (!matched) return normalized
+  return comparableFile === matched ? '' : normalized.slice(matched.length + 1)
+}
+
+// 交付卡展示路径可剥的根：打开的项目文件夹、工作区，以及任务各仓库与其 worktree。
+function displayRootsFor(
+  projectPath: string,
+  taskRepos: readonly TaskRepo[] | null | undefined,
+  projectFolders: readonly string[] | undefined
+): string[] {
+  const roots = new Set<string>()
+  if (projectPath) roots.add(projectPath)
+  for (const folder of projectFolders ?? []) {
+    if (folder) roots.add(folder)
+  }
+  for (const repo of taskRepos ?? []) {
+    if (repo.path) roots.add(repo.path)
+    if (repo.worktreePath) roots.add(repo.worktreePath)
+  }
+  return [...roots]
 }
 
 function patchCounts(patch: string): { additions: number; deletions: number } {
@@ -124,8 +147,10 @@ export function turnFileChanges(
   items: readonly ChatItem[],
   turn: TurnItem,
   projectPath: string,
-  taskRepos?: readonly TaskRepo[] | null
+  taskRepos?: readonly TaskRepo[] | null,
+  projectFolders?: readonly string[]
 ): TurnFileChange[] {
+  const displayRoots = displayRootsFor(projectPath, taskRepos, projectFolders)
   const routeOf = (path: string): { project: string | null; root: string | null } => {
     if (!taskRepos) return { project: projectPath || null, root: projectPath || null }
     const match = matchTaskRepo(path, taskRepos)
@@ -147,7 +172,7 @@ export function turnFileChanges(
         const route = routeOf(diff.path)
         byPath.set(diff.path, {
           path: diff.path,
-          displayPath: displayPathFor(diff.path, route.root),
+          displayPath: displayPathFor(diff.path, displayRoots),
           project: route.project,
           root: route.root,
           change: diff.change,
@@ -176,8 +201,10 @@ function workspaceFilePath(root: string, filePath: string): string {
 export function workspaceTurnFileChanges(
   change: TurnWorkspaceChange,
   projectPath: string,
-  taskRepos?: readonly TaskRepo[] | null
+  taskRepos?: readonly TaskRepo[] | null,
+  projectFolders?: readonly string[]
 ): TurnFileChange[] {
+  const displayRoots = displayRootsFor(projectPath, taskRepos, projectFolders)
   const files: TurnFileChange[] = []
   for (const file of change.files) {
     if (isTestCodePath(file.path)) continue
@@ -187,7 +214,7 @@ export function workspaceTurnFileChanges(
       const root = match?.root ?? (file.root || null)
       files.push({
         path: absolute,
-        displayPath: displayPathFor(absolute, root),
+        displayPath: displayPathFor(absolute, displayRoots),
         project: match?.project ?? null,
         root,
         change: file.change,
@@ -199,7 +226,7 @@ export function workspaceTurnFileChanges(
     const root = file.root || projectPath || null
     files.push({
       path: absolute,
-      displayPath: root ? displayPathFor(absolute, root) : workspaceFilePath('', file.path),
+      displayPath: displayPathFor(absolute, displayRoots),
       project: root,
       root,
       change: file.change,
@@ -236,10 +263,11 @@ export function turnDelivery(
   items: readonly ChatItem[],
   turn: Extract<ChatItem, { kind: 'turn' }>,
   projectPath: string,
-  taskRepos?: readonly TaskRepo[] | null
+  taskRepos?: readonly TaskRepo[] | null,
+  projectFolders?: readonly string[]
 ): TurnDelivery {
   return {
-    files: turnFileChanges(items, turn, projectPath, taskRepos),
+    files: turnFileChanges(items, turn, projectPath, taskRepos, projectFolders),
     evidence: turnBrowserEvidence(items, turn)
   }
 }

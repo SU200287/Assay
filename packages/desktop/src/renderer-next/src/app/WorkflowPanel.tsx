@@ -17,6 +17,7 @@ import {
 import { useCore } from '../core/core'
 import { confirmAction } from '../ui/confirm'
 import './workflow.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // 工作流面板：可挂载组件，不依赖 App 的路由或状态。它只通过 core 的 workflows.* RPC
 // 读写定义与运行，阶段编辑不触碰 AgentPanel / RealDock 等既有界面。
@@ -618,7 +619,8 @@ export function WorkflowPanel({ conversationId, onClose }: { conversationId: str
                             独立 worktree 需要会话恰好绑定一个已提交的 Git 项目；阶段结果会带上分支和改动统计，供主会话合并。
                           </p>
                         ) : null}
-                        <textarea
+                        <AutoGrowTextarea
+                          maxHeight={320}
                           value={stage.promptTemplate}
                           onChange={(event) => updateStage(index, { promptTemplate: event.target.value })}
                           placeholder={'阶段提示词；可用 {{key}}、{{stage.<阶段 id>}} 引用输入和前序结果'}

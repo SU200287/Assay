@@ -36,7 +36,7 @@ function command(platform: NodeJS.Platform): { file: string; args: string[] } | 
   if (platform === 'linux') {
     return {
       file: 'systemd-inhibit',
-      args: ['--what=sleep:handle-lid-switch', '--why=Antumi agent is working', '--mode=block', 'cat']
+      args: ['--what=sleep:handle-lid-switch', '--why=Assay agent is working', '--mode=block', 'cat']
     }
   }
   if (platform === 'win32') {

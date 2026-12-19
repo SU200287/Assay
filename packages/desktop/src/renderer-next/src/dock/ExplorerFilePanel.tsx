@@ -23,31 +23,17 @@ import {
   forgetFileDraft,
   scheduleFileDraft
 } from './explorer-drafts'
+import { isMarkdownPath, showsCodeViewer } from './code-preview'
 import { useCodeWrap } from '../ui/code-wrap'
 import './explorer.css'
 
-const CODE_LANGUAGE: Record<string, string> = { ts: 'ts', tsx: 'tsx', js: 'js', jsx: 'jsx', json: 'json', css: 'css', html: 'html', py: 'python', cs: 'csharp', sql: 'sql', sh: 'bash', yml: 'yaml', yaml: 'yaml', xml: 'xml', go: 'go', rs: 'rust', java: 'java' }
-
-function codeLanguage(path: string): string | null {
-  return CODE_LANGUAGE[path.split('.').at(-1)?.toLowerCase() ?? ''] ?? null
-}
-
-function fencedCode(text: string, language: string): string {
-  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length))
-  const fence = '`'.repeat(longest + 1)
-  return `${fence}${language}
-${text}
-${fence}`
-}
-
-function isMarkdown(path: string): boolean {
-  return /\.(md|markdown|mdx)$/i.test(path)
-}
-
-// CodeMirror 和语言包比文件树大得多；只在真正点「编辑」时加载，打开右栏不背这块包。
+// 只读预览和编辑共用一块懒加载的 CodeMirror；打开普通文件时仍按需加载，不拖慢文件树。
 const CodeEditor = lazy(() =>
   import('./CodeEditor').then((module) => ({ default: module.CodeEditor }))
 )
+
+// 只读预览里不需要保存/草稿回调，固定引用避免每次渲染都让 CodeEditor 重新比对 props。
+const NOOP = () => {}
 
 // 右栏动态文件页签的内容区：只显示当前文件，占满整个右栏；打开的文件标签在顶部页签栏里关闭。
 export function ExplorerFilePanel({
@@ -67,6 +53,8 @@ export function ExplorerFilePanel({
   const previewRef = useRef<HTMLDivElement>(null)
   const codeEditor = useRef<CodeEditorHandle>(null)
   const [wrap, setWrap] = useCodeWrap()
+  // 只读代码预览默认不换行，宽度不够时横向滚动，和编辑器保持一致。
+  const [previewWrap, setPreviewWrap] = useState(false)
   // 同一帧内连按 Ctrl+S 时 savingPath 还没重渲染，用 ref 挡住重复写入。
   const savingRef = useRef(false)
   // 轮询文件 mtime 时避免上一轮还没结束就开下一轮。
@@ -79,6 +67,10 @@ export function ExplorerFilePanel({
   const editing = active?.editing ?? false
   const binaryKind = active?.binary?.kind ?? null
   const activeText = active?.text ?? ''
+  const markdown = active ? isMarkdownPath(active.path) : false
+  const delimited = active ? delimitedKind(active.path) : null
+  const notebook = active ? /\.ipynb$/i.test(active.path) : false
+  const codeViewer = active ? showsCodeViewer(active) : false
 
   useEffect(() => {
     setError(null)
@@ -102,8 +94,8 @@ export function ExplorerFilePanel({
   )
 
   // 打开文件后定位到请求的行：
-  // - 编辑态：CodeEditor 自己按 line/col 放光标和滚动；
-  // - 预览态：按渲染后的文本节点滚到目标行，Markdown 行号对不上时退回按比例滚动。
+  // - 编辑态/只读代码预览：CodeEditor 自己按 line/col 滚动；
+  // - 其余预览态：按渲染后的文本节点滚到目标行，Markdown 行号对不上时退回按比例滚动。
   const targetLine = active?.targetLine
   const targetCol = active?.targetCol
   useEffect(() => {
@@ -112,7 +104,7 @@ export function ExplorerFilePanel({
       clearTarget(activePath)
       return
     }
-    if (editing) return
+    if (editing || codeViewer) return
     const frame = requestAnimationFrame(() => {
       const host = previewRef.current
       if (!host) return
@@ -122,7 +114,7 @@ export function ExplorerFilePanel({
       clearTarget(activePath)
     })
     return () => cancelAnimationFrame(frame)
-  }, [activePath, activeText, editing, binaryKind, targetLine, targetCol, clearTarget])
+  }, [activePath, activeText, editing, codeViewer, binaryKind, targetLine, targetCol, clearTarget])
 
   // 草稿恢复、磁盘重载等提示展示几秒后自动收起。
   const notice = active?.notice
@@ -413,11 +405,6 @@ export function ExplorerFilePanel({
 
   if (!active) return null
 
-  const markdown = isMarkdown(active.path)
-  const delimited = delimitedKind(active.path)
-  const notebook = /\.ipynb$/i.test(active.path)
-  const language = codeLanguage(active.path)
-
   return (
     <div className="explorer-preview" ref={previewRef}>
       <div className="explorer-preview-head">
@@ -465,6 +452,27 @@ export function ExplorerFilePanel({
               >
                 {active.source ? '预览' : '原文'}
               </button>
+            ) : null}
+            {codeViewer ? (
+              <>
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  title="查找文件内容"
+                  onClick={() => codeEditor.current?.search()}
+                >
+                  查找
+                </button>
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  aria-pressed={previewWrap}
+                  title={previewWrap ? '关闭自动换行' : '自动换行'}
+                  onClick={() => setPreviewWrap((value) => !value)}
+                >
+                  换行
+                </button>
+              </>
             ) : null}
             <button
               type="button"
@@ -602,12 +610,35 @@ export function ExplorerFilePanel({
           onScroll={saveScroll}
         />
       ) : markdown && !active.source ? (
-        <div key={active.path} data-scroll className="explorer-markdown markdown" onScroll={saveScroll}>
-          <Markdown text={active.text} />
+        <div key={active.path} data-scroll data-doc className="explorer-markdown markdown" onScroll={saveScroll}>
+          <Markdown text={active.text} filePath={active.path} />
         </div>
-      ) : language && active.text.length < 400_000 ? (
-        <div key={active.path} data-scroll className="explorer-markdown markdown" onScroll={saveScroll}>
-          <Markdown text={fencedCode(active.text, language)} />
+      ) : codeViewer ? (
+        <div
+          key={`${active.path}:${active.resetToken ?? 0}`}
+          className="explorer-editor-host explorer-code-preview"
+        >
+          <Suspense fallback={<div className="explorer-editor-loading">正在加载预览…</div>}>
+            <CodeEditor
+              ref={codeEditor}
+              readOnly
+              path={active.path}
+              text={active.text}
+              wrap={previewWrap}
+              line={active.targetLine ?? null}
+              col={active.targetCol ?? null}
+              scrollTop={active.scrollTop}
+              scrollLeft={active.scrollLeft}
+              onChange={NOOP}
+              onSave={NOOP}
+              onLineRevealed={() => clearTarget(active.path)}
+              onScroll={(scrollTop, scrollLeft) =>
+                updateExplorerTabs(conversationId, (state) =>
+                  patchedFile(state, active.path, { scrollTop, scrollLeft })
+                )
+              }
+            />
+          </Suspense>
         </div>
       ) : (
         <pre key={active.path} data-scroll onScroll={saveScroll}>{active.text}</pre>

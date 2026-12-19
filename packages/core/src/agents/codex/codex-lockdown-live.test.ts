@@ -225,7 +225,7 @@ describe.skipIf(!live)('Codex channel isolation with the real CLI', () => {
 
     const results = toolOutputs(requests).join('\n')
     expect(results, results).toContain('export const answer = 42')
-    expect(results).toContain('已在 Antumi 里建好任务')
+    expect(results).toContain('已在 Assay 里建好任务')
     expect(results).toContain('Fix answer')
     const snapshot = JSON.stringify(requests)
     expect(snapshot).not.toContain('requires approval')

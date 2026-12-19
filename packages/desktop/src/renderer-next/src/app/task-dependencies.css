@@ -17,7 +17,7 @@
   border: 0;
   background: transparent;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   padding: 0;
 }
 
@@ -63,14 +63,14 @@
   min-width: 0;
 }
 
-.deps-head-text strong { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.deps-head-text strong { font-size: var(--fs-body-sm); font-weight: 600; white-space: nowrap; }
 
 .deps-task-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .deps-body {
@@ -89,7 +89,7 @@
   gap: 6px;
   margin: 0;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -99,11 +99,11 @@
 .deps-note {
   margin: 0;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
-.deps-error { margin: 0; color: var(--danger); font-size: 10.5px; }
+.deps-error { margin: 0; color: var(--danger); font-size: var(--fs-caption); }
 
 .deps-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 
@@ -123,17 +123,17 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
-.deps-chip-status { color: var(--text-3); font-size: 9.5px; white-space: nowrap; }
+.deps-chip-status { color: var(--text-3); font-size: var(--fs-caption); white-space: nowrap; }
 
 .deps-chip-remove {
   border: 0;
   background: transparent;
   color: var(--text-3);
   padding: 0 2px;
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1;
 }
 
@@ -143,11 +143,11 @@
 .deps-chain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 
 .deps-chain-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.deps-chain-arrow { color: var(--text-3); font-size: 10px; }
-.deps-chain-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
-.deps-chain-status { margin-left: auto; color: var(--text-3); font-size: 9.5px; white-space: nowrap; }
+.deps-chain-arrow { color: var(--text-3); font-size: var(--fs-caption); }
+.deps-chain-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); }
+.deps-chain-status { margin-left: auto; color: var(--text-3); font-size: var(--fs-caption); white-space: nowrap; }
 
-.deps-search { font-size: 10.5px; padding: 4px 7px; }
+.deps-search { font-size: var(--fs-caption); padding: 4px 7px; }
 
 .deps-candidates {
   list-style: none;
@@ -181,10 +181,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
-.deps-candidate-meta { margin-left: auto; color: var(--text-3); font-size: 9.5px; white-space: nowrap; }
+.deps-candidate-meta { margin-left: auto; color: var(--text-3); font-size: var(--fs-caption); white-space: nowrap; }
 
 /* 依赖面板里的状态点不再沿用任务行的上边距。 */
 .deps-candidate .state-dot,

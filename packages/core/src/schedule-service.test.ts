@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Task, type AgentKind, type AgentUsage, type ChatItem, type Routine, type ScheduledRun, type ScheduleTaskBlocker, type UnattendedMode } from '@antumi/protocol'
 import { CONTINUE_TEXT, SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './agent-prompt'
 import { AttachmentStore } from './attachment-store'
@@ -418,18 +418,19 @@ describe('ScheduleService', () => {
   })
 
   it('keeps a capacity-blocked run queued without using retry attempts and starts when a slot opens', async () => {
-    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
-    const live = await conversations.create('claude', [])
+    let available = false
+    const capacity = vi.spyOn(conversations, 'capacityAvailable').mockImplementation(() => available)
     task = pendingTask()
     const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'waiting', attempts: 0 })
     expect(starts).toHaveLength(0)
 
-    daemon.exit(live.sessionId!, 0)
+    available = true
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 })
     expect(starts).toHaveLength(1)
+    capacity.mockRestore()
   })
 
   it('does not exhaust retries if capacity becomes full between admission and launch', async () => {

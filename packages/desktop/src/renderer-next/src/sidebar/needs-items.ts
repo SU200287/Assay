@@ -68,12 +68,16 @@ const CATEGORY_ORDER: Record<NeedsCategory, number> = { wait: 0, failed: 1, done
 export function buildNeedItems({
   conversations,
   tasks,
-  unread
+  unread,
+  projectLabel
 }: {
   conversations: readonly NeedConversation[]
   tasks: readonly NeedTask[]
   unread: readonly string[]
+  // 项目显示名解析；不传时退回路径最后一段。
+  projectLabel?: (path: string | undefined) => string
 }): NeedItem[] {
+  const nameOf = projectLabel ?? projectNameOf
   const items: NeedItem[] = []
   const conversationById = new Map(conversations.map((conversation) => [conversation.id, conversation]))
   // 任务条目已经代表过的会话；同一会话不再重复出现一条会话提醒。
@@ -94,7 +98,7 @@ export function buildNeedItems({
       category,
       source: 'task',
       title: task.title,
-      project: projectNameOf(task.repos[0]?.path),
+      project: nameOf(task.repos[0]?.path),
       meta: category === 'done' ? '待验收 · 任务' : `${waitMeta(request)} · 任务`,
       label: category === 'done' ? '待验收' : request?.kind === 'approval' ? '等待批准' : '等待回答',
       request: request?.title ?? null,
@@ -119,7 +123,7 @@ export function buildNeedItems({
       category,
       source: 'chat',
       title: conversation.title,
-      project: projectNameOf(
+      project: nameOf(
         conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
       ),
       meta:

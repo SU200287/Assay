@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   AGENT_KINDS,
   agentDescriptor,
   backendChoice,
   type AgentKind,
   type ChatModel,
+  type ChatPermissionMode,
   type ChatReference,
   looksLikeMultipleQuestions,
   MAX_ATTACHMENT_BYTES,
@@ -20,14 +21,22 @@ import { confirmAction } from '../ui/confirm'
 import { promptAction } from '../ui/prompt'
 import { AgentMark } from '../ui/AgentMark'
 import { AgentPicker } from '../ui/AgentPicker'
+import { PermissionPicker } from '../ui/PermissionPicker'
+import { COMPOSER_PERMISSION_OPTIONS, isComposerPermission } from '../ui/permission-modes'
 import { agentPickerErrorText, agentStatusDetail, resolveChatModel, statusByAgent } from '../ui/agent-picker'
 import { useAgentCliStatus } from '../ui/use-agent-picker'
 import { Sidebar } from '../sidebar/Sidebar'
-import { fitDockWidth } from './dock-width'
+import { dockResizerRight, dockDragColumns, DOCK_RESIZER_INSET, fitDockWidth, sidebarWidthFor } from './dock-width'
 import { Thread } from '../conversation/Thread'
 import { RealThread } from '../conversation/RealThread'
 import { RealDock } from '../dock/RealDock'
 import { conversationRunState, useCore, pickProjectFolder } from '../core/core'
+import {
+  projectDisplayKey,
+  projectDisplayName,
+  projectFolderName,
+  useProjectDisplay
+} from '../core/project-display'
 import { Dock } from '../dock/Dock'
 import { openBrowserTab } from '../dock/browser-focus'
 import { Welcome } from './Welcome'
@@ -41,10 +50,11 @@ import { WorkflowPanel } from './WorkflowPanel'
 import { readNewChatDraft, writeNewChatDraft } from './new-chat-draft'
 import { reusableDraftChat, startNewChat } from './start-new-chat'
 import { TaskLaunchDialog } from './TaskLaunchDialog'
+import { openProjectDialog, projectDialogNote } from './project-dialog'
 import { referenceExtrasOf, taskImageRefsOf, taskReferencesOf, taskReposOf, taskTitleOf } from './task-draft'
 import './task-setup.css'
 import { isEditableEventTarget } from './keybindings'
-import { matchesKeybindingAction } from './keybindings-store'
+import { matchesKeybindingAction, useKeybindingLabel } from './keybindings-store'
 import { readChatDefaults, rememberChatDefaults, resolveCatalogDefaults } from './chat-defaults'
 import { readDefaultProviders, servingProvidersOf } from './default-providers'
 import { useModelProviders } from './use-model-providers'
@@ -71,6 +81,19 @@ import {
 import { PASTE_AS_FILE_CHARS, holdPaste, keepHeldPastes, lostPastes } from '../conversation/composer-files'
 import './provider-picker.css'
 import '../ui/chrome.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
+import { openSettingsAt } from './settings-deeplink'
+import { updateOffered, useUpdate, useUpdateFeed } from './update-state'
+
+// App 自身的菜单、抽屉、主题等本地状态变化很频繁；这些重组件各自订阅需要的 store，
+// 用 memo 包一层，避免父组件重渲染时连带重画整棵会话树、侧栏和右栏。
+const MemoSidebar = memo(Sidebar)
+const MemoWelcome = memo(Welcome)
+const MemoRealThread = memo(RealThread)
+const MemoThread = memo(Thread)
+const MemoRealDock = memo(RealDock)
+const MemoDock = memo(Dock)
+const MemoStatusBar = memo(StatusBar)
 
 const chapters = [
   { label: '定位', target: 'turn-1' },
@@ -110,10 +133,6 @@ function ChapterBar() {
   )
 }
 
-function shortProjectName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-}
-
 const NEW_CHAT_DRAFT_ID = '__new-chat__'
 
 type DraftMentionOption = {
@@ -134,9 +153,12 @@ function Draft() {
   const tasks = useCore((state) => state.tasks)
   const rememberProject = useCore((state) => state.rememberProject)
   const rpc = useCore((state) => state.rpc)
+  const projectNames = useProjectDisplay((state) => state.names)
   const live = coreStatus === 'connected'
+  const projectNameOf = (path: string) =>
+    projectNames[projectDisplayKey(path)] ?? projectFolderName(path)
   const choices = live
-    ? recentProjects.map((path) => ({ id: path, name: shortProjectName(path), sub: path }))
+    ? recentProjects.map((path) => ({ id: path, name: projectNameOf(path), sub: path }))
     : [
         { id: '报表服务', name: '报表服务', sub: '横店东磁' },
         { id: 'Assay', name: 'Assay', sub: '本机' },
@@ -220,6 +242,9 @@ function Draft() {
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogRevision, setCatalogRevision] = useState(0)
   const [chatSettings, setChatSettings] = useState<ChatSettings | null>(null)
+  // 草稿里刚选的权限：等 core 回写 chatSettings 前先本地生效。
+  const [permissionDraft, setPermissionDraft] = useState<ChatPermissionMode | null>(null)
+  const [permissionSaving, setPermissionSaving] = useState(false)
   const [creating, setCreating] = useState(false)
   // 批量问题拆分预览：分析中 plan 为 null；用户确认前不创建会话、不清草稿。
   const [splitPreview, setSplitPreview] = useState<{
@@ -271,12 +296,42 @@ function Draft() {
     onProvider: provider !== null,
     catalogLoading
   })
-  // 权限只在设置里选；新会话按设置解析出的模式启动，草稿页不再单独放一个下拉。
-  const permissionMode = launchPermission.mode
-  const permissionLabel = agentDescriptor(agent).modes[permissionMode]?.label ?? permissionMode
+  // 新会话按最近一次选择（全局默认）解析；草稿本地选择在等待 core 回写期间先覆盖显示。
+  const permissionMode =
+    permissionDraft && launchPermission.offered.includes(permissionDraft)
+      ? permissionDraft
+      : launchPermission.mode
+  const permissionLabel =
+    COMPOSER_PERMISSION_OPTIONS.find((option) => option.value === permissionMode)?.label ??
+    agentDescriptor(agent).modes[permissionMode]?.label ??
+    permissionMode
+  const permissionChoices = COMPOSER_PERMISSION_OPTIONS.map((option) => {
+    const available = launchPermission.offered.includes(option.value)
+    return available
+      ? { ...option }
+      : { ...option, disabled: true, reason: `当前 ${agentLabel} 不支持「${option.label}」` }
+  })
+  // 其他入口或在设置里改了默认权限后，清掉草稿的临时选择，跟着最新默认显示。
+  useEffect(() => {
+    setPermissionDraft(null)
+  }, [chatSettings?.defaultPermissionMode])
   const fallbackPermissionLabel = launchPermission.fallbackFrom
     ? (agentDescriptor(agent).modes[launchPermission.fallbackFrom]?.label ?? launchPermission.fallbackFrom)
     : null
+  const changeDraftPermission = async (next: string) => {
+    if (!rpc || creating || !isComposerPermission(next)) return
+    setPermissionSaving(true)
+    setPermissionDraft(next)
+    try {
+      const updated = await rpc.call('system.setChatSettings', { defaultPermissionMode: next })
+      setChatSettings(updated)
+    } catch (error) {
+      setPermissionDraft(null)
+      notify(`保存默认权限失败：${error instanceof Error ? error.message : String(error)}`, { tone: 'error' })
+    } finally {
+      setPermissionSaving(false)
+    }
+  }
   // @ 提及：新会话还没有 conversation，文件用 projects.searchFiles，Agent/小队用草稿版 mentionTargets。
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   // 新会话草稿也恢复光标；没有记录时浏览器把光标放在末尾。
@@ -384,7 +439,7 @@ function Draft() {
     for (const path of matchProjects(recentProjects, needle)) {
       options.push({
         key: `project:${path}`,
-        label: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path,
+        label: projectNameOf(path),
         detail: path,
         group: '项目',
         target: { kind: 'project', path, relative: null }
@@ -404,7 +459,7 @@ function Draft() {
       options.push(option)
     }
     return options.slice(0, 40)
-  }, [mention, mentionFiles, project, recentProjects, conversations, mentionTargets])
+  }, [mention, mentionFiles, project, recentProjects, conversations, mentionTargets, projectNames])
 
   useEffect(() => {
     setMentionIndex(0)
@@ -601,9 +656,14 @@ function Draft() {
     try {
       const path = await pickProjectFolder()
       if (!path) return
-      rememberProject(path)
-      setProject(path)
-      notify(`已添加项目：${shortProjectName(path)}`)
+      const result = await openProjectDialog({ path })
+      if (!result) return
+      rememberProject(result.path)
+      // 已存在项目的路径大小写/斜杠可能不同，选回最近项目列表里原来那条，效果区才不会跳走。
+      const key = projectDisplayKey(result.path)
+      const known = useCore.getState().recentProjects.find((each) => projectDisplayKey(each) === key)
+      setProject(known ?? result.path)
+      notify(`已添加项目：${projectDisplayName(result.path)}${projectDialogNote(result)}`)
     } catch (error) {
       notify(`选择项目失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -786,14 +846,12 @@ function Draft() {
       setSplitPreview(null)
       openChat(batch.parentConversationId)
       await useCore.getState().select(batch.parentConversationId).catch(() => {})
-      const partial =
-        batch.children.some((child) => child.state === 'pending' && child.error !== null) ||
-        (batch.main.groupId !== null && !batch.main.sent && batch.main.error !== null)
-      if (partial) {
-        notify('已创建部分会话，但有发送失败；可在主会话上方拆分面板重试', { tone: 'error' })
-      } else {
-        notify(batch.children.length > 0 ? `已拆分为 ${batch.children.length} 个会话` : '已发送到主会话')
-      }
+      // 会话创建与首条消息发送在 core 后台执行，进度和失败可在主会话上方拆分面板查看。
+      notify(
+        batch.children.length > 0
+          ? `已拆分为 ${batch.children.length} 个会话，正在后台准备`
+          : '正在发送到主会话'
+      )
     } catch (error) {
       setSplitPreview((current) =>
         current
@@ -1165,8 +1223,9 @@ function Draft() {
                   </div>
                 </div>
               ) : null}
-              <textarea
+              <AutoGrowTextarea
                 ref={textareaRef}
+                maxHeight={420}
                 value={text}
                 onChange={(event) => {
                   const value = event.target.value
@@ -1248,6 +1307,16 @@ function Draft() {
                   event.target.value = ''
                   if (files.length) addDraftFiles(files)
                 }}
+              />
+              <PermissionPicker
+                value={permissionMode}
+                label={permissionLabel}
+                options={permissionChoices}
+                busy={permissionSaving}
+                disabled={!live || creating || !rpc}
+                onChange={(value) => void changeDraftPermission(value)}
+                ariaLabel="新会话默认权限"
+                title="新会话默认权限；之后所有项目新开会话都用它"
               />
               <span className="composer-hint">Enter 发送 · Shift+Enter 换行</span>
               <span className="grow" />
@@ -1361,7 +1430,7 @@ function Draft() {
                         title={path}
                         onClick={() => toggleTaskExtra(path)}
                       >
-                        {shortProjectName(path)}
+                        {projectNameOf(path)}
                       </button>
                     ))}
                   <button type="button" className="draft-task-chip add" onClick={() => void addTaskExtra()} disabled={picking}>
@@ -1373,13 +1442,13 @@ function Draft() {
                 <div className="draft-task-extra-modes">
                   {taskExtras.map((path) => (
                     <label key={path} className="draft-task-extra-mode">
-                      <span title={path}>{shortProjectName(path)}</span>
+                      <span title={path}>{projectNameOf(path)}</span>
                       <select
                         value={taskExtraModes[path] ?? 'reference'}
                         onChange={(event) =>
                           setTaskExtraMode(path, event.target.value === 'edit' ? 'edit' : 'reference')
                         }
-                        aria-label={`${shortProjectName(path)} 的参与方式`}
+                        aria-label={`${projectNameOf(path)} 的参与方式`}
                       >
                         <option value="reference">只读参考</option>
                         <option value="edit">参与开发</option>
@@ -1504,10 +1573,17 @@ function Draft() {
 }
 
 export function App() {
+  // 应用更新状态由主进程推送；整个壳只订阅一次，状态栏和设置页共用。
+  useUpdateFeed()
+  const update = useUpdate((state) => state.state)
+  const announcedUpdate = useRef<string | null>(null)
   const view = useShell((state) => state.view)
   const draft = useShell((state) => state.draft)
   const theme = useShell((state) => state.theme)
+  const palette = useShell((state) => state.palette)
+  const sidebarCollapsed = useShell((state) => state.sidebarCollapsed)
   const notify = useShell((state) => state.notify)
+  const focusShortcut = useKeybindingLabel('toggle-focus')
   const dockWidth = useShell((state) => state.dockWidth)
   const setDockWidth = useShell((state) => state.setDockWidth)
   const [dockHidden, setDockHidden] = useState(false)
@@ -1517,6 +1593,8 @@ export function App() {
   // 820px 以下侧栏也让出网格，改用与右栏一致的抽屉和触发按钮。
   const [narrowSidebar, setNarrowSidebar] = useState(() => window.innerWidth <= 820)
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false)
+  // 专注模式只隐藏侧栏和右栏，不改会话状态；由快捷键或页头按钮切换。
+  const [focusMode, setFocusMode] = useState(false)
   const sidebarTrigger = useRef<HTMLButtonElement>(null)
   const sidebarPreviousFocus = useRef<HTMLElement | null>(null)
   // 开发期自检开关：派发 assay:simulate-render-error 事件可验证错误边界。
@@ -1536,6 +1614,25 @@ export function App() {
     if (!rpc) return
     return rpc.on('browser.showTab', ({ tabId }) => openBrowserTab(tabId))
   }, [rpc])
+  // 发现新版本或后台下载完成时主动提示一次；同一版本不重复打扰，跳过的不提示。
+  useEffect(() => {
+    if (!update?.latest || !updateOffered(update)) return
+    if (update.status !== 'ready' && update.status !== 'available') return
+    if (announcedUpdate.current === update.latest.version) return
+    announcedUpdate.current = update.latest.version
+    notify(
+      update.status === 'ready'
+        ? `新版本 v${update.latest.version} 已下载，可安装并重启`
+        : `发现新版本 v${update.latest.version}`,
+      {
+        tone: 'info',
+        action: {
+          label: '查看',
+          run: () => openSettingsAt({ section: 'general', anchor: 'settings-update' })
+        }
+      }
+    )
+  }, [update, notify])
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
   const live = Boolean(active)
   const empty = coreStatus === 'connected' && !active && !draft
@@ -1551,9 +1648,10 @@ export function App() {
     : runState?.state === 'wait' && active.lastTurn?.state === 'failed'
       ? 'fail'
       : (runState?.state ?? 'idle')
+  const projectNames = useProjectDisplay((state) => state.names)
   const projectPath = active ? (active.projectGroupPath ?? active.projectPaths[0] ?? active.workspacePath) : ''
   const projectName = active
-    ? (projectPath.split(/[\\/]/).filter(Boolean).at(-1) ?? '项目')
+    ? (projectNames[projectDisplayKey(projectPath)] ?? (projectFolderName(projectPath) || '项目'))
     : '报表服务'
   const agentKind = active?.agent ?? 'claude'
 
@@ -1709,25 +1807,47 @@ export function App() {
 
   useEffect(() => {
     const saved = Number(localStorage.getItem('assay.dockWidth'))
-    if (Number.isFinite(saved) && saved >= 360) setDockWidth(fitDockWidth(saved, window.innerWidth))
+    if (Number.isFinite(saved) && saved >= 360) {
+      setDockWidth(fitDockWidth(saved, window.innerWidth, sidebarWidthFor(window.innerWidth, useShell.getState().sidebarCollapsed)))
+    }
   }, [])
 
   useEffect(() => {
     // 首次挂载时，上一个 effect 可能刚恢复了保存值，不能再用旧的默认宽度覆盖它。
     if (dockWidth !== useShell.getState().dockWidth) return
-    const width = fitDockWidth(dockWidth, window.innerWidth)
+    const width = fitDockWidth(dockWidth, window.innerWidth, sidebarWidthFor(window.innerWidth, sidebarCollapsed))
     if (width !== dockWidth) {
       setDockWidth(width)
       return
     }
     document.documentElement.style.setProperty('--dock-width', width + 'px')
-    localStorage.setItem('assay.dockWidth', String(width))
-  }, [dockWidth])
+    // 拖动窗口边缘时列宽会连续变化；持久化延后到停下来，避免每帧同步写 localStorage。
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem('assay.dockWidth', String(width))
+      } catch {
+        // 私有窗口或存储被禁用时只影响下次启动的默认宽度。
+      }
+    }, 160)
+    return () => window.clearTimeout(timer)
+  }, [dockWidth, sidebarCollapsed])
 
   useEffect(() => {
-    const onResize = () => setDockWidth(fitDockWidth(useShell.getState().dockWidth, window.innerWidth))
+    let frame = 0
+    const apply = () => {
+      frame = 0
+      const current = useShell.getState().dockWidth
+      const next = fitDockWidth(current, window.innerWidth, sidebarWidthFor(window.innerWidth, useShell.getState().sidebarCollapsed))
+      if (next !== current) setDockWidth(next)
+    }
+    const onResize = () => {
+      if (!frame) frame = window.requestAnimationFrame(apply)
+    }
     window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', onResize)
+    }
   }, [setDockWidth])
 
   const finishResize = useRef<(() => void) | null>(null)
@@ -1742,7 +1862,10 @@ export function App() {
     const startX = event.clientX
     // 网格可能已经为正文压缩了右栏，从分隔条实际位置起拖，避免先走一段空行程。
     const rect = event.currentTarget.getBoundingClientRect()
-    const startWidth = window.innerWidth - (rect.left + rect.width / 2)
+    const startWidth = window.innerWidth - (rect.left + rect.width / 2) - DOCK_RESIZER_INSET
+    // 拖动期间直接改网格列宽和分隔条位置：改 --dock-width 会让整棵树重算样式，每帧几十毫秒。
+    const frameElement = event.currentTarget.closest<HTMLElement>('.frame')
+    const resizer = event.currentTarget
     let width = dockWidth
     let painted = width
     let frame = 0
@@ -1753,13 +1876,18 @@ export function App() {
     const paint = () => {
       frame = 0
       if (painted === width) return
-      document.documentElement.style.setProperty('--dock-width', width + 'px')
       painted = width
+      if (frameElement) {
+        const sidebarWidth = sidebarWidthFor(window.innerWidth, useShell.getState().sidebarCollapsed)
+        frameElement.style.gridTemplateColumns = dockDragColumns(width, window.innerWidth, sidebarWidth)
+      }
+      resizer.style.right = dockResizerRight(width)
     }
     const update = (clientX: number) => {
       width = fitDockWidth(
         clientX === startX ? dockWidth : startWidth + startX - clientX,
-        window.innerWidth
+        window.innerWidth,
+        sidebarWidthFor(window.innerWidth, useShell.getState().sidebarCollapsed)
       )
     }
     const move = (next: PointerEvent) => {
@@ -1770,8 +1898,15 @@ export function App() {
     // 失焦、取消或切到窄窗时保留最后位置，松手早于下一帧时也要提交。
     const stop = () => {
       if (frame) window.cancelAnimationFrame(frame)
-      width = fitDockWidth(width, window.innerWidth)
+      width = fitDockWidth(width, window.innerWidth, sidebarWidthFor(window.innerWidth, useShell.getState().sidebarCollapsed))
       paint()
+      // 松手后撤销内联覆盖，只在这里同步提交一次 CSS 变量，避免闪回旧宽度。
+      const committed = width + 'px'
+      if (frameElement) frameElement.style.removeProperty('grid-template-columns')
+      resizer.style.removeProperty('right')
+      if (document.documentElement.style.getPropertyValue('--dock-width') !== committed) {
+        document.documentElement.style.setProperty('--dock-width', committed)
+      }
       finishResize.current = null
       document.body.style.cursor = cursor
       document.body.style.userSelect = userSelect
@@ -1847,7 +1982,8 @@ export function App() {
     const root = document.documentElement
     if (theme) root.dataset.theme = theme
     else delete root.dataset.theme
-  }, [theme])
+    root.dataset.palette = palette
+  }, [theme, palette])
 
   // A command that opens a dock tab must also bring a hidden dock back into view.
   useEffect(() => {
@@ -1878,6 +2014,17 @@ export function App() {
       window.removeEventListener('keydown', onKey)
     }
   }, [draft, empty])
+
+  // 专注模式：在输入框里也允许切换，因为它是全局视图开关，不占用文字输入。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!matchesKeybindingAction('toggle-focus', event)) return
+      event.preventDefault()
+      setFocusMode((value) => !value)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // 新建聊天从统一注册表读取键位；输入框里的同名组合仍留给编辑行为。
   useEffect(() => {
@@ -1928,7 +2075,9 @@ export function App() {
     narrowShell ? 'narrow-shell' : '',
     narrowShell && drawerOpen ? 'narrow-dock-open' : '',
     narrowSidebar ? 'narrow-sidebar' : '',
-    narrowSidebar && sidebarDrawerOpen ? 'narrow-sidebar-open' : ''
+    narrowSidebar && sidebarDrawerOpen ? 'narrow-sidebar-open' : '',
+    sidebarCollapsed ? 'sidebar-collapsed' : '',
+    focusMode ? 'focus-mode' : ''
   ]
     .filter(Boolean)
     .join(' ')
@@ -1938,10 +2087,10 @@ export function App() {
 
   return (
     <div className={className} data-view={empty ? 'thread' : live ? 'dock' : view}>
-      <Sidebar />
+      <MemoSidebar />
       <main className="main" aria-label="聊天">
         {empty ? (
-          <Welcome />
+          <MemoWelcome />
         ) : !draft ? (
           <>
             <header className="thread-head">
@@ -2043,6 +2192,16 @@ export function App() {
                 ) : null}
                 <button
                   type="button"
+                  className={`icon-btn${focusMode ? ' is-active' : ''}`}
+                  title={`专注模式（${focusShortcut}）`}
+                  aria-label="专注模式"
+                  aria-pressed={focusMode}
+                  onClick={() => setFocusMode((value) => !value)}
+                >
+                  <Icon name="focus" size={15} />
+                </button>
+                <button
+                  type="button"
                   className="icon-btn"
                   title={narrowShell ? (drawerOpen ? '关闭右栏' : '打开右栏') : '切换右栏'}
                   aria-label={narrowShell ? (drawerOpen ? '关闭右栏' : '打开右栏') : '切换右栏'}
@@ -2054,7 +2213,7 @@ export function App() {
               </div>
             </header>
             {live ? null : <ChapterBar />}
-            {live ? <RealThread /> : <Thread />}
+            {live ? <MemoRealThread /> : <MemoThread />}
           </>
         ) : (
           <Draft />
@@ -2076,11 +2235,11 @@ export function App() {
           onClick={() => setDrawerOpen(false)}
         />
       ) : null}
-      {dockVisible ? live ? <RealDock /> : <Dock /> : null}
+      {dockVisible ? live ? <MemoRealDock /> : <MemoDock /> : null}
       {!draft && !empty && !narrowShell && !dockHidden ? (
         <div className="dock-resizer" role="separator" aria-orientation="vertical" aria-label="调整右栏宽度" onPointerDown={startResize} />
       ) : null}
-      <StatusBar />
+      <MemoStatusBar />
       {/* core 断开或暂时连不上时给出显式状态和重试入口，不能让旧会话看起来仍在执行。 */}
       <ConnectionNotice />
       {narrowSidebar && (draft || empty) ? (

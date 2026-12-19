@@ -8,13 +8,13 @@
 .conversation-changes-head {
   display: flex; align-items: center; gap: 8px; min-width: 0;
   padding: 8px 11px; border-bottom: 1px solid var(--border);
-  color: var(--text-2); font-size: 11.5px;
+  color: var(--text-2); font-size: var(--fs-small);
 }
 .conversation-changes-title { flex: none; color: var(--text); font-weight: 500; }
 .conversation-changes-turn {
   margin-left: auto; min-width: 0; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text-3); font-size: 10px;
+  color: var(--text-3); font-size: var(--fs-caption);
 }
 .conversation-changes-head .add,
 .conversation-change-meta .add { color: var(--ok); }
@@ -27,17 +27,17 @@
   padding: 6px 11px; font: inherit; text-align: left; cursor: pointer;
 }
 .conversation-change-row:hover { background: var(--fill); color: var(--text); }
-/* 已删除或无法定位的文件不给打开入口，悬停也不应再提示可点。 */
-.conversation-change-row:disabled { cursor: default; }
-.conversation-change-row:disabled:hover { background: transparent; color: var(--text-2); }
+/* 已删除或无法定位的文件不给打开入口，悬停也不应再提示可点；仍可右键查看其他操作。 */
+.conversation-change-row[aria-disabled='true'] { cursor: default; }
+.conversation-change-row[aria-disabled='true']:hover { background: transparent; color: var(--text-2); }
 .conversation-change-row > svg { flex: none; color: var(--text-3); }
 /* 文件名先占位，相对目录吸收剩余空间并右对齐；空间不足时目录先截断。 */
-.conversation-change-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 11.5px; }
-.conversation-change-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
-.conversation-change-meta { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: 9.5px; }
+.conversation-change-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-small); }
+.conversation-change-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); }
+.conversation-change-meta { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-3); font-size: var(--fs-caption); }
 .conversation-changes-more {
   width: 100%; border: 0; background: transparent; text-align: left;
-  padding: 6px 11px; color: var(--text-3); font-size: 10px; cursor: pointer;
+  padding: 6px 11px; color: var(--text-3); font-size: var(--fs-caption); cursor: pointer;
 }
 .conversation-changes-more:hover { background: var(--fill); color: var(--text-2); }
 .conversation-changes-list + .conversation-evidence,
@@ -46,26 +46,26 @@
   display: flex; align-items: center; gap: 9px; min-width: 0;
   padding: 7px 11px;
 }
-.conversation-evidence-head { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 11px; }
+.conversation-evidence-head { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-caption); }
 .conversation-evidence-head > svg { color: var(--text-3); }
-.conversation-evidence-count { color: var(--text-3); font-size: 10px; }
+.conversation-evidence-count { color: var(--text-3); font-size: var(--fs-caption); }
 .conversation-evidence-shots { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .conversation-evidence-shots .shot-open {
   flex: none; overflow: hidden; border: 1px solid var(--border);
   border-radius: 5px; background: var(--bg); line-height: 0;
 }
 .conversation-evidence-shot { width: 58px; height: 40px; object-fit: cover; }
-.conversation-evidence-more { color: var(--text-3); font-size: 10px; }
+.conversation-evidence-more { color: var(--text-3); font-size: var(--fs-caption); }
 .conversation-changes-list + .conversation-check,
 .conversation-changes-more + .conversation-check,
 .conversation-evidence + .conversation-check { border-top: 1px solid var(--border); }
 .conversation-check {
   display: flex; align-items: center; gap: 7px; min-width: 0;
-  padding: 7px 11px; font-size: 10.5px;
+  padding: 7px 11px; font-size: var(--fs-caption);
 }
 .conversation-check-status {
   flex: none; padding: 1px 6px; border-radius: 999px;
-  background: var(--fill); color: var(--text-2); font-size: 10px;
+  background: var(--fill); color: var(--text-2); font-size: var(--fs-caption);
 }
 .conversation-check[data-status='passed'] .conversation-check-status { background: var(--ok-bg); color: var(--ok); }
 .conversation-check[data-status='failed'] .conversation-check-status { background: var(--danger-bg); color: var(--danger); }
@@ -73,18 +73,31 @@
 .conversation-check[data-status='stale'] .conversation-check-status { background: var(--warn-bg); color: var(--warn); }
 .conversation-check-command {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; color: var(--text-2); font-size: 10px;
+  white-space: nowrap; color: var(--text-2); font-size: var(--fs-caption);
 }
-.conversation-check-duration { flex: none; color: var(--text-3); font-size: 10px; }
+.conversation-check-duration { flex: none; color: var(--text-3); font-size: var(--fs-caption); }
 .conversation-changes-actions {
   display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px;
   padding: 5px 8px; border-top: 1px solid var(--border);
 }
 .conversation-changes-action {
   border: 0; border-radius: 5px; background: transparent;
-  color: var(--text-3); padding: 3px 6px; font: inherit; font-size: 10.5px;
+  color: var(--text-3); padding: 3px 6px; font: inherit; font-size: var(--fs-caption);
   cursor: pointer;
 }
 .conversation-changes-action:hover { background: var(--fill); color: var(--text); }
 .conversation-changes-action.is-primary { background: var(--fill); color: var(--text); }
 .conversation-changes-action.is-primary:hover { filter: brightness(1.02); }
+.conversation-change-menu {
+  position: fixed; z-index: 300; min-width: 180px; padding: 4px;
+  display: flex; flex-direction: column; gap: 1px;
+  border: 1px solid var(--border-2); border-radius: 8px;
+  background: var(--surface-raised); box-shadow: var(--shadow-float);
+}
+.conversation-change-menu button {
+  padding: 6px 8px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--text); font: inherit; font-size: var(--fs-caption); text-align: left; cursor: pointer;
+}
+.conversation-change-menu button:hover,
+.conversation-change-menu button:focus-visible { background: var(--fill); outline: none; }
+.conversation-change-menu-separator { height: 1px; margin: 3px 4px; background: var(--border); }

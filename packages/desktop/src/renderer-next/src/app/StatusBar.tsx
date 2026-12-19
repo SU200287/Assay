@@ -5,6 +5,8 @@ import { useShell } from './store'
 import { openBrowserTab } from '../dock/browser-focus'
 import { Icon } from '../ui/Icon'
 import { AgentMark, DeepSeekMark } from '../ui/AgentMark'
+import { openSettingsAt } from './settings-deeplink'
+import { updateOffered, useUpdate } from './update-state'
 import './shift-panel.css'
 
 function minuteToClock(minute: number): string {
@@ -64,6 +66,8 @@ export function StatusBar() {
   const [deepseekToday, setDeepseekToday] = useState<number | null>(null)
   const [deepseekLoading, setDeepseekLoading] = useState(false)
   const [deepseekNonce, setDeepseekNonce] = useState(0)
+  const updateState = useUpdate((state) => state.state)
+  const updateAvailable = updateOffered(updateState)
 
   useEffect(() => {
     if (!rpc || !activeId) {
@@ -212,112 +216,142 @@ export function StatusBar() {
   const permission = active?.chatOptions?.permissionMode ?? null
   const model = active?.chatOptions?.model ?? null
   const showDeepseek = deepseekConfigured
-  const hasLeadingLeft = Boolean(showDeepseek || status !== 'connected')
+  const hasLeadingLeft = Boolean(showDeepseek || updateAvailable || status !== 'connected')
+  // 底栏只做提示与入口；下载进度、安装、跳过和发布说明都收在 设置 → 通用 → 软件更新。
+  const updateBusy = updateState?.status === 'downloading' || updateState?.status === 'installing'
+  const updateLabel = updateState?.status === 'downloading'
+    ? `正在下载更新 ${Math.round((updateState.progress ?? 0) * 100)}%`
+    : updateState?.status === 'installing'
+      ? '正在安装更新…'
+      : `新版本 v${updateState?.latest?.version ?? ''}`
 
   return (
-    <footer className="status-bar" aria-label="状态栏">
-      <div className="status-left">
-        {showDeepseek && deepseek ? (
-          <span className="status-deepseek">
-            <DeepSeekMark size={12} />
-            <span
-              className="status-deepseek-balance"
-              title={
-                deepseek.status === 'failed'
-                  ? `DeepSeek 余额读取失败${deepseek.message ? `：${deepseek.message}` : ''}`
-                  : 'DeepSeek 账户余额'
-              }
-            >
-              {balanceLabel(deepseek)}
-            </span>
-            {deepseekToday !== null ? (
-              <span className="status-deepseek-tokens" title={`今日本软件消耗 ${deepseekToday.toLocaleString()} tokens（含缓存命中）`}>
-                <AgentMark agent="claude" size={11} />
-                {compactCount(deepseekToday)}
-                <span className="status-deepseek-unit">今日 tok</span>
+    <>
+      <footer className="status-bar" aria-label="状态栏">
+        <div className="status-left">
+          <span
+            className={`status-conn${status === 'error' ? ' is-error' : status === 'connected' ? '' : ' is-idle'}`}
+            title={status === 'connected' ? '已连接 core' : status === 'error' ? '连接失败' : status === 'connecting' ? '正在连接…' : '演示模式'}
+            role="status"
+            aria-label={status === 'connected' ? '已连接' : status === 'error' ? '连接失败' : '演示模式'}
+          >
+            <i aria-hidden="true" />
+          </span>
+            {updateAvailable ? (
+              <button
+                type="button"
+                className={`status-update${updateBusy ? ' is-busy' : ''}`}
+                title="查看并安装更新"
+                disabled={updateState?.status === 'installing'}
+                onClick={() => openSettingsAt({ section: 'general', anchor: 'settings-update' })}
+              >
+                <Icon name="down" size={11} />
+                <span>{updateLabel}</span>
+              </button>
+            ) : null}
+            {showDeepseek && deepseek ? (
+              <span className="status-deepseek">
+                <DeepSeekMark size={12} />
+                <span
+                  className="status-deepseek-balance"
+                  title={
+                    deepseek.status === 'failed'
+                      ? `DeepSeek 余额读取失败${deepseek.message ? `：${deepseek.message}` : ''}`
+                      : 'DeepSeek 账户余额'
+                  }
+                >
+                  {balanceLabel(deepseek)}
+                </span>
+                {deepseekToday !== null ? (
+                  <span className="status-deepseek-tokens" title={`今日本软件消耗 ${deepseekToday.toLocaleString()} tokens（含缓存命中）`}>
+                    <AgentMark agent="claude" size={11} />
+                    <span className="status-deepseek-unit">今日</span>
+                    {compactCount(deepseekToday)}
+                    <span className="status-deepseek-unit">tok</span>
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  className={`status-deepseek-refresh${deepseekLoading ? ' is-loading' : ''}`}
+                  title="刷新 DeepSeek 余额与今日 token"
+                  aria-label="刷新 DeepSeek 余额与今日 token"
+                  disabled={deepseekLoading}
+                  onClick={() => {
+                    setDeepseekLoading(true)
+                    setDeepseekNonce((value) => value + 1)
+                  }}
+                >
+                  <Icon name="refresh" size={11} />
+                </button>
               </span>
             ) : null}
-            <button
-              type="button"
-              className={`status-deepseek-refresh${deepseekLoading ? ' is-loading' : ''}`}
-              title="刷新 DeepSeek 余额与今日 token"
-              aria-label="刷新 DeepSeek 余额与今日 token"
-              disabled={deepseekLoading}
-              onClick={() => {
-                setDeepseekLoading(true)
-                setDeepseekNonce((value) => value + 1)
-              }}
-            >
-              <Icon name="refresh" size={11} />
-            </button>
-          </span>
-        ) : null}
-        {status !== 'connected' ? (
-          <>
-            <span className={`state-dot ${status === 'error' ? 'bad' : ''}`} aria-hidden="true" />
-            <span className="status-item">
-              {status === 'connecting' ? '正在连接…' : status === 'error' ? '连接失败' : '演示模式'}
-            </span>
-          </>
-        ) : null}
-        {environment?.status === 'running' ? (
-          <>
-            {hasLeadingLeft ? <span className="status-sep">·</span> : null}
-            <span className="status-item status-env" title={environment.url ?? undefined}>
-              项目运行中{environment.port ? ` :${environment.port}` : ''}
-            </span>
-          </>
-        ) : environment?.status === 'starting' ? (
-          <>
-            {hasLeadingLeft ? <span className="status-sep">·</span> : null}
-            <span className="status-item">项目启动中…</span>
-          </>
-        ) : environment?.status === 'failed' ? (
-          <>
-            {hasLeadingLeft ? <span className="status-sep">·</span> : null}
-            <span className="status-item status-bad">项目启动失败</span>
-          </>
-        ) : null}
-      </div>
+            {status !== 'connected' ? (
+              <>
+                <span className={`state-dot ${status === 'error' ? 'bad' : ''}`} aria-hidden="true" />
+                <span className="status-item">
+                  {status === 'connecting' ? '正在连接…' : status === 'error' ? '连接失败' : '演示模式'}
+                </span>
+              </>
+            ) : null}
+            {environment?.status === 'running' ? (
+              <>
+                {hasLeadingLeft ? <span className="status-sep">·</span> : null}
+                <span className="status-item status-env" title={environment.url ?? undefined}>
+                  项目运行中{environment.port ? ` :${environment.port}` : ''}
+                </span>
+              </>
+            ) : environment?.status === 'starting' ? (
+              <>
+                {hasLeadingLeft ? <span className="status-sep">·</span> : null}
+                <span className="status-item">项目启动中…</span>
+              </>
+            ) : environment?.status === 'failed' ? (
+              <>
+                {hasLeadingLeft ? <span className="status-sep">·</span> : null}
+                <span className="status-item status-bad">项目启动失败</span>
+              </>
+            ) : null}
+          </div>
 
-      <div className="status-right">
-        {shiftDigest ? (
-          <button
-            type="button"
-            className={`status-shift${shiftDigest.active ? ' is-active' : ''}`}
-            title={shiftDigest.active ? '当前值班中，查看交班摘要' : '查看交班摘要'}
-            onClick={openShift}
-          >
-            {shiftDigest.active ? '值班中' : '交班摘要'}
-          </button>
-        ) : null}
-        {usageWindow ? (
-          <span className="status-item status-usage" title={`${usageWindow.usedPercent}% 已用`}>
-            <span className="status-meter" aria-hidden="true">
-              <i style={{ width: `${usageWindow.usedPercent}%` }} />
-            </span>
-            {usage?.status === 'signed-out' ? '未登录' : `${Math.round(usageWindow.usedPercent)}%`}
-          </span>
-        ) : null}
-        {active ? <span className="status-item">{agentDescriptor(active.agent).label}</span> : null}
-        {model ? <span className="status-item mono">{model}</span> : active ? <span className="status-item">默认模型</span> : null}
-        {permission ? <span className="status-item">{permissionLabels[permission] ?? permission}</span> : null}
-        {active && rpc?.features.includes('browser') ? (
-          <button
-            type="button"
-            className="status-browser"
-            title="打开内置浏览器"
-            onClick={() => {
-              if (activeId) useShell.getState().openChat(activeId)
-              openBrowserTab()
-            }}
-          >
-            <Icon name="globe" size={11} />
-            浏览器
-          </button>
-        ) : null}
-        <span className="status-version">Assay</span>
-      </div>
+        <div className="status-right">
+            {shiftDigest?.settings.enabled ? (
+              <button
+                type="button"
+                className={`status-shift${shiftDigest.active ? ' is-active' : ''}`}
+                title={shiftDigest.active ? '当前值班中，查看交班摘要' : '查看交班摘要'}
+                onClick={openShift}
+              >
+                {shiftDigest.active ? '值班中' : '交班摘要'}
+              </button>
+            ) : null}
+            {usageWindow ? (
+              <span className="status-item status-usage" title={`${usageWindow.usedPercent}% 已用`}>
+                <span className="status-meter" aria-hidden="true">
+                  <i style={{ width: `${usageWindow.usedPercent}%` }} />
+                </span>
+                {usage?.status === 'signed-out' ? '未登录' : `${Math.round(usageWindow.usedPercent)}%`}
+              </span>
+            ) : null}
+            {active ? <span className="status-item">{agentDescriptor(active.agent).label}</span> : null}
+            {model ? <span className="status-item mono">{model}</span> : active ? <span className="status-item">默认模型</span> : null}
+            {permission ? <span className="status-item">{permissionLabels[permission] ?? permission}</span> : null}
+            {active && rpc?.features.includes('browser') ? (
+              <button
+                type="button"
+                className="status-browser"
+                title="打开内置浏览器"
+                onClick={() => {
+                  if (activeId) useShell.getState().openChat(activeId)
+                  openBrowserTab()
+                }}
+              >
+                <Icon name="globe" size={11} />
+                浏览器
+              </button>
+            ) : null}
+          <span className="status-version">Assay</span>
+        </div>
+      </footer>
       {shiftOpen && shiftDigest ? (
         <div
           className="shift-overlay"
@@ -398,6 +432,6 @@ export function StatusBar() {
           </section>
         </div>
       ) : null}
-    </footer>
+    </>
   )
 }

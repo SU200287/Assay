@@ -6,7 +6,7 @@ type Gated = 'userTodos' | 'readHistory'
 
 const REFUSAL: Record<Gated, string> = {
   userTodos: '用户已在设置里关闭了待办：不要再查看、记录或勾选待办，要用户之后做的事在回复里说明即可。',
-  readHistory: '用户已在设置里关闭了读取 Antumi 记录：不要再调用这些工具。'
+  readHistory: '用户已在设置里关闭了读取 Assay 记录：不要再调用这些工具。'
 }
 
 // The refusal to answer with when the user has turned the setting off, else null. A core that cannot

@@ -20,23 +20,23 @@ export function codeartsConfig(launch: Pick<AgentLaunch, 'allowBypass' | 'planOn
     ...(plugin ? { plugin: [pathToFileURL(plugin).href] } : {}),
     agent: {
       [CODEARTS_AGENTS.auto]: {
-        description: 'Automatic: edits and runs commands in the project; never reaches outside it (Antumi)',
+        description: 'Automatic: edits and runs commands in the project; never reaches outside it (Assay)',
         mode: 'primary',
         permission: { question: 'deny' }
       },
       [CODEARTS_AGENTS.plan]: {
-        description: 'Plan: reads code and proposes a plan; edits nothing and runs no commands (Antumi)',
+        description: 'Plan: reads code and proposes a plan; edits nothing and runs no commands (Assay)',
         mode: 'primary',
         permission: LOCKED
       },
       [CODEARTS_AGENTS.readOnly]: {
-        description: 'Read-only: reads files and answers; edits nothing and runs no commands (Antumi)',
+        description: 'Read-only: reads files and answers; edits nothing and runs no commands (Assay)',
         mode: 'primary',
         permission: LOCKED
       },
       ...(bypass ? {
         [CODEARTS_AGENTS.bypass]: {
-          description: 'Allow everything: nothing is asked (Antumi)',
+          description: 'Allow everything: nothing is asked (Assay)',
           mode: 'primary',
           permission: { question: 'deny' }
         }

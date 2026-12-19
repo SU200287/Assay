@@ -31,9 +31,9 @@ export type ChannelPlatformDescriptor = {
 }
 
 const SLACK_MANIFEST = JSON.stringify({
-  display_information: { name: 'Antumi' },
+  display_information: { name: 'Assay' },
   features: {
-    bot_user: { display_name: 'Antumi', always_online: false },
+    bot_user: { display_name: 'Assay', always_online: false },
     app_home: { messages_tab_enabled: true, messages_tab_read_only_enabled: false }
   },
   oauth_config: { scopes: { bot: ['app_mentions:read', 'chat:write', 'reactions:write', 'im:history', 'files:read'] } },

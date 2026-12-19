@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Conversation } from '@antumi/protocol'
 import { useCore } from '../core/core'
-import { useShell } from './store'
+import { canShowSystemNotifications, showConversationNotification } from './system-notifications'
 
 export type Seen = {
   turn: string | undefined
@@ -42,7 +42,6 @@ export function agentNoticeFor(prior: Seen, conversation: NotifiedConversation):
 // Tells the user when a chat needs them or a turn settles while the window is in the background.
 export function AgentNotifications() {
   const conversations = useCore((state) => state.conversations)
-  const openChat = useShell((state) => state.openChat)
   const previous = useRef<Map<string, Seen> | null>(null)
 
   useEffect(() => {
@@ -57,27 +56,16 @@ export function AgentNotifications() {
     const before = previous.current
     previous.current = next
     if (!before || document.hasFocus()) return
-    if (typeof Notification === 'undefined' || Notification.permission === 'denied') return
+    if (!canShowSystemNotifications()) return
 
     for (const conversation of conversations) {
       const prior = before.get(conversation.id)
       if (!prior) continue
       const notice = agentNoticeFor(prior, conversation)
       if (!notice) continue
-      try {
-        const notification = new Notification(conversation.title, { body: notice.body, silent: false })
-        notification.onclick = () => {
-          window.focus()
-          notification.close()
-          // 点通知直接回到出事的会话；core 未连接时 select 自己会安全返回。
-          openChat(conversation.id)
-          void useCore.getState().select(conversation.id)
-        }
-      } catch {
-        // Notifications can be unavailable; the status in the app still says what happened.
-      }
+      showConversationNotification(conversation.title, notice.body, conversation.id)
     }
-  }, [conversations, openChat])
+  }, [conversations])
 
   return null
 }

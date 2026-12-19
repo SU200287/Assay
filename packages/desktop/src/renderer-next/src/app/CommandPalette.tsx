@@ -13,6 +13,7 @@ import {
   type ProjectFileMatch
 } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { displayNameOf, useProjectDisplay } from '../core/project-display'
 import { useShell } from './store'
 import { startNewChat } from './start-new-chat'
 import { matchesKeybindingAction } from './keybindings-store'
@@ -55,10 +56,10 @@ function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
 }
 
-// 侧栏和结果里只显示项目文件夹名；完整路径留在会话数据里。
-function projectLabel(path: string | undefined): string | null {
+// 侧栏和结果里显示项目显示名；完整路径留在会话数据里。
+function projectLabel(path: string | undefined, names: Readonly<Record<string, string>>): string | null {
   if (!path) return null
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+  return displayNameOf(names, path)
 }
 
 function nextFrame(): Promise<void> {
@@ -86,6 +87,7 @@ export function CommandPalette() {
 
   const conversations = useCore((state) => state.conversations)
   const tasks = useCore((state) => state.tasks)
+  const projectNames = useProjectDisplay((state) => state.names)
   const activeId = useCore((state) => state.activeId)
   const rpc = useCore((state) => state.rpc)
   const select = useCore((state) => state.select)
@@ -393,13 +395,14 @@ export function CommandPalette() {
           id: conversation.id,
           title: conversation.title,
           project: projectLabel(
-            conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
+            conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath,
+            projectNames
           ),
           updatedAt: conversation.updatedAt,
           archived: conversation.archivedAt != null,
           active: conversation.id === activeId
         })),
-    [conversations, activeId]
+    [conversations, activeId, projectNames]
   )
 
   const taskCandidates = useMemo<TaskCandidate[]>(
@@ -408,13 +411,13 @@ export function CommandPalette() {
         id: task.id,
         title: task.title,
         details: task.details,
-        project: projectLabel(task.repos[0]?.path),
+        project: projectLabel(task.repos[0]?.path, projectNames),
         status: task.status,
         updatedAt: task.updatedAt,
         conversationId: task.conversationId ?? null,
         shortId: shortTaskId(task.id)
       })),
-    [tasks]
+    [tasks, projectNames]
   )
 
   // 消息命中带会话标题；任务会话显示任务标题，便于区分同名聊天。

@@ -8,20 +8,24 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
 import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import rehypeHighlight from 'rehype-highlight'
 import { CodeBlock } from './CodeBlock'
 import { blockCommand, runsAtOnce } from './code-commands'
-import { FileLink, isFileTarget } from './FileLink'
+import { FileLink, isFileTarget, openFileInFilesTab } from './FileLink'
 import { MermaidDiagram } from './MermaidDiagram'
 import { remarkAlerts } from './markdown-alerts'
 import { splitStreamingMarkdown } from './markdown-stream'
+import { documentImageSource, documentReference } from './markdown-document'
 import './markdown.css'
 
 // 长回复的折叠高度（px）。内容超过它才出现「展开全文」；只用于会话回复，不折叠检视器里的文件。
@@ -86,19 +90,41 @@ function languageOf(code: HastElement | undefined): string {
   return ''
 }
 
+// 本地 Markdown 文件预览的文档路径；聊天回复为 null。
+// 文档里写相对路径的链接和图片时，按这个文件所在目录解析。
+const MarkdownDocumentPath = createContext<string | null>(null)
+
+// README 常见的居中布局、详情折叠和提示块要有自己的属性；其余仍按 GitHub 规则白名单过滤。
+const DOCUMENT_SANITIZE = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    blockquote: [...(defaultSchema.attributes?.blockquote ?? []), 'className', 'dataAlert'],
+    div: [...(defaultSchema.attributes?.div ?? []), 'align', 'className'],
+    p: [...(defaultSchema.attributes?.p ?? []), 'align'],
+    span: [...(defaultSchema.attributes?.span ?? []), 'className'],
+    td: [...(defaultSchema.attributes?.td ?? []), 'align'],
+    th: [...(defaultSchema.attributes?.th ?? []), 'align']
+  }
+}
+
 /**
- * 回复里的图片：限宽展示，点击后在 Portal 里放大。
+ * 回复和文件预览里的图片：限宽展示，点击后在 Portal 里放大。
  *
  * 用 Portal 是为了不被长消息的折叠容器（overflow: hidden）裁掉，也避免把浮层塞进段落。
  * 图片常被 Markdown 包在链接里，所以点击时阻止默认跳转并停止冒泡。
+ * 文件预览里的相对图片改走 antumi-preview 协议，网络图片只显示为链接。
  */
 function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
+  const documentPath = useContext(MarkdownDocumentPath)
   const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
+  const source = documentPath && src ? documentImageSource(src, documentPath) : null
+  const resolved = source?.kind === 'local' ? source.src : src
 
   useEffect(() => {
     setFailed(false)
-  }, [src])
+  }, [resolved])
 
   useEffect(() => {
     if (!open) return
@@ -109,7 +135,14 @@ function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
     return () => window.removeEventListener('keydown', close)
   }, [open])
 
-  if (!src) return alt ? <span className="md-image-missing">{alt}</span> : null
+  if (source?.kind === 'remote') {
+    return (
+      <a href={source.href} target="_blank" rel="noreferrer">
+        {alt || source.href}
+      </a>
+    )
+  }
+  if (!resolved) return alt ? <span className="md-image-missing">{alt}</span> : null
   if (failed) return <span className="md-image-missing">{alt || '图片加载失败'}</span>
 
   return (
@@ -126,7 +159,7 @@ function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
       >
         <img
           className="md-image"
-          src={src}
+          src={resolved}
           alt={alt}
           loading="lazy"
           onError={() => setFailed(true)}
@@ -141,7 +174,7 @@ function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
               aria-label={alt || '图片'}
               onClick={() => setOpen(false)}
             >
-              <img className="md-image-full" src={src} alt={alt} />
+              <img className="md-image-full" src={resolved} alt={alt} />
               <button type="button" className="md-image-close" autoFocus aria-label="关闭大图">
                 Esc
               </button>
@@ -150,6 +183,39 @@ function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
           )
         : null}
     </>
+  )
+}
+
+/** Markdown 链接：文件预览里指向本机文件的链接在右栏打开对应文件，其余按外链处理。 */
+function MarkdownLink({ node: _node, href, title, children, ...props }: ComponentProps<'a'> & ExtraProps) {
+  const documentPath = useContext(MarkdownDocumentPath)
+  if (documentPath && href) {
+    // 文档内锚点不改变应用地址栏的 hash。
+    if (href.startsWith('#')) {
+      return (
+        <a {...props} href={href} title={title} onClick={(event) => event.preventDefault()}>
+          {children}
+        </a>
+      )
+    }
+    const reference = documentReference(href, documentPath)
+    if (reference) {
+      return (
+        <button
+          type="button"
+          className="md-file-link"
+          title={reference.path}
+          onClick={() => openFileInFilesTab(reference.path, reference.line ?? undefined)}
+        >
+          {children}
+        </button>
+      )
+    }
+  }
+  return (
+    <a {...props} href={href} title={title} target="_blank" rel="noreferrer">
+      {children}
+    </a>
   )
 }
 
@@ -172,8 +238,9 @@ const MarkdownRun = createContext<((command: string, run: boolean) => void) | nu
 const COMPONENTS: Components = {
   p: ({ children }) => <p>{linkifyPaths(children)}</p>,
   li: ({ children }) => <li>{linkifyPaths(children)}</li>,
-  td: ({ children }) => <td>{linkifyPaths(children)}</td>,
-  th: ({ children }) => <th>{linkifyPaths(children)}</th>,
+  // 表格单元格保留 align 等属性，GFM 的列对齐才能落到 CSS 上。
+  td: ({ node: _node, children, ...props }) => <td {...props}>{linkifyPaths(children)}</td>,
+  th: ({ node: _node, children, ...props }) => <th {...props}>{linkifyPaths(children)}</th>,
   pre: ({ node, children }) => {
     const code = codeElementOf(node)
     const language = languageOf(code)
@@ -197,11 +264,7 @@ const COMPONENTS: Components = {
       <MermaidDiagram source={text} streaming={streaming} code={block} />
     ) : block
   },
-  a: ({ node: _node, href, children, ...props }) => (
-    <a {...props} href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
+  a: MarkdownLink,
   code: ({ children }) => {
     const text = String(children)
     return isFileTarget(text) ? <FileLink path={text} /> : <code>{children}</code>
@@ -216,17 +279,32 @@ const COMPONENTS: Components = {
   )
 }
 
+type RehypePlugins = NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>
+
+// 文件预览启用原始 HTML（README 的 details、居中容器等）并按白名单过滤；
+// 聊天回复保持原样，不解析 HTML。
+function rehypePluginsFor(document: boolean, highlight: boolean): RehypePlugins {
+  if (document) {
+    const plugins: RehypePlugins = [rehypeRaw, [rehypeSanitize, DOCUMENT_SANITIZE]]
+    if (highlight) plugins.push([rehypeHighlight, { ignoreMissing: true }])
+    return plugins
+  }
+  return highlight ? [[rehypeHighlight, { ignoreMissing: true }]] : []
+}
+
 // 已经闭合的 Markdown 块只在文本变化时重渲染；最后一块才是随 delta 增长的活块。
 // 流式期间活块不做语法高亮，避免每来一个字都把整段代码重新着色。
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   highlight,
   streaming,
+  document,
   onRunCommand
 }: {
   text: string
   highlight: boolean
   streaming: boolean
+  document: boolean
   onRunCommand?: (command: string, run: boolean) => void
 }) {
   return (
@@ -234,7 +312,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
       <MarkdownStreaming.Provider value={streaming}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
-          rehypePlugins={highlight ? [[rehypeHighlight, { ignoreMissing: true }]] : []}
+          rehypePlugins={rehypePluginsFor(document, highlight)}
           components={COMPONENTS}
         >
           {text}
@@ -247,10 +325,12 @@ const MarkdownBlock = memo(function MarkdownBlock({
 const MarkdownBody = memo(function MarkdownBody({
   text,
   streaming,
+  document,
   onRunCommand
 }: {
   text: string
   streaming: boolean
+  document: boolean
   onRunCommand?: (command: string, run: boolean) => void
 }) {
   const blocks = useMemo(() => splitStreamingMarkdown(text) ?? [text], [text])
@@ -264,6 +344,7 @@ const MarkdownBody = memo(function MarkdownBody({
             text={block}
             highlight={!streaming || !last}
             streaming={streaming && last}
+            document={document}
             {...(onRunCommand ? { onRunCommand } : {})}
           />
         )
@@ -283,6 +364,7 @@ export function Markdown({
   segmented = false,
   streaming = false,
   fold = true,
+  filePath,
   onRunCommand
 }: {
   text: string
@@ -291,6 +373,8 @@ export function Markdown({
   streaming?: boolean
   /** 消息被可视化拆成多段时不各自折叠，避免一条回复出现多个“展开全文”。 */
   fold?: boolean
+  /** 本地 Markdown 文件的路径：启用文档模式，相对链接和图片按文件所在目录解析。 */
+  filePath?: string
   /** 聊天视图提供的终端运行入口；文件预览不传。 */
   onRunCommand?: (command: string, run: boolean) => void
 }) {
@@ -301,6 +385,19 @@ export function Markdown({
   // Long replies start open: a finished answer or a reopened conversation should not hide its
   // content behind a fold until the reader asks for one.
   const [expanded, setExpanded] = useState(true)
+  // 拖动右栏宽度时 ResizeObserver 会每帧触发；状态没变就不要重新渲染整段 Markdown。
+  const foldableRef = useRef(false)
+  const expandedRef = useRef(true)
+  const updateFoldable = (next: boolean) => {
+    if (foldableRef.current === next) return
+    foldableRef.current = next
+    setFoldable(next)
+  }
+  const updateExpanded = (next: boolean) => {
+    if (expandedRef.current === next) return
+    expandedRef.current = next
+    setExpanded(next)
+  }
   const segments = useMemo(() => (segmented ? splitLongMarkdown(text) : [text]), [text, segmented])
   const visibleSegments = expanded ? segments : segments.slice(0, 1)
 
@@ -313,13 +410,13 @@ export function Markdown({
   useLayoutEffect(() => {
     const content = body.current
     if (!content || !inReply || !fold) {
-      setFoldable(false)
+      updateFoldable(false)
       return
     }
     const measure = () => {
       const over = content.offsetHeight > FOLD_HEIGHT + 8
-      setFoldable(over)
-      if (!over) setExpanded(false)
+      updateFoldable(over)
+      if (!over) updateExpanded(false)
     }
     measure()
     // 图片加载、字体切换和流式追加都会改变内容高度，用 ResizeObserver 跟上。
@@ -329,34 +426,38 @@ export function Markdown({
   }, [inReply, fold])
 
   const clipped = foldable && !expanded
+  const document = filePath !== undefined
 
   return (
-    <div ref={root} className="markdown">
-      <div
-        className={clipped ? 'md-fold md-fold-clipped' : 'md-fold'}
-        style={clipped ? { maxHeight: FOLD_HEIGHT } : undefined}
-      >
-        <div ref={body} className="md-fold-body">
-          {visibleSegments.map((segment, index) => (
-            <MarkdownBody
-              key={index}
-              text={segment}
-              streaming={streaming && index === segments.length - 1}
-              {...(onRunCommand ? { onRunCommand } : {})}
-            />
-          ))}
-        </div>
-      </div>
-      {fold && (foldable || segments.length > 1) ? (
-        <button
-          type="button"
-          className="md-fold-toggle"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((open) => !open)}
+    <MarkdownDocumentPath.Provider value={filePath ?? null}>
+      <div ref={root} className={document ? 'markdown markdown-document' : 'markdown'}>
+        <div
+          className={clipped ? 'md-fold md-fold-clipped' : 'md-fold'}
+          style={clipped ? { maxHeight: FOLD_HEIGHT } : undefined}
         >
-          {expanded ? '收起' : '展开全文'}
-        </button>
-      ) : null}
-    </div>
+          <div ref={body} className="md-fold-body">
+            {visibleSegments.map((segment, index) => (
+              <MarkdownBody
+                key={index}
+                text={segment}
+                streaming={streaming && index === segments.length - 1}
+                document={document}
+                {...(onRunCommand ? { onRunCommand } : {})}
+              />
+            ))}
+          </div>
+        </div>
+        {fold && (foldable || segments.length > 1) ? (
+          <button
+            type="button"
+            className="md-fold-toggle"
+            aria-expanded={expanded}
+            onClick={() => updateExpanded(!expandedRef.current)}
+          >
+            {expanded ? '收起' : '展开全文'}
+          </button>
+        ) : null}
+      </div>
+    </MarkdownDocumentPath.Provider>
   )
 }

@@ -502,8 +502,8 @@ export class WechatRemoteService {
       }
     } catch (error) {
       if (error instanceof Rejection && error.reason === 'chat-busy') notice('对话正在处理上一轮，请稍后再发。')
-      else if (error instanceof Rejection && error.reason === 'wechat-resume-permission') notice('此对话需要在 Antumi 中恢复。')
-      else notice('操作未完成，请在 Antumi 中查看状态。')
+      else if (error instanceof Rejection && error.reason === 'wechat-resume-permission') notice('此对话需要在 Assay 中恢复。')
+      else notice('操作未完成，请在 Assay 中查看状态。')
     } finally {
       if (this.isCurrent(run)) this.store.inputState(input.id, waiting ? 'waiting' : 'handled')
     }
@@ -552,7 +552,7 @@ export class WechatRemoteService {
     if (!this.isCurrent(run) || !this.controls) return
     const current = this.requireConversation(conversation.id)
     if (current.sessionId) return notice('对话已启动。')
-    if (current.chatOptions?.permissionMode === 'bypass') return notice('此对话需要在 Antumi 中恢复。')
+    if (current.chatOptions?.permissionMode === 'bypass') return notice('此对话需要在 Assay 中恢复。')
     await this.controls.resume(current.id, () => {
       if (!this.isCurrent(run)) throw new Rejection('wechat-binding-unavailable')
       this.requireConversation(current.id)
@@ -566,7 +566,7 @@ export class WechatRemoteService {
     const ref = item.id.startsWith('turn:') ? item.id.slice(5) : ''
     const ours = ref.startsWith('wechat-') && this.store.isWaiting(ref)
     const text = ours && item.state === 'completed' ? this.options.replyOf(id, ref) : ''
-    const summary = item.state === 'failed' ? '对话运行失败，请在 Antumi 中查看。' : item.state === 'interrupted' ? '本轮已打断。' : ours ? '本轮已完成。' : 'Antumi 中的对话已完成。'
+    const summary = item.state === 'failed' ? '对话运行失败，请在 Assay 中查看。' : item.state === 'interrupted' ? '本轮已打断。' : ours ? '本轮已完成。' : 'Assay 中的对话已完成。'
     const notification: WechatRemoteNotification | undefined = ours ? undefined : item.state === 'failed' ? 'failed' : 'completed'
     this.post(`turn:${item.stageId}:${item.id}`, text ? this.clean(run, id, text) : summary, { ref: ours ? ref : undefined, notification })
   }
@@ -582,7 +582,7 @@ export class WechatRemoteService {
     const messageId = statusRef ? `status-request:${statusRef}:${key}` : `request:${key}`
     const summary = item.kind === 'approval' ? this.approvalSummary(item, conversation) : this.questionSummary(run, id, item)
     if (!summary || item.at + APPROVAL_LIFE <= this.now()) {
-      const fallback = item.kind === 'approval' ? '对话有操作等待确认，请在 Antumi 中查看。' : '对话有问题等待回答，请在 Antumi 中查看。'
+      const fallback = item.kind === 'approval' ? '对话有操作等待确认，请在 Assay 中查看。' : '对话有问题等待回答，请在 Assay 中查看。'
       this.post(messageId, fallback, { notification })
       return
     }
@@ -639,9 +639,9 @@ export class WechatRemoteService {
   private async answerApproval(run: Running, conversation: Conversation, code: string, decision: 'allow' | 'deny', notice: (text: string) => void): Promise<void> {
     const pending = this.pending(conversation.id, code)
     if (!this.controls || !this.isCurrent(run) || pending?.item.kind !== 'approval' ||
-        this.approvalSummary(pending.item, conversation)?.fingerprint !== pending.request.fingerprint) return notice('审批码已失效，请在 Antumi 中查看。')
+        this.approvalSummary(pending.item, conversation)?.fingerprint !== pending.request.fingerprint) return notice('审批码已失效，请在 Assay 中查看。')
     const choice = oneTimeChoice(pending.item, decision)
-    if (!choice) return notice('此操作需要在 Antumi 中确认。')
+    if (!choice) return notice('此操作需要在 Assay 中确认。')
     this.expireRequest(pending.key)
     await this.controls.respond(conversation.id, pending.item.requestId, { decision, choice: choice.id })
     notice(decision === 'allow' ? '已同意本次操作。' : '已拒绝本次操作。')
@@ -650,7 +650,7 @@ export class WechatRemoteService {
   private async answerQuestion(run: Running, conversation: Conversation, code: string, response: string, notice: (text: string) => void): Promise<void> {
     const pending = this.pending(conversation.id, code)
     if (!this.controls || !this.isCurrent(run) || pending?.item.kind !== 'question' ||
-        this.questionSummary(run, conversation.id, pending.item)?.fingerprint !== pending.request.fingerprint) return notice('回答码已失效，请在 Antumi 中查看。')
+        this.questionSummary(run, conversation.id, pending.item)?.fingerprint !== pending.request.fingerprint) return notice('回答码已失效，请在 Assay 中查看。')
     const question = pending.item.questions[0]
     if (!question) return
     const indices = response.split(',').map((value) => Number(value) - 1)
@@ -723,7 +723,7 @@ export class WechatRemoteService {
   private clean(run: Running, id: string, text: string): string {
     const roots = this.options.get(id).projectPaths.map((root) => ({ root, name: basename(root) }))
     const output = redact(withoutMachinePaths(text, homedir(), roots), [run.account.token, run.account.owner, run.account.bot]).text
-    return output.length > 24_000 ? output.slice(0, 24_000) + '\n（其余内容见 Antumi）' : output
+    return output.length > 24_000 ? output.slice(0, 24_000) + '\n（其余内容见 Assay）' : output
   }
 
   private context(run: Running): string | undefined {

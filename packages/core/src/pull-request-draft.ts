@@ -91,7 +91,7 @@ export function pullRequestPrompt(context: PullRequestContext): string {
   return [
     `为分支 ${context.branch} 合入 ${context.base} 的 pull request 写标题和说明。`,
     '只输出一个 JSON 对象，形如 {"title": "…", "body": "…"}，不要用代码块包起来，不要加解释。',
-    `标题一行，不超过 70 个字符，祈使语气，说这个改动做了什么。说明写为什么要改、用户或调用方看到的行为和之前有什么不同、审阅时要留意什么；不要逐个文件罗列改动${context.fixes ? '；不用写关闭 issue 的那一行，Antumi 会加上' : ''}。`,
+    `标题一行，不超过 70 个字符，祈使语气，说这个改动做了什么。说明写为什么要改、用户或调用方看到的行为和之前有什么不同、审阅时要留意什么；不要逐个文件罗列改动${context.fixes ? '；不用写关闭 issue 的那一行，Assay 会加上' : ''}。`,
     '语言和风格照着提交标题来。',
     ...(context.template ? ['', '项目的 pull request 模板，说明按它的结构写，填上各段，删掉不适用的注释：', ...fence('template', context.template)] : []),
     ...(context.rules ? ['', '项目对 pull request 的规范：', ...fence('rules', context.rules)] : []),

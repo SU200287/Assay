@@ -213,6 +213,8 @@ export class WorktreeService {
     if (worktree.agentCall) await this.conversations.worktreeRemoved?.(worktree.agentCall.id).catch(() => {})
     if (kept) this.conversations.worktreeCleaned?.(kept)
     this.sizes.delete(worktree.path)
+    // Windows 上 git 有时会留下空的工作树目录；先删掉它，否则上级目录也删不掉。
+    await rmdir(worktree.path).catch(() => {})
     // Folders Antumi made for it go when nothing else is left in them; the root it is under stays.
     const root = await this.roots.rootOf(worktree.path)
     for (let dir = path.dirname(worktree.path); root && dir.startsWith(root + path.sep); dir = path.dirname(dir)) {

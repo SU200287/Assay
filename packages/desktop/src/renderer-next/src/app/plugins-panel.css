@@ -9,7 +9,7 @@
   color: var(--text-2);
   padding: 3px 8px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 .plugins-tab:hover { background: var(--fill); color: var(--text); }
@@ -34,12 +34,12 @@
 .plugins-market-main { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 
 .plugins-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.plugins-name strong { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plugins-id { color: var(--text-3); font-size: 9.5px; }
+.plugins-name strong { font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugins-id { color: var(--text-3); font-size: var(--fs-caption); }
 
-.plugins-meta { color: var(--text-3); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugins-meta { color: var(--text-3); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 插件声明的自绘页面：只列出标签，真正的页面由插件页面宿主打开。 */
-.plugins-pages { color: var(--text-3); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.plugins-pages { color: var(--text-3); font-size: var(--fs-caption); line-height: 1.5; overflow-wrap: anywhere; }
 .plugins-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 
 .plugins-actions {
@@ -52,7 +52,7 @@
   max-width: 58%;
 }
 
-.plugins-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: 10.5px; }
+.plugins-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); font-size: var(--fs-caption); }
 
 .plugins-rollback { display: inline-flex; align-items: center; gap: 4px; }
 .plugins-rollback select,
@@ -63,7 +63,7 @@
   color: var(--text);
   padding: 3px 5px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .plugins-confirm {
@@ -77,21 +77,21 @@
   background: var(--danger-bg);
   padding: 6px 8px;
 }
-.plugins-confirm span { flex: 1; min-width: 160px; color: var(--text-2); font-size: 10.5px; line-height: 1.5; }
+.plugins-confirm span { flex: 1; min-width: 160px; color: var(--text-2); font-size: var(--fs-caption); line-height: 1.5; }
 
-.plugins-market-desc { color: var(--text-2); font-size: 10.5px; line-height: 1.5; }
-.plugins-market-desc.muted { color: var(--text-3); font-size: 10px; }
-.plugins-market-link { align-self: flex-start; color: var(--info); font-size: 10px; text-decoration: none; }
+.plugins-market-desc { color: var(--text-2); font-size: var(--fs-caption); line-height: 1.5; }
+.plugins-market-desc.muted { color: var(--text-3); font-size: var(--fs-caption); }
+.plugins-market-link { align-self: flex-start; color: var(--info); font-size: var(--fs-caption); text-decoration: none; }
 .plugins-market-link:hover { text-decoration: underline; }
 
 .plugins-form { display: flex; flex-direction: column; gap: 6px; }
 .plugins-form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .plugins-form-row .real-input { flex: 1; min-width: 160px; }
 
-.plugins-hint { color: var(--text-3); font-size: 10px; line-height: 1.5; }
-.plugins-empty { color: var(--text-3); font-size: 11px; }
-.plugins-error { color: var(--danger); font-size: 10.5px; line-height: 1.5; word-break: break-word; }
-.plugins-status { color: var(--ok); font-size: 10.5px; line-height: 1.5; }
+.plugins-hint { color: var(--text-3); font-size: var(--fs-caption); line-height: 1.5; }
+.plugins-empty { color: var(--text-3); font-size: var(--fs-caption); }
+.plugins-error { color: var(--danger); font-size: var(--fs-caption); line-height: 1.5; word-break: break-word; }
+.plugins-status { color: var(--ok); font-size: var(--fs-caption); line-height: 1.5; }
 
 @media (max-width: 620px) {
   .plugins-row,

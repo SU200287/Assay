@@ -27,7 +27,7 @@
 }
 .review-guide-metrics b {
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -36,7 +36,7 @@
 }
 .review-guide-metrics span {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 .review-guide-row {
   display: flex;
@@ -48,14 +48,14 @@
   flex: none;
   width: 34px;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 .review-guide-row code {
   min-width: 0;
   overflow: hidden;
   color: var(--text-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -99,13 +99,13 @@
   background: var(--fill-2);
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 .review-guide-order-path {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -116,7 +116,7 @@
   background: var(--fill);
   color: var(--text-3);
   padding: 1px 5px;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 .review-guide-kind.kind-added,
 .review-guide-kind.kind-untracked {
@@ -139,11 +139,11 @@
 .review-guide-expand {
   margin-left: auto;
   padding: 2px 7px;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 .review-guide-note .btn {
   padding: 2px 7px;
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 .review-guide-files {
   display: flex;
@@ -175,7 +175,7 @@
   background: transparent;
   color: var(--text);
   padding: 0;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -188,10 +188,10 @@
   flex: none;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 .review-guide-old {
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 .review-guide-note {
   display: flex;
@@ -201,7 +201,7 @@
 .review-guide-load {
   align-self: flex-start;
   padding: 3px 8px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 /* 文件内按 hunk 展示；每一行都是按钮，点击复用现有 diff 预览。 */
@@ -219,7 +219,7 @@
   background: var(--fill);
   color: var(--accent);
   padding: 3px 7px;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   text-align: left;
 }
 .review-guide-hunk-head:hover {
@@ -238,7 +238,7 @@
   color: var(--text-2);
   padding: 1px 7px 1px 0;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
   text-align: left;
 }
@@ -254,7 +254,7 @@
 .review-guide-no {
   color: var(--text-3);
   padding-right: 6px;
-  font-size: 9px;
+  font-size: var(--fs-caption);
   text-align: right;
   user-select: none;
 }

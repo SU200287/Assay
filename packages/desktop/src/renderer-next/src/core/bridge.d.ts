@@ -16,8 +16,19 @@ declare global {
       openWithApps?: () => Promise<unknown>
       openWith?: (path: string, app: string) => Promise<unknown>
       pathForFile?: (file: File) => string
+      notify?: (notice: unknown) => Promise<unknown>
+      onNotificationClick?: (listener: (target: unknown) => void) => () => void
       visualizationCreate?: (document: string) => Promise<unknown>
       visualizationRemove?: (url: string) => Promise<unknown>
+      platform?: string
+      appVersion?: () => Promise<unknown>
+      updateState?: () => Promise<unknown>
+      checkForUpdate?: () => Promise<unknown>
+      installUpdate?: (confirmed?: string[]) => Promise<unknown>
+      skipUpdate?: (version: string | null) => Promise<unknown>
+      setUpdateAutomatic?: (automatic: boolean) => Promise<unknown>
+      setUpdatePrerelease?: (prerelease: boolean) => Promise<unknown>
+      onUpdate?: (listener: (state: unknown) => void) => () => void
     }
   }
 }

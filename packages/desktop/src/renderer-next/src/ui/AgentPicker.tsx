@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   AGENT_KINDS,
   agentDescriptor,
@@ -7,6 +7,8 @@ import {
   type RpcConnection
 } from '@antumi/protocol'
 import { AgentMark } from './AgentMark'
+import { EffortEnergySlider } from './EffortEnergySlider'
+import { energyColorVar } from './energy-effort'
 import { Icon } from './Icon'
 import { effortLabel } from './effort-label'
 import {
@@ -83,6 +85,10 @@ export function AgentPicker({
   )
   const currentModel = resolveChatModel(catalog.models, value.model)
   const effort = effectiveEffort(currentModel, value.effort)
+  const effortIndex = effort ? (currentModel?.efforts.indexOf(effort) ?? -1) : -1
+  const effortStyle = {
+    '--effort-color': energyColorVar(currentModel?.efforts ?? [], effortIndex)
+  } as CSSProperties
   const agentLabel = agentDescriptor(value.agent).label
   const readyAgents = AGENT_KINDS.filter((agent) => isAgentReady(byAgent.get(agent)))
   const currentReady = isAgentReady(byAgent.get(value.agent))
@@ -166,11 +172,20 @@ export function AgentPicker({
         <AgentMark agent={value.agent} size={13} />
         <span className="composer-chip-label">{agentLabel}</span>
         <span className="agent-picker-model">{shownModel}</span>
-        {effort ? <span className="composer-chip-effort">· {effortLabel(effort)}</span> : null}
+        {effort ? (
+          <span className="composer-effort-badge" style={effortStyle}>
+            <i className="composer-effort-dot" aria-hidden="true" />
+            {effortLabel(effort)}
+          </span>
+        ) : null}
         <Icon name="chevron" size={10} />
       </button>
       {open ? (
-        <div className="select-menu agent-picker-menu" role="dialog" aria-label={ariaLabel}>
+        <div
+          className={`select-menu agent-picker-menu${currentModel?.efforts.length ? ' has-effort' : ''}`}
+          role="dialog"
+          aria-label={ariaLabel}
+        >
           <div className="agent-picker-search-row">
             <Icon name="search" size={12} />
             <input
@@ -315,30 +330,13 @@ export function AgentPicker({
 
           {currentModel && currentModel.efforts.length ? (
             <div className="select-menu-efforts">
-              <div className="select-menu-efforts-label">推理强度</div>
-              <div className="select-menu-efforts-chips" role="group" aria-label="推理强度">
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={effort === ''}
-                  className="select-menu-effort"
-                  onClick={() => chooseEffort('')}
-                >
-                  默认
-                </button>
-                {currentModel.efforts.map((each) => (
-                  <button
-                    key={each}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={each === effort}
-                    className="select-menu-effort"
-                    onClick={() => chooseEffort(each)}
-                  >
-                    {effortLabel(each)}
-                  </button>
-                ))}
-              </div>
+              <EffortEnergySlider
+                efforts={currentModel.efforts}
+                value={effort}
+                onChange={chooseEffort}
+                allowDefault
+                ariaLabel="推理强度"
+              />
             </div>
           ) : null}
         </div>

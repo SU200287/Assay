@@ -25,6 +25,7 @@ import {
   waitingReason
 } from './delegation-detail'
 import './delegation-detail.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
@@ -493,7 +494,7 @@ export function DelegationDetailSheet({
               ) : null}
               <label className="delegation-detail-note-label">
                 继续时给成员的说明（可选）
-                <textarea
+                <AutoGrowTextarea
                   value={note}
                   rows={3}
                   maxLength={4000}

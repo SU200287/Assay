@@ -1,4 +1,5 @@
 import '@fontsource-variable/geist-mono'
+import '@fontsource-variable/noto-sans-sc'
 import '@xterm/xterm/css/xterm.css'
 import './ui/tokens.css'
 import './ui/shell.css'
@@ -11,10 +12,12 @@ import { UiCommandBridge } from './app/UiCommandBridge'
 import { ConnectionNotice } from './app/ConnectionNotice'
 import { CommandPalette } from './app/CommandPalette'
 import { AgentNotifications } from './app/AgentNotifications'
+import { startNotificationClicks } from './app/system-notifications'
 import { TaskBoard } from './app/TaskBoard'
 import { ToastHost } from './app/ToastHost'
 import { ConfirmHost } from './ui/ConfirmDialog'
 import { PromptHost } from './ui/PromptDialog'
+import { ProjectDialogHost } from './app/ProjectDialog'
 import { useBrowserOcclusionObserver } from './dock/browser-occlusion'
 // 壳层 P0 样式放在组件样式之后，900px 收口规则才能覆盖更早的响应式声明。
 import './ui/shell-chrome.css'
@@ -109,9 +112,12 @@ function AssayRoot() {
       <ToastHost />
       <ConfirmHost />
       <PromptHost />
+      <ProjectDialogHost />
     </>
   )
 }
+
+startNotificationClicks()
 
 const root = document.getElementById('root')
 if (root) {

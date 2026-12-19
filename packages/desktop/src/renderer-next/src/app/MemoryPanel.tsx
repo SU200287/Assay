@@ -18,6 +18,7 @@ import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 import { confirmAction } from '../ui/confirm'
 import './memory-panel.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // Agent 记忆与知识库面板：只读写 core 已有的 RPC，不改动任何文件，也不把规则复制到这里。
 // 记忆的容量、待审核和替换规则都在 protocol/core；知识库只读取 Obsidian 注册表与目录结构。
@@ -140,7 +141,7 @@ function MemoryForm({
         void save()
       }}
     >
-      <textarea
+      <AutoGrowTextarea
         className="real-input memory-form-text"
         rows={2}
         autoFocus
@@ -510,7 +511,7 @@ function ProjectMemoryForm({ initial, editing, busy, onSave, onCancel }: {
         onSave(written)
       }}
     >
-      <textarea
+      <AutoGrowTextarea
         className="real-input memory-form-text"
         rows={2}
         autoFocus

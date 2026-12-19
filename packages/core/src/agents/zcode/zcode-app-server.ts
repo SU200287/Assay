@@ -32,7 +32,7 @@ const HIDDEN_TOOLS: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanM
 const PLAN_SAVED = '计划已保存到任务里，等它依赖的任务完成后再执行。现在不要实现，也不要再修改计划，回复一句确认即可。'
 const REVISE_PLAN = '继续规划：请完善这个计划后再给我。'
 const DECLINED = '用户拒绝了这次调用。'
-const READ_ONLY_DENIAL = '此阶段只读，Antumi 已拒绝这次修改'
+const READ_ONLY_DENIAL = '此阶段只读，Assay 已拒绝这次修改'
 // The tools that change files: what a read-only stage refuses without asking. Commands still ask,
 // as ZCode decides which are risky.
 const EDIT_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
@@ -667,7 +667,7 @@ export class ZCodeAppServer implements ChatDriver {
         return
       default:
         // Its desktop's own services (account headers, the browser it drives): not Antumi's to give.
-        this.owed.set(id, { id: rawId, error: { code: -32601, message: `Antumi does not handle ${method}` } })
+        this.owed.set(id, { id: rawId, error: { code: -32601, message: `Assay does not handle ${method}` } })
     }
   }
 
@@ -692,7 +692,7 @@ export class ZCodeAppServer implements ChatDriver {
     const title = describeClaudeTool(request.toolName, input) || request.toolName
     if (readTool && allow?.response) { this.owed.set(String(rawId), { id: rawId, result: allow.response }); return }
     if (fenced || readOnly) {
-      const reason = fenced ? `参考项目只读，Antumi 已拒绝修改 ${fenced}` : READ_ONLY_DENIAL
+      const reason = fenced ? `参考项目只读，Assay 已拒绝修改 ${fenced}` : READ_ONLY_DENIAL
       this.items.put({ id: itemId, kind: 'approval', requestId: request.requestId, tool: request.toolName, title, detail: reason, toolItemId, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
       this.denied.add(toolItemId)
       this.owed.set(String(rawId), { id: rawId, result: refusal(reason) })

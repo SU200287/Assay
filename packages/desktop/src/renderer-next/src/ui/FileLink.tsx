@@ -7,6 +7,21 @@ import './file-link.css'
 
 export { isFileTarget, isFilePath }
 
+/** 切到文件页签并打开指定文件；面板可能还挂在别的页签上，等它挂载两帧后再投递定位事件。 */
+export function openFileInFilesTab(file: string, line?: number, col?: number): void {
+  window.dispatchEvent(new CustomEvent('assay:open-dock-tab', { detail: { tab: 'files' } }))
+  const detail = {
+    path: file,
+    ...(line !== undefined ? { line } : {}),
+    ...(col !== undefined ? { col } : {})
+  }
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      window.dispatchEvent(new CustomEvent('assay:open-file', { detail }))
+    })
+  })
+}
+
 // A file path the agent printed, absolute or relative to the conversation workspace, optionally
 // with `:line[:col]`. Hovering or focusing it reveals the same actions the desktop shell offers
 // for a file; clicking lands on the line. The menu is portaled so a table's overflow cannot clip it.
@@ -73,18 +88,7 @@ export function FileLink({ path }: { path: string }) {
   const openInPanel = (event?: MouseEvent) => {
     event?.stopPropagation()
     closeMenu()
-    // 文件面板可能还挂载在别的页签上；先切过去，等它挂载两帧后再投递定位事件。
-    window.dispatchEvent(new CustomEvent('assay:open-dock-tab', { detail: { tab: 'files' } }))
-    const detail = {
-      path: file,
-      ...(line !== undefined ? { line } : {}),
-      ...(target?.col !== undefined ? { col: target.col } : {})
-    }
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent('assay:open-file', { detail }))
-      })
-    })
+    openFileInFilesTab(file, line, target?.col)
   }
   const openDefault = () => {
     closeMenu()

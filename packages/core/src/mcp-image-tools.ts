@@ -36,7 +36,7 @@ export function imageToolsOverCore(
     const { model, prompt, size, count, quality } = parsed.data
     try {
       return await withCore(async (rpc): Promise<McpResult> => {
-        if (!rpc.features.includes('workbuddy-images')) return text('这个版本的 Antumi 不支持用 WorkBuddy 画图。', true)
+        if (!rpc.features.includes('workbuddy-images')) return text('这个版本的 Assay 不支持用 WorkBuddy 画图。', true)
         if (!model && !prompt) {
           const { models } = await rpc.call('workbuddy.imageModels', { conversationId })
           if (models.length === 0) return text('这个 WorkBuddy 账号现在没有可用的图片模型。')

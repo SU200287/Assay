@@ -10,7 +10,7 @@ const BUILTINS = new Set(['bash', 'pwsh', 'write', 'edit', 'read', 'read_image',
 export const dshDialect: AcpDialect = {
   name: 'DeepSeek Harness', idPrefix: 'dsh',
   modes: Object.fromEntries(DSH_MODES.map((mode) => [mode, mode])),
-  initializeError: (result) => Runtime.safeParse(result).success ? null : 'DeepSeek Harness 的 Antumi 运行时版本不兼容，请重新安装运行时插件',
+  initializeError: (result) => Runtime.safeParse(result).success ? null : 'DeepSeek Harness 的 Assay 运行时版本不兼容，请重新安装运行时插件',
   models: { method: '_antumi/models', parse: (result) => Models.safeParse(result).data?.models ?? null },
   toolName: (_input, name) => name && BUILTINS.has(name) ? null : name?.startsWith('mcp__antumi__') ? `antumi.${name.slice('mcp__antumi__'.length)}` : name ?? null,
   requests: {

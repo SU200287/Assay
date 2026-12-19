@@ -51,7 +51,7 @@ export const cursor: AgentAdapter = {
     mcp: (server, stage) => cursorMcpServer(server, readyFile(stage), stage.planOnly),
     prepare: async (stage, mcp) => {
       const command = await requireCursorCli()
-      if (!mcp) throw new Rejection('cursor-mcp-unavailable', 'Cursor 需要 Antumi MCP 配置')
+      if (!mcp) throw new Rejection('cursor-mcp-unavailable', 'Cursor 需要 Assay MCP 配置')
       await prepareCursorMcp(readyFile(stage))
       return { command }
     },

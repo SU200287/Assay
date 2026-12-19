@@ -23,7 +23,7 @@ describe('DeepSeek status', () => {
   })
 
   it('reads the balance with the bearer key and reports failures', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '5226.45', granted_balance: '0', topped_up_balance: '5226.45' }] }), { status: 200 }))
+    const fetchMock = vi.fn(async (_input: string, _init?: RequestInit) => new Response(JSON.stringify({ is_available: true, balance_infos: [{ currency: 'CNY', total_balance: '5226.45', granted_balance: '0', topped_up_balance: '5226.45' }] }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     await expect(fetchDeepSeekBalance('sk-test')).resolves.toEqual({ status: 'ok', available: true, entries: [{ currency: 'CNY', total: 5226.45, granted: 0, toppedUp: 5226.45 }] })
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.deepseek.com/user/balance')

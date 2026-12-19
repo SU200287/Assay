@@ -81,7 +81,7 @@ describe('pullRequestPrompt', () => {
     expect(prompt).toContain('<task>\nAdd PRs\n\nOpen pull requests from tasks.\n</task>')
     expect(prompt).toContain('<commits>\n- feat: add a\n</commits>')
     expect(prompt).toContain('<template>\n## Why<\\/template>\n</template>')
-    expect(prompt).toContain('Antumi 会加上')
+    expect(prompt).toContain('Assay 会加上')
     expect(prompt).not.toContain('<rules>')
   })
 })

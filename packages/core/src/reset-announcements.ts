@@ -10,7 +10,7 @@ const STATUS_URL = 'https://limitreset.net/api/v1/status'
 const CODEX_RESETS_URL = 'https://codex-resets.com/api/v1/status'
 // limitreset.net checks Codex Resets often; this long without a success, its Codex news is stale.
 const SOURCE_STALE_MS = 6 * 60 * 60_000
-const HEADERS = { 'User-Agent': 'Antumi (+https://github.com/flyhero/antumi)' }
+const HEADERS = { 'User-Agent': 'Assay (+https://github.com/SU200287/Assay)' }
 // Announcements come every few days, and land hours after; an hour apart misses nothing worth having.
 const POLL_MS = 60 * 60_000
 // Asking by hand (the usage card's 立即刷新) goes no faster than this.

@@ -3,7 +3,7 @@ import type { RpcConnection } from '@antumi/protocol'
 // What every call answers when the server is not under its conversation's agent: an agent's own
 // background service, started from one chat's shell with that chat's config, may carry on another
 // chat's turn, and would otherwise act as the first (#65).
-export const OUTSIDE_AGENT_REFUSAL = 'Antumi 工具不可用：这个回合不在 Antumi 为本会话启动、仍在运行的智能体进程里（比如智能体自己的后台服务接手了续跑），Antumi 无法确认它属于哪条会话，不会代它行事。请回到 Antumi 的会话里继续。'
+export const OUTSIDE_AGENT_REFUSAL = 'Assay 工具不可用：这个回合不在 Assay 为本会话启动、仍在运行的智能体进程里（比如智能体自己的后台服务接手了续跑），Assay 无法确认它属于哪条会话，不会代它行事。请回到 Assay 的会话里继续。'
 
 // Asks core once whether this process runs under its conversation's agent, and from then on
 // answers each call with the refusal, or null to let it through. The tools stay listed either way:

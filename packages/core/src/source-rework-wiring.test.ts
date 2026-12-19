@@ -318,7 +318,7 @@ describe('after the handover, wired as core runs it', () => {
       const failed = writebackStore.writes({ kind: 'task', id: task.id }).find((write) => write.kind === 'status' && write.state === 'failed')!
       await writeback.retry(failed.id)
     }],
-    ['a move by hand in Antumi', async () => { await writeback.transition({ kind: 'task', id: task.id }, 'resolve') }]
+    ['a move by hand in Assay', async () => { await writeback.transition({ kind: 'task', id: task.id }, 'resolve') }]
   ])('accepts nothing after %s, until someone else finishes the issue', async (_name, write) => {
     // The handover's rule is refused: the issue stays the user's, in progress, and that is the baseline.
     refuse = true
@@ -362,7 +362,7 @@ describe('after the handover, wired as core runs it', () => {
     expect(tasks.get(task.id)?.status).toBe('running')
     expect(chat).toHaveLength(1)
     expect(chat[0]?.ref).toBe(`source-pull-request:${runId}:1`)
-    expect(chat[0]?.text).toContain('这是 Antumi 自动交回的')
+    expect(chat[0]?.text).toContain('这是 Assay 自动交回的')
     expect(chat[0]?.text).toContain('Keep the query string')
     expect(chat[0]?.text).not.toContain('Rewrite it all')
     expect(chat[0]?.text.indexOf('Keep the query string')).toBeLessThan(chat[0]?.text.indexOf('</untrusted-source>') ?? 0)

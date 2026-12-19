@@ -82,7 +82,7 @@ describe('plugin packages', () => {
     await writeFile(path.join(root, 'manifest.json'), JSON.stringify({ ...manifest, contributes: { pages: [...manifest.contributes.pages, ...manifest.contributes.pages] } }))
     await expect(readManifest(root, '0.19.6')).rejects.toThrow('重复')
     await writeFile(path.join(root, 'manifest.json'), JSON.stringify({ ...manifest, engines: { antumi: '>=9.0.0' }, contributes: { future: true } }))
-    await expect(readManifest(root, '0.19.6')).rejects.toThrow('插件版本无效或不兼容当前 Antumi')
+    await expect(readManifest(root, '0.19.6')).rejects.toThrow('插件版本无效或不兼容当前 Assay')
   })
 
   it('lists every ZIP on the latest release and refuses a release with none', async () => {

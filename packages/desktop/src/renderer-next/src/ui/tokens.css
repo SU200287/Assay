@@ -1,166 +1,561 @@
 /* Workbench's shell tokens. The canonical table lives in DESIGN.md; the old renderer still keeps
-   its own block in styles.css until it is retired, so these values are copied, not re-invented.
+   its own block in renderer/src/styles.css until it is retired, so these values follow that block
+   instead of re-inventing a palette.
 
-   主题方向：中性冷灰画布 + 深墨文字 + 唯一的赤陶强调色。
-   画布保持中性，暖色只出现在需要动手的地方；浅色和深色共用同一套语义名。 */
+   主题方向：中性灰画布 + 深墨文字 + 唯一的赤陶强调色；另有一组只用于推理强度、运行态与
+   发送就绪的能量光谱（--energy-1…5）。浅色和深色共用同一套语义名。 */
+
+@font-face {
+  font-family: 'Geist';
+  src: url('../assets/fonts/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
 
-  /* 画布与表面：中性冷灰画布，主内容抬一层，浮层再抬一层。 */
-  --bg: #f2f4f7;
+  /* 画布与表面：中性灰画布略沉，主内容与浮层依次抬一层。 */
+  --bg: #f2f2f4;
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-sunken: #e9edf2;
+  --surface-glass: rgb(255 255 255 / 76%);
+  --surface-sunken: #f7f7f8;
 
-  /* 边线分档：日常分隔、控件边、需要看清的边。 */
-  --border: #e3e5e8;
-  --border-2: #d5d8dc;
-  --border-strong: #bfc4ca;
+  /* 边线分档：用透明度而不是固定灰，叠在任何底上都成立。 */
+  --border: rgb(0 0 0 / 6%);
+  --border-2: rgb(0 0 0 / 10%);
+  --border-strong: rgb(0 0 0 / 17%);
 
   /* 三级灰度分别用于正文、说明和计数，保证小字在侧栏和正文底色上都可读。 */
-  --text: #202733;
-  --text-2: #485568;
-  --text-3: #5c6879;
+  --text: #17181a;
+  --text-2: #5b5f66;
+  --text-3: #8a8f97;
 
   /* 唯一色相：赤陶。实色只给要用户动手的那个动作。 */
-  --accent: #ad4524;
+  --accent: #c2542d;
   --accent-text: #ffffff;
-  --accent-bg: rgb(173 69 36 / 9%);
-  --focus: color-mix(in srgb, var(--accent) 58%, transparent);
+  --accent-bg: rgb(194 84 45 / 9%);
+  --focus: color-mix(in srgb, var(--accent) 40%, transparent);
 
   /* 填充一律半透明，叠在画布、表面和弹层上都成立。 */
-  --fill: rgb(20 24 28 / 4%);
-  --fill-2: rgb(20 24 28 / 7%);
+  --fill: rgb(0 0 0 / 4%);
+  --fill-2: rgb(0 0 0 / 7%);
 
   /* 用户消息是暖纸色，和中性画布分开；不是动作色，只做低饱和底色。 */
-  --user-bubble: #fbf0e9;
-  --user-bubble-border: #f0dfd4;
+  --user-bubble: #f7ece6;
+  --user-bubble-border: #ecd9cf;
 
-  /* 状态色：在暖纸底上保持可读，不单独承担语义。 */
-  --ok: #2f7a4c;
-  --ok-bg: rgb(47 122 76 / 10%);
-  --warn: #926804;
-  --warn-bg: rgb(146 104 4 / 10%);
-  --danger: #b3261e;
-  --danger-bg: rgb(179 38 30 / 8%);
-  --info: #0b63c7;
-  --code-bg: #f3f5f7;
-  --diff-add: rgb(47 122 76 / 10%);
-  --diff-del: rgb(179 38 30 / 9%);
-  --diff-add-line: rgb(47 122 76 / 34%);
-  --diff-del-line: rgb(179 38 30 / 30%);
+  /* 状态色：在浅色底上保持可读，不单独承担语义。 */
+  --ok: #2e9a63;
+  --ok-bg: rgb(46 154 99 / 10%);
+  --warn: #a96800;
+  --warn-bg: rgb(169 104 0 / 11%);
+  --danger: #c0392b;
+  --danger-bg: rgb(192 57 43 / 9%);
+  --info: #3b6df6;
+  --code-bg: #f7f7f8;
+  --diff-add: rgb(46 154 99 / 10%);
+  --diff-del: rgb(192 57 43 / 9%);
+  --diff-add-line: rgb(46 154 99 / 34%);
+  --diff-del-line: rgb(192 57 43 / 30%);
 
-  /* 形状一族：控件、行、卡片、面板、大容器。 */
+  /* 能量光谱：蓝 → 靛 → 紫 → 洋红。只用于推理强度、运行态流光和发送就绪，不做装饰。 */
+  --energy-1: #3f6bf5;
+  --energy-2: #5c5bf5;
+  --energy-3: #7d4ff2;
+  --energy-4: #a446ec;
+  --energy-5: #c94ee4;
+
+  /* 字阶：最小 11px，避免 9.5 / 10px 在 Windows 中文环境里发虚。 */
+  --fs-caption: 11px;
+  --fs-small: 12px;
+  --fs-body-sm: 13px;
+  --fs-ui: 14px;
+  --fs-body: 15px;
+  --fs-title: 17px;
+  --fs-heading: 22px;
+  --fs-display: 30px;
+  --fs-display-sm: 26px;
+  --fs-metric: 19px;
+
+  /* 形状一族：控件、行、卡片、面板、输入框、大容器。 */
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
+  --radius-composer: 24px;
   --radius-pill: 999px;
 
-  /* 三档高度：静止控件、卡片、浮在页面上的弹层。 */
-  --shadow-xs: 0 1px 1px rgb(15 20 25 / 5%);
-  --shadow: 0 1px 2px rgb(15 20 25 / 7%), 0 2px 8px rgb(15 20 25 / 5%);
-  --shadow-float: 0 18px 40px rgb(10 15 20 / 14%), 0 4px 12px rgb(10 15 20 / 8%);
-  --shadow-lg: 0 28px 70px rgb(10 15 20 / 20%), 0 8px 20px rgb(10 15 20 / 9%);
+  /* 材质：内高光 + 环境影，静止卡片不再只靠一条发丝边。 */
+  --inner-hi: inset 0 1px 0 rgb(255 255 255 / 75%);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 5%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 5%);
+  --shadow-float: 0 18px 50px rgb(0 0 0 / 16%), 0 4px 14px rgb(0 0 0 / 7%);
+  --shadow-lg: 0 24px 70px rgb(0 0 0 / 20%), 0 6px 16px rgb(0 0 0 / 8%);
+  --shadow-composer: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 36px rgb(0 0 0 / 7%);
 
-  /* Codex uses a licensed Söhne-like face; the system UI stack is the closest free match:
-     Segoe UI Variable on Windows, SF Pro on macOS, with the native Chinese face after them. */
-  --font: system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Mono', 'PingFang SC', 'Microsoft YaHei UI', monospace;
+  /* 动效：微交互即时，浮层稍长，能量流光缓慢循环。 */
+  --motion-micro: 120ms;
+  --motion-base: 180ms;
+  --motion-panel: 240ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+
+  /* 界面与聊天统一使用随应用打包的 Geist（拉丁）+ Noto Sans SC（中文 OFL）；系统字体兜底。 */
+  --font: 'Geist', 'Noto Sans SC Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --chat-font: var(--font);
+  --mono: 'Geist Mono Variable', 'Geist Mono', 'Cascadia Mono', Menlo, Consolas, 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', monospace;
 }
 
-/* 深色是同一套中性灰在暗处：不做纯黑，保持层级差，暖色只留在 accent。 */
+/* 深色与 DESIGN.md 默认配色一致：纯黑画布，容器抬一层，暖色只留在 accent。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    --bg: #10141b;
-    --surface: #181d25;
-    --surface-raised: #212833;
-    --surface-sunken: #0d0f11;
+    --bg: #000000;
+    --surface: #0e0e10;
+    --surface-raised: #151518;
+    --surface-glass: rgb(22 22 26 / 74%);
+    --surface-sunken: #0a0a0c;
 
-    --border: #2c3440;
-    --border-2: #384352;
-    --border-strong: #4a4f56;
+    --border: rgb(255 255 255 / 7%);
+    --border-2: rgb(255 255 255 / 11%);
+    --border-strong: rgb(255 255 255 / 20%);
 
-    --text: #edf1f7;
-    --text-2: #bfc9d8;
-    --text-3: #96a4b7;
+    --text: #ffffff;
+    --text-2: #a9adb6;
+    --text-3: #70747d;
 
-    --accent: #f39a70;
-    --accent-text: #1d110a;
-    --accent-bg: rgb(243 154 112 / 16%);
-    --focus: color-mix(in srgb, var(--accent) 62%, transparent);
+    --accent: #e0754c;
+    --accent-text: #1a0f0a;
+    --accent-bg: rgb(224 117 76 / 14%);
+    --focus: color-mix(in srgb, var(--accent) 40%, transparent);
 
     --fill: rgb(255 255 255 / 6%);
     --fill-2: rgb(255 255 255 / 10%);
 
-    --user-bubble: #322823;
-    --user-bubble-border: #4a3932;
+    --user-bubble: #2b2320;
+    --user-bubble-border: #443630;
 
-    --ok: #46c98c;
-    --ok-bg: rgb(70 201 140 / 13%);
-    --warn: #efbd28;
-    --warn-bg: rgb(239 189 40 / 12%);
-    --danger: #ef6b62;
-    --danger-bg: rgb(239 107 98 / 12%);
-    --info: #6cb6ff;
-    --code-bg: #141619;
-    --diff-add: rgb(70 201 140 / 12%);
-    --diff-del: rgb(239 107 98 / 11%);
-    --diff-add-line: rgb(70 201 140 / 34%);
-    --diff-del-line: rgb(239 107 98 / 30%);
+    --ok: #4ccf92;
+    --ok-bg: rgb(76 207 146 / 13%);
+    --warn: #f0bd2e;
+    --warn-bg: rgb(240 189 46 / 13%);
+    --danger: #f07167;
+    --danger-bg: rgb(240 113 103 / 13%);
+    --info: #6ea8ff;
+    --code-bg: #121214;
+    --diff-add: rgb(76 207 146 / 12%);
+    --diff-del: rgb(240 113 103 / 11%);
+    --diff-add-line: rgb(76 207 146 / 34%);
+    --diff-del-line: rgb(240 113 103 / 30%);
 
-    --shadow-xs: none;
+    /* 深色下光谱提亮，保持发光感。 */
+    --energy-1: #6b8cff;
+    --energy-2: #8a7bff;
+    --energy-3: #b476ff;
+    --energy-4: #d67bff;
+    --energy-5: #f07cff;
+
+    --inner-hi: inset 0 1px 0 rgb(255 255 255 / 7%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 50%);
     --shadow: none;
-    --shadow-float: 0 18px 40px rgb(0 0 0 / 55%), 0 4px 12px rgb(0 0 0 / 40%);
-    --shadow-lg: 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
+    --shadow-card: inset 0 1px 0 rgb(255 255 255 / 5%), 0 18px 50px rgb(0 0 0 / 55%);
+    --shadow-float: inset 0 1px 0 rgb(255 255 255 / 8%), 0 26px 70px rgb(0 0 0 / 72%), 0 6px 18px rgb(0 0 0 / 50%);
+    --shadow-lg: inset 0 1px 0 rgb(255 255 255 / 8%), 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
+    --shadow-composer: inset 0 1px 0 rgb(255 255 255 / 6%), 0 16px 46px rgb(0 0 0 / 55%);
   }
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #10141b;
-  --surface: #181d25;
-  --surface-raised: #212833;
-  --surface-sunken: #0d0f11;
+  --bg: #000000;
+  --surface: #0e0e10;
+  --surface-raised: #151518;
+  --surface-glass: rgb(22 22 26 / 74%);
+  --surface-sunken: #0a0a0c;
 
-  --border: #2c3440;
-  --border-2: #384352;
-  --border-strong: #4a4f56;
+  --border: rgb(255 255 255 / 7%);
+  --border-2: rgb(255 255 255 / 11%);
+  --border-strong: rgb(255 255 255 / 20%);
 
-  --text: #edf1f7;
-  --text-2: #bfc9d8;
-  --text-3: #96a4b7;
+  --text: #ffffff;
+  --text-2: #a9adb6;
+  --text-3: #70747d;
 
-  --accent: #f39a70;
-  --accent-text: #1d110a;
-  --accent-bg: rgb(243 154 112 / 16%);
-  --focus: color-mix(in srgb, var(--accent) 62%, transparent);
+  --accent: #e0754c;
+  --accent-text: #1a0f0a;
+  --accent-bg: rgb(224 117 76 / 14%);
+  --focus: color-mix(in srgb, var(--accent) 40%, transparent);
 
   --fill: rgb(255 255 255 / 6%);
   --fill-2: rgb(255 255 255 / 10%);
 
-  --user-bubble: #322823;
-  --user-bubble-border: #4a3932;
+  --user-bubble: #2b2320;
+  --user-bubble-border: #443630;
 
-  --ok: #46c98c;
-  --ok-bg: rgb(70 201 140 / 13%);
-  --warn: #efbd28;
-  --warn-bg: rgb(239 189 40 / 12%);
-  --danger: #ef6b62;
-  --danger-bg: rgb(239 107 98 / 12%);
-  --info: #6cb6ff;
-  --code-bg: #141619;
-  --diff-add: rgb(70 201 140 / 12%);
-  --diff-del: rgb(239 107 98 / 11%);
-  --diff-add-line: rgb(70 201 140 / 34%);
-  --diff-del-line: rgb(239 107 98 / 30%);
+  --ok: #4ccf92;
+  --ok-bg: rgb(76 207 146 / 13%);
+  --warn: #f0bd2e;
+  --warn-bg: rgb(240 189 46 / 13%);
+  --danger: #f07167;
+  --danger-bg: rgb(240 113 103 / 13%);
+  --info: #6ea8ff;
+  --code-bg: #121214;
+  --diff-add: rgb(76 207 146 / 12%);
+  --diff-del: rgb(240 113 103 / 11%);
+  --diff-add-line: rgb(76 207 146 / 34%);
+  --diff-del-line: rgb(240 113 103 / 30%);
 
-  --shadow-xs: none;
+  /* 深色下光谱提亮，保持发光感。 */
+  --energy-1: #6b8cff;
+  --energy-2: #8a7bff;
+  --energy-3: #b476ff;
+  --energy-4: #d67bff;
+  --energy-5: #f07cff;
+
+  --inner-hi: inset 0 1px 0 rgb(255 255 255 / 7%);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 50%);
   --shadow: none;
-  --shadow-float: 0 18px 40px rgb(0 0 0 / 55%), 0 4px 12px rgb(0 0 0 / 40%);
-  --shadow-lg: 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 5%), 0 18px 50px rgb(0 0 0 / 55%);
+  --shadow-float: inset 0 1px 0 rgb(255 255 255 / 8%), 0 26px 70px rgb(0 0 0 / 72%), 0 6px 18px rgb(0 0 0 / 50%);
+  --shadow-lg: inset 0 1px 0 rgb(255 255 255 / 8%), 0 28px 70px rgb(0 0 0 / 70%), 0 8px 20px rgb(0 0 0 / 45%);
+  --shadow-composer: inset 0 1px 0 rgb(255 255 255 / 6%), 0 16px 46px rgb(0 0 0 / 55%);
+}
+
+/* ---------- 五套配色：只覆盖颜色与能量光谱令牌，圆角、字体、间距不动 ---------- */
+
+:root[data-palette='indigo'] {
+  --bg: #fcfcfd;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-glass: rgb(255 255 255 / 76%);
+  --surface-sunken: #f5f6f8;
+  --border: rgb(20 24 48 / 6%);
+  --border-2: rgb(20 24 48 / 10%);
+  --border-strong: rgb(20 24 48 / 18%);
+  --text: #17181c;
+  --text-2: #5c6170;
+  --text-3: #898e9d;
+  --accent: #5e6ad2;
+  --accent-text: #ffffff;
+  --accent-bg: rgb(94 106 210 / 10%);
+  --fill: rgb(20 24 48 / 4%);
+  --fill-2: rgb(20 24 48 / 7%);
+  --user-bubble: #eef0fc;
+  --user-bubble-border: #dde1f7;
+  --code-bg: #f7f7fb;
+  --energy-1: #3f6bf5;
+  --energy-2: #5457f2;
+  --energy-3: #6c4ff0;
+  --energy-4: #8d47e8;
+  --energy-5: #b049e2;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-palette='indigo'] {
+    --bg: #08090a;
+    --surface: #0f1011;
+    --surface-raised: #17181c;
+    --surface-glass: rgb(23 24 28 / 74%);
+    --surface-sunken: #0b0c0e;
+    --border: rgb(255 255 255 / 7%);
+    --border-2: rgb(255 255 255 / 11%);
+    --border-strong: rgb(255 255 255 / 20%);
+    --text: #ffffff;
+    --text-2: #a9adba;
+    --text-3: #737886;
+    --accent: #7170ff;
+    --accent-text: #0f0f1a;
+    --accent-bg: rgb(113 112 255 / 16%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --user-bubble: #20222f;
+    --user-bubble-border: #333750;
+    --code-bg: #121318;
+    --energy-1: #6b8cff;
+    --energy-2: #847bff;
+    --energy-3: #a276ff;
+    --energy-4: #c878ff;
+    --energy-5: #e679f2;
+  }
+}
+
+:root[data-theme='dark'][data-palette='indigo'] {
+  --bg: #08090a;
+  --surface: #0f1011;
+  --surface-raised: #17181c;
+  --surface-glass: rgb(23 24 28 / 74%);
+  --surface-sunken: #0b0c0e;
+  --border: rgb(255 255 255 / 7%);
+  --border-2: rgb(255 255 255 / 11%);
+  --border-strong: rgb(255 255 255 / 20%);
+  --text: #ffffff;
+  --text-2: #a9adba;
+  --text-3: #737886;
+  --accent: #7170ff;
+  --accent-text: #0f0f1a;
+  --accent-bg: rgb(113 112 255 / 16%);
+  --fill: rgb(255 255 255 / 6%);
+  --fill-2: rgb(255 255 255 / 10%);
+  --user-bubble: #20222f;
+  --user-bubble-border: #333750;
+  --code-bg: #121318;
+  --energy-1: #6b8cff;
+  --energy-2: #847bff;
+  --energy-3: #a276ff;
+  --energy-4: #c878ff;
+  --energy-5: #e679f2;
+}
+
+:root[data-palette='nord'] {
+  --bg: #eceff4;
+  --surface: #f8f9fb;
+  --surface-raised: #ffffff;
+  --surface-glass: rgb(248 249 251 / 76%);
+  --surface-sunken: #e5e9f0;
+  --border: rgb(46 52 64 / 8%);
+  --border-2: rgb(46 52 64 / 13%);
+  --border-strong: rgb(46 52 64 / 22%);
+  --text: #2e3440;
+  --text-2: #4c566a;
+  --text-3: #7b8499;
+  --accent: #5e81ac;
+  --accent-text: #ffffff;
+  --accent-bg: rgb(94 129 172 / 12%);
+  --fill: rgb(46 52 64 / 5%);
+  --fill-2: rgb(46 52 64 / 9%);
+  --user-bubble: #eaf0f6;
+  --user-bubble-border: #d4e0ec;
+  --code-bg: #eef2f7;
+  --energy-1: #4c8fda;
+  --energy-2: #5f86dc;
+  --energy-3: #7c7de0;
+  --energy-4: #9f74df;
+  --energy-5: #c877de;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-palette='nord'] {
+    --bg: #2e3440;
+    --surface: #3b4252;
+    --surface-raised: #434c5e;
+    --surface-glass: rgb(67 76 94 / 76%);
+    --surface-sunken: #272c36;
+    --border: rgb(255 255 255 / 8%);
+    --border-2: rgb(255 255 255 / 13%);
+    --border-strong: rgb(255 255 255 / 22%);
+    --text: #eceff4;
+    --text-2: #c0c8d8;
+    --text-3: #8b95a8;
+    --accent: #88c0d0;
+    --accent-text: #1e2630;
+    --accent-bg: rgb(136 192 208 / 16%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --user-bubble: #3b4558;
+    --user-bubble-border: #4c5970;
+    --code-bg: #333a49;
+    --energy-1: #7fb4ff;
+    --energy-2: #8f9dfc;
+    --energy-3: #a98cf5;
+    --energy-4: #c585ec;
+    --energy-5: #e384e3;
+  }
+}
+
+:root[data-theme='dark'][data-palette='nord'] {
+  --bg: #2e3440;
+  --surface: #3b4252;
+  --surface-raised: #434c5e;
+  --surface-glass: rgb(67 76 94 / 76%);
+  --surface-sunken: #272c36;
+  --border: rgb(255 255 255 / 8%);
+  --border-2: rgb(255 255 255 / 13%);
+  --border-strong: rgb(255 255 255 / 22%);
+  --text: #eceff4;
+  --text-2: #c0c8d8;
+  --text-3: #8b95a8;
+  --accent: #88c0d0;
+  --accent-text: #1e2630;
+  --accent-bg: rgb(136 192 208 / 16%);
+  --fill: rgb(255 255 255 / 6%);
+  --fill-2: rgb(255 255 255 / 10%);
+  --user-bubble: #3b4558;
+  --user-bubble-border: #4c5970;
+  --code-bg: #333a49;
+  --energy-1: #7fb4ff;
+  --energy-2: #8f9dfc;
+  --energy-3: #a98cf5;
+  --energy-4: #c585ec;
+  --energy-5: #e384e3;
+}
+
+:root[data-palette='paper'] {
+  --bg: #f4efe6;
+  --surface: #fbf8f2;
+  --surface-raised: #fffdf9;
+  --surface-glass: rgb(251 248 242 / 76%);
+  --surface-sunken: #ece5d8;
+  --border: rgb(58 47 34 / 8%);
+  --border-2: rgb(58 47 34 / 14%);
+  --border-strong: rgb(58 47 34 / 23%);
+  --text: #2b241b;
+  --text-2: #6a5a47;
+  --text-3: #9a8a75;
+  --accent: #a36d1c;
+  --accent-text: #ffffff;
+  --accent-bg: rgb(163 109 28 / 11%);
+  --fill: rgb(58 47 34 / 5%);
+  --fill-2: rgb(58 47 34 / 9%);
+  --user-bubble: #f3e6d4;
+  --user-bubble-border: #e5d3b8;
+  --code-bg: #f2ece1;
+  --energy-1: #b8771f;
+  --energy-2: #d07a3c;
+  --energy-3: #d46c6c;
+  --energy-4: #c0649c;
+  --energy-5: #a564d4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-palette='paper'] {
+    --bg: #1a1714;
+    --surface: #231f1a;
+    --surface-raised: #2c2721;
+    --surface-glass: rgb(44 39 33 / 76%);
+    --surface-sunken: #14110f;
+    --border: rgb(255 255 255 / 8%);
+    --border-2: rgb(255 255 255 / 13%);
+    --border-strong: rgb(255 255 255 / 22%);
+    --text: #f5efe5;
+    --text-2: #c4b8a6;
+    --text-3: #8f8372;
+    --accent: #d9a24f;
+    --accent-text: #241809;
+    --accent-bg: rgb(217 162 79 / 16%);
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --user-bubble: #33291f;
+    --user-bubble-border: #463a2d;
+    --code-bg: #1c1814;
+    --energy-1: #e3a74f;
+    --energy-2: #e89a6e;
+    --energy-3: #e98a9e;
+    --energy-4: #d486c8;
+    --energy-5: #b48bec;
+  }
+}
+
+:root[data-theme='dark'][data-palette='paper'] {
+  --bg: #1a1714;
+  --surface: #231f1a;
+  --surface-raised: #2c2721;
+  --surface-glass: rgb(44 39 33 / 76%);
+  --surface-sunken: #14110f;
+  --border: rgb(255 255 255 / 8%);
+  --border-2: rgb(255 255 255 / 13%);
+  --border-strong: rgb(255 255 255 / 22%);
+  --text: #f5efe5;
+  --text-2: #c4b8a6;
+  --text-3: #8f8372;
+  --accent: #d9a24f;
+  --accent-text: #241809;
+  --accent-bg: rgb(217 162 79 / 16%);
+  --fill: rgb(255 255 255 / 6%);
+  --fill-2: rgb(255 255 255 / 10%);
+  --user-bubble: #33291f;
+  --user-bubble-border: #463a2d;
+  --code-bg: #1c1814;
+  --energy-1: #e3a74f;
+  --energy-2: #e89a6e;
+  --energy-3: #e98a9e;
+  --energy-4: #d486c8;
+  --energy-5: #b48bec;
+}
+
+:root[data-palette='catppuccin'] {
+  --bg: #e6e9ef;
+  --surface: #eff1f5;
+  --surface-raised: #f7f8fb;
+  --surface-glass: rgb(239 241 245 / 76%);
+  --surface-sunken: #dce0e8;
+  --border: rgb(76 79 105 / 8%);
+  --border-2: rgb(76 79 105 / 13%);
+  --border-strong: rgb(76 79 105 / 22%);
+  --text: #4c4f69;
+  --text-2: #5c5f77;
+  --text-3: #8c8fa1;
+  --accent: #8839ef;
+  --accent-text: #ffffff;
+  --accent-bg: rgb(136 57 239 / 11%);
+  --fill: rgb(76 79 105 / 5%);
+  --fill-2: rgb(76 79 105 / 9%);
+  --user-bubble: #ebe4f7;
+  --user-bubble-border: #ddd0f2;
+  --code-bg: #e9ebf2;
+  --energy-1: #5b7ff0;
+  --energy-2: #7a6cf5;
+  --energy-3: #9c5cf5;
+  --energy-4: #c054ed;
+  --energy-5: #df5fd8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-palette='catppuccin'] {
+    --bg: #181825;
+    --surface: #1e1e2e;
+    --surface-raised: #282839;
+    --surface-glass: rgb(40 40 57 / 76%);
+    --surface-sunken: #11111b;
+    --border: rgb(205 214 244 / 8%);
+    --border-2: rgb(205 214 244 / 13%);
+    --border-strong: rgb(205 214 244 / 22%);
+    --text: #cdd6f4;
+    --text-2: #a6adc8;
+    --text-3: #7f849c;
+    --accent: #cba6f7;
+    --accent-text: #1e1e2e;
+    --accent-bg: rgb(203 166 247 / 16%);
+    --fill: rgb(205 214 244 / 6%);
+    --fill-2: rgb(205 214 244 / 10%);
+    --user-bubble: #2e2d44;
+    --user-bubble-border: #41415e;
+    --code-bg: #161622;
+    --energy-1: #7aa2f7;
+    --energy-2: #9b8bf7;
+    --energy-3: #bb8bf5;
+    --energy-4: #dd86f0;
+    --energy-5: #f387e4;
+  }
+}
+
+:root[data-theme='dark'][data-palette='catppuccin'] {
+  --bg: #181825;
+  --surface: #1e1e2e;
+  --surface-raised: #282839;
+  --surface-glass: rgb(40 40 57 / 76%);
+  --surface-sunken: #11111b;
+  --border: rgb(205 214 244 / 8%);
+  --border-2: rgb(205 214 244 / 13%);
+  --border-strong: rgb(205 214 244 / 22%);
+  --text: #cdd6f4;
+  --text-2: #a6adc8;
+  --text-3: #7f849c;
+  --accent: #cba6f7;
+  --accent-text: #1e1e2e;
+  --accent-bg: rgb(203 166 247 / 16%);
+  --fill: rgb(205 214 244 / 6%);
+  --fill-2: rgb(205 214 244 / 10%);
+  --user-bubble: #2e2d44;
+  --user-bubble-border: #41415e;
+  --code-bg: #161622;
+  --energy-1: #7aa2f7;
+  --energy-2: #9b8bf7;
+  --energy-3: #bb8bf5;
+  --energy-4: #dd86f0;
+  --energy-5: #f387e4;
 }

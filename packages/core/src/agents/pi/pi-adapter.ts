@@ -63,7 +63,7 @@ export const pi: AgentAdapter = {
     },
     ready: async (stage, signal) => {
       if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS, signal)) {
-        throw new Rejection('pi-mcp-unavailable', 'Pi 启动时未能连接 Antumi MCP。可在「设置 → 调试」开启原始数据记录后重试')
+        throw new Rejection('pi-mcp-unavailable', 'Pi 启动时未能连接 Assay MCP。可在「设置 → 调试」开启原始数据记录后重试')
       }
     },
     recovery: {

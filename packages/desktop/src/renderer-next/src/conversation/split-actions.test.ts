@@ -13,7 +13,6 @@ import {
   setSplitGroupDoneMeans,
   setSplitGroupExistingWork,
   setSplitGroupProject,
-  setSplitGroupWorkspace,
   setSplitSharedBrief,
   splitPlanProblem
 } from './split-actions'
@@ -77,7 +76,7 @@ function plan(overrides: Partial<SplitPlanValue> = {}): SplitPlanValue {
         questionIds: ['q3'],
         destination: 'new',
         needsCodeChange: true,
-        workspace: 'worktree',
+        workspace: 'shared',
         doneMeans: '改代码组完成标准'
       })
     ],
@@ -114,7 +113,7 @@ describe('split plan editing', () => {
       title: '只读组',
       questionIds: ['q2', 'q3'],
       needsCodeChange: true,
-      workspace: 'worktree'
+      workspace: 'shared'
     })
   })
 
@@ -180,26 +179,45 @@ describe('split plan editing', () => {
     expect(existingWorkOptionsFor(plan(), OTHER)).toHaveLength(0)
   })
 
-  it('does not allow selecting worktree when the source or project cannot use it', () => {
-    const unavailable = plan({
-      worktree: { available: false, reason: '只读模式' },
-      projects: [{ path: REPO, name: 'repo', worktreeAvailable: false, worktreeReason: '只读模式' }]
+  it('normalizes legacy worktree groups to the shared workspace', () => {
+    const legacy = plan({
+      groups: [
+        group({ id: 'g1', title: '主组', questionIds: ['q1'], doneMeans: '主组完成标准' }),
+        group({ id: 'g2', title: '只读组', questionIds: ['q2'], destination: 'new', doneMeans: '只读组完成标准' }),
+        group({
+          id: 'g3',
+          title: '改代码组',
+          questionIds: ['q3'],
+          destination: 'new',
+          needsCodeChange: true,
+          workspace: 'worktree',
+          doneMeans: '改代码组完成标准'
+        })
+      ]
     })
-    expect(setSplitGroupWorkspace(unavailable, 'g2', 'worktree')).toBe(unavailable)
-    expect(setSplitGroupWorkspace(plan(), 'g2', 'worktree').groups[1]?.workspace).toBe('worktree')
-    expect(setSplitGroupWorkspace(plan(), 'g1', 'worktree').groups[0]?.workspace).toBe('shared')
-    expect(
-      setSplitGroupWorkspace(plan(), 'g2', 'shared').groups[1]
-    ).toMatchObject({ workspace: 'shared', existingConversationId: null, existingWorktreePath: null })
+    expect(mergeSplitGroups(legacy, 'g2', 'g3').groups[1]).toMatchObject({
+      workspace: 'shared',
+      existingConversationId: null,
+      existingWorktreePath: null
+    })
+    expect(setSplitGroupExistingWork(legacy, 'g3', 'conversation:old').groups[2]).toMatchObject({
+      workspace: 'shared',
+      existingConversationId: existingWork[0]?.conversationId,
+      existingWorktreePath: null
+    })
   })
 
   it('reports readable problems for the confirm button', () => {
     expect(splitPlanProblem(plan())).toBeNull()
     expect(splitPlanProblem(renameSplitGroup(plan(), 'g1', '   '))).toBe('每个分组都需要填写标题')
-    const unavailable = plan({
-      projects: [{ path: REPO, name: 'repo', worktreeAvailable: false, worktreeReason: '只读模式' }]
+    const legacyWorktree = plan({
+      groups: [
+        group({ id: 'g1', questionIds: ['q1'] }),
+        group({ id: 'g2', questionIds: ['q2'], destination: 'new', workspace: 'worktree' }),
+        group({ id: 'g3', questionIds: ['q3'], destination: 'new' })
+      ]
     })
-    expect(splitPlanProblem(unavailable)).toBe('只读模式')
+    expect(splitPlanProblem(legacyWorktree)).toBe('子会话沿用主会话的工作区与分支，不能新建 worktree')
     const unknown = plan({
       groups: [
         group({ id: 'g1', questionIds: ['q1'], projectPath: '/missing' }),

@@ -6,7 +6,7 @@
 
 .fanout-state {
   width: 16px; height: 16px; flex: none; border-radius: 50%;
-  display: grid; place-items: center; font-size: 10px; font-weight: 700;
+  display: grid; place-items: center; font-size: var(--fs-caption); font-weight: 700;
   background: var(--fill); color: var(--text-3);
 }
 .fanout-state.done { background: var(--ok-bg); color: var(--ok); }

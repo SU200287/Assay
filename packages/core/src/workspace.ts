@@ -38,6 +38,17 @@ export function normalizeRepoPath(input: string): string {
   return path.normalize(expanded)
 }
 
+// 判断目录是否是有效的 git 工作树：链接工作树有 .git 文件，主检出有 .git 目录。
+// 清理中断或手动清空后留下的空目录没有 .git，不能当作可复用或已恢复的工作树。
+export async function isWorktreeCheckout(dir: string): Promise<boolean> {
+  return stat(path.join(dir, '.git')).then(() => true, () => false)
+}
+
+export async function isEmptyDirectory(dir: string): Promise<boolean> {
+  const entries = await readdir(dir).catch(() => null)
+  return entries !== null && entries.length === 0
+}
+
 // Keeps what earlier runs recorded for repos that stay on the list.
 export function withKnownWorktrees(current: readonly TaskRepo[], paths: readonly string[]): TaskRepo[] {
   const known = new Map(current.map((repo) => [repo.path, repo]))
@@ -116,7 +127,7 @@ export async function projectHead(dir: string): Promise<ProjectStatus> {
   }
 }
 
-async function branchExists(repo: string, branch: string): Promise<boolean> {
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
   try {
     await execFileAsync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
     return true
@@ -273,6 +284,8 @@ export async function prepareWorkspace(
 // branch while git still has that branch free, else detached at the commit it had out. False when
 // neither can be, as when the repo or the commit is gone.
 export async function restoreWorktree(repo: string, dir: string, branch: string | null, head: string): Promise<boolean> {
+  // 清理残留的空目录不是有效工作树：先删掉，否则 git worktree add 会拒绝在已有目录上落盘。
+  if (!await isWorktreeCheckout(dir)) await rmdir(dir).catch(() => {})
   if (branch && await branchExists(repo, branch)) {
     const onBranch = await addWorktree(repo, dir, ['--quiet', dir, branch]).then(() => true, () => false)
     if (onBranch) return true
@@ -302,10 +315,12 @@ export async function prepareConversationWorktrees(conversationId: string, proje
   try {
     for (const topLevel of topLevels) {
       const dir = path.join(worktreesRoot, shortId, uniqueName(path.basename(topLevel), taken))
-      if (await isDirectory(dir)) {
+      if (await isWorktreeCheckout(dir)) {
         made.push({ topLevel, dir, branched: false, created: false })
         continue
       }
+      // 不是有效工作树的残留空目录先移走，再让 git 重新检出。
+      if (await isDirectory(dir)) await rmdir(dir).catch(() => {})
       const branched = !(await branchExists(topLevel, branch))
       // --no-track: the branch is the conversation's own, not a copy of the one it started from.
       const base = topLevel === topLevels[0] && primaryStart ? primaryStart : 'HEAD'
@@ -341,9 +356,9 @@ async function keepAttemptWork(topLevel: string, repo: TaskRepo & { branch: stri
   const dir = repo.worktreePath && (await isDirectory(repo.worktreePath)) ? repo.worktreePath : null
   if (dir && (await worktreeOutput(dir, ['status', '--porcelain']))) {
     const named = (await gitConfig(dir, 'user.name')) && (await gitConfig(dir, 'user.email'))
-    const identity = named ? [] : ['-c', 'user.name=Antumi', '-c', 'user.email=antumi@localhost']
+    const identity = named ? [] : ['-c', 'user.name=Assay', '-c', 'user.email=assay@localhost']
     await worktreeGit(dir, ['add', '-A'])
-    await worktreeGit(dir, [...identity, 'commit', '--no-verify', '-q', '-m', `Antumi：第 ${attempt} 次尝试里没提交的改动`])
+    await worktreeGit(dir, [...identity, 'commit', '--no-verify', '-q', '-m', `Assay：第 ${attempt} 次尝试里没提交的改动`])
   }
   if (!(await branchExists(topLevel, repo.branch))) return null
   const head = await worktreeOutput(topLevel, ['rev-parse', `refs/heads/${repo.branch}`])

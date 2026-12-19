@@ -44,6 +44,7 @@ export const KEYBINDING_ACTIONS = [
   'command-palette',
   'open-settings',
   'toggle-dock',
+  'toggle-focus',
   'reopen-closed-view',
   'find-in-chat',
   'send-message',
@@ -77,7 +78,7 @@ export const KEYBINDING_GROUPS: readonly {
     scope: 'app',
     label: KEYBINDING_SCOPE_LABELS.app,
     description: '在窗口内生效；新建聊天和右侧面板会避开正在编辑的输入框。',
-    actions: ['new-chat', 'command-palette', 'open-settings', 'toggle-dock', 'reopen-closed-view']
+    actions: ['new-chat', 'command-palette', 'open-settings', 'toggle-dock', 'toggle-focus', 'reopen-closed-view']
   },
   {
     scope: 'content',
@@ -152,6 +153,12 @@ export const KEYBINDINGS: Record<KeybindingAction, KeybindingDefinition> = {
     description: '收起或展开聊天右侧的工具面板；焦点在输入框时不接管。',
     scope: 'app',
     defaults: (platform) => [primary('b', platform, true)]
+  },
+  'toggle-focus': {
+    label: '专注模式',
+    description: '隐藏侧栏和右侧面板，只保留当前会话与输入框；再按一次恢复。',
+    scope: 'app',
+    defaults: (platform) => [primary('.', platform)]
   },
   'reopen-closed-view': {
     label: '重新打开上次关闭的视图',

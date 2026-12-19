@@ -1,7 +1,7 @@
 {
   "name": "@antumi/plugin-sdk",
   "version": "0.8.0",
-  "description": "Build standalone Antumi plugins with sources and pages",
+  "description": "Build standalone Assay plugins with sources and pages",
   "type": "module",
   "license": "Apache-2.0",
   "engines": {

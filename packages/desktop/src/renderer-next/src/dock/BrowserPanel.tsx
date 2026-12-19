@@ -15,6 +15,7 @@ import { BrowserHistoryPanel, useBrowserHistory } from './BrowserHistory'
 import { browserTabLabel, browserTabOwner, pickBrowserTab } from './browser-tabs'
 import { BROWSER_VIEWPORTS, viewportFromKey, viewportKey } from './browser-viewport'
 import './browser-design.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // 只有 Agent 声明了页面条件时才会自动继续；无论是否自动，用户仍可点「完成，继续」。
 // 不含 urlIncludes：仅发生跳转并不等同于 Agent 在等的内容已经出现。
@@ -1207,9 +1208,10 @@ export function BrowserPanel() {
                       placeholder="application/json"
                     />
                   </div>
-                  <textarea
+                  <AutoGrowTextarea
                     className="real-input"
                     rows={3}
+                    maxHeight={280}
                     value={mockBody}
                     onChange={(event) => setMockBody(event.target.value)}
                     aria-label="响应体"

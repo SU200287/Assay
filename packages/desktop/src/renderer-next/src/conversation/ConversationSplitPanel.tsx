@@ -28,7 +28,7 @@ function stateLabel(child: ConversationSplitChild): string {
     case 'unknown':
       return '状态无法确认'
     case 'pending':
-      return child.error ? '发送失败' : '待发送'
+      return child.error ? '发送失败' : child.conversationId ? '启动中' : '创建中'
   }
 }
 
@@ -54,13 +54,14 @@ function eventTime(at: number): string {
 function needsRetry(batch: ConversationSplitBatch): boolean {
   return (
     batch.children.some((child) => child.state === 'pending' && child.error !== null) ||
-    (batch.main.groupId !== null && !batch.main.sent)
+    (batch.main.groupId !== null && !batch.main.sent && batch.main.error !== null)
   )
 }
 
 /**
- * 主会话里的拆分批次面板：汇总需要你处理的子会话、各子会话状态与摘要、操作记录，
- * 并可按需重试未发送项或让主 Agent 整合。数据经 splitList 初始化，由 splitChanged 实时更新。
+ * 主会话里的拆分批次面板：汇总需要你处理的子会话、各子会话状态与摘要、操作记录；
+ * 子会话全部结束后 core 会自动整合，失败项可重试，完成后显示整合状态。
+ * 数据经 splitList 初始化，由 splitChanged 实时更新。
  */
 export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnection; conversationId: string }) {
   const notify = useShell((state) => state.notify)
@@ -152,7 +153,7 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
       })
       upsertSplitBatch(updated)
       setBatches((current) => current.map((each) => (each.id === updated.id ? updated : each)))
-      notify('已重试未发送的会话')
+      notify('已开始重试未发送的会话')
     } catch (error) {
       notify(`重试失败：${error instanceof Error ? error.message : String(error)}`)
       void refreshBatches()
@@ -166,7 +167,9 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
     void useCore.getState().select(id).catch(() => {})
   }
 
-  const visible = batches.filter((batch) => batch.children.length > 0)
+  const visible = batches.filter(
+    (batch) => batch.children.length > 0 || (batch.main.groupId !== null && !batch.main.sent)
+  )
   const needsYou = visible.flatMap((batch) =>
     batch.children
       .filter((child) => isSplitChildNeedsYou(child.state))
@@ -214,6 +217,10 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
         const done = batch.children.filter((child) => child.state === 'done').length
         const total = batch.children.length
         const canIntegrate = batch.children.some((child) => child.state === 'done' && child.summary)
+        const allSettled =
+          total > 0 && batch.children.every((child) => child.state === 'done' || child.state === 'failed')
+        const integrated = allSettled && batch.integration !== null
+        const showIntegrateButton = canIntegrate && !integrated
         const retry = needsRetry(batch)
         const batchEvents = events[batch.id]
         return (
@@ -221,7 +228,9 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
             <header className="split-batch-head">
               <strong>拆分会话</strong>
               <span className="split-batch-progress">
-                {done} / {total} 已完成 · v{batch.version}
+                {total > 0
+                  ? `${done} / ${total} 已完成 · v${batch.version}`
+                  : `${batch.main.sent ? '主会话已发送' : '主会话发送中'} · v${batch.version}`}
               </span>
             </header>
             <ul className="split-child-list">
@@ -258,8 +267,13 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
             {batch.main.groupId && !batch.main.sent && batch.main.error ? (
               <p className="split-child-error">主会话发送失败：{batch.main.error}</p>
             ) : null}
-            {canIntegrate || retry ? (
+            {integrated || showIntegrateButton || retry ? (
               <div className="split-batch-actions">
+                {integrated ? (
+                  <span className="split-batch-integrated">
+                    {batch.integration?.auto ? '已自动整合到主会话' : '已整合到主会话'}
+                  </span>
+                ) : null}
                 {retry ? (
                   <button
                     type="button"
@@ -270,7 +284,7 @@ export function ConversationSplitPanel({ rpc, conversationId }: { rpc: RpcConnec
                     {retrying === batch.ref ? '正在重试…' : '重试未发送的会话'}
                   </button>
                 ) : null}
-                {canIntegrate ? (
+                {showIntegrateButton ? (
                   <button
                     type="button"
                     className="btn"

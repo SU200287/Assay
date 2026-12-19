@@ -94,12 +94,12 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
     agents: {
       ...(fenced.length ? { build: { permissions: [...readable, ...fenced] } } : {}),
       [OPENCODE_READ_ONLY_AGENT]: {
-        description: 'Read-only: reads files and answers; edits nothing (Antumi)',
+        description: 'Read-only: reads files and answers; edits nothing (Assay)',
         mode: 'primary',
         permissions: [rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'), ...readable]
       },
       [OPENCODE_AUTO_AGENT]: {
-        description: 'Automatic: edits and runs commands in the project; never reaches outside it (Antumi)',
+        description: 'Automatic: edits and runs commands in the project; never reaches outside it (Assay)',
         mode: 'primary',
         permissions: [
           rule('edit', 'allow'), rule('shell', 'allow'), rule('external_directory', 'deny'),
@@ -109,7 +109,7 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
       },
       ...(bypass ? {
         [OPENCODE_BYPASS_AGENT]: {
-          description: 'Allow everything: nothing is asked (Antumi)',
+          description: 'Allow everything: nothing is asked (Assay)',
           mode: 'primary',
           permissions: [rule('*', 'allow'), ...fenced]
         }

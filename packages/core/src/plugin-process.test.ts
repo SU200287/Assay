@@ -73,7 +73,7 @@ describe('plugin process boundary', () => {
     const browser = vi.fn(async () => ({ connected: true }))
     await expect(runtime.call('page', { page: 'demo', method: 'status', params: null }, undefined, undefined, browser)).resolves.toEqual({ result: { connected: true } })
     expect(browser).toHaveBeenCalledWith({ action: 'status', site: 'forum' }, expect.any(AbortSignal))
-    await expect(runtime.call('page', { page: 'demo', method: 'status', params: null })).rejects.toThrow('升级 Antumi')
+    await expect(runtime.call('page', { page: 'demo', method: 'status', params: null })).rejects.toThrow('升级 Assay')
   })
 
   it('rejects incompatible handshakes', async () => {

@@ -6,9 +6,20 @@
   overflow: auto;
   padding: 56px 40px 48px;
   background:
-    radial-gradient(80% 60% at 12% -12%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 58%),
-    radial-gradient(70% 55% at 100% 0%, color-mix(in srgb, var(--info) 7%, transparent), transparent 62%),
+    radial-gradient(72% 56% at 10% -10%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%),
+    radial-gradient(46% 44% at 96% -6%, color-mix(in srgb, var(--energy-2) 10%, transparent), transparent 68%),
+    radial-gradient(36% 36% at 78% 14%, color-mix(in srgb, var(--energy-4) 7%, transparent), transparent 70%),
     linear-gradient(180deg, var(--surface) 0%, var(--bg) 100%);
+}
+
+/* 极轻的颗粒层消除纯白大色块的网页感；深色下自动变淡，不影响阅读。 */
+.welcome::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 .welcome::before {
   content: '';
@@ -36,24 +47,27 @@
   align-items: center;
   gap: 8px;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .welcome-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  background: var(--accent);
+  background:
+    radial-gradient(120% 120% at 20% 10%, rgb(255 255 255 / 32%), transparent 52%),
+    linear-gradient(145deg, color-mix(in srgb, var(--accent) 82%, #fff), var(--accent) 58%, color-mix(in srgb, var(--accent) 68%, #000));
   color: var(--accent-text);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 30%, transparent), var(--inner-hi);
 }
 .welcome h1 {
   margin: 20px 0 0;
-  font-size: clamp(32px, 4vw, 46px);
-  line-height: 1.12;
-  letter-spacing: -0.045em;
+  font-size: clamp(34px, 4.2vw, 48px);
+  line-height: 1.1;
+  letter-spacing: -0.038em;
   font-weight: 600;
   text-wrap: balance;
 }
@@ -61,11 +75,11 @@
   margin: 16px 0 0;
   max-width: 56ch;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--fs-body-sm);
   line-height: 1.7;
 }
 .welcome-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 24px; }
-.welcome-primary { padding: 9px 16px; font-size: 12.5px; }
+.welcome-primary { padding: 9px 16px; font-size: var(--fs-body-sm); }
 .welcome-section { margin-top: 34px; }
 .welcome-section .section-label { margin-bottom: 9px; }
 .welcome-section .section-label .tool-btn { margin-left: auto; }
@@ -76,14 +90,20 @@
   gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 9px 11px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-raised) 92%, transparent);
+  box-shadow: var(--inner-hi);
   color: var(--text-2);
   text-align: left;
+  transition: border-color var(--motion-micro) ease, box-shadow var(--motion-micro) ease, transform var(--motion-micro) ease;
 }
-.welcome-project:hover { border-color: var(--accent); background: var(--bg); }
+.welcome-project:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+  transform: translateY(-1px);
+}
 .welcome-project-icon {
   width: 30px;
   height: 30px;
@@ -95,8 +115,8 @@
   color: var(--text-2);
 }
 .welcome-project-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.welcome-project-text strong { color: var(--text); font-size: 12px; font-weight: 550; }
-.welcome-project-text small { color: var(--text-3); font-family: var(--mono); font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-project-text strong { color: var(--text); font-size: var(--fs-small); font-weight: 550; }
+.welcome-project-text small { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .welcome-project-go { margin-left: auto; flex: none; transform: rotate(-90deg); color: var(--text-3); }
 .welcome-empty {
   display: flex;
@@ -107,23 +127,23 @@
   border: 1px dashed var(--border-2);
   border-radius: 9px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   line-height: 1.6;
 }
-.welcome-empty strong { color: var(--text); font-size: 12.5px; }
+.welcome-empty strong { color: var(--text); font-size: var(--fs-body-sm); }
 .welcome-empty .btn { margin-top: 4px; }
 .welcome-aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-top: 8px; }
 .welcome-card {
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  padding: 14px;
-  box-shadow: var(--shadow-float);
-  backdrop-filter: blur(12px);
+  border-radius: var(--radius-xl);
+  background: var(--surface-glass);
+  padding: 15px 16px;
+  box-shadow: var(--shadow-card), var(--inner-hi);
+  backdrop-filter: blur(20px) saturate(1.2);
 }
-.welcome-card-head { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 11.5px; font-weight: 550; }
+.welcome-card-head { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: var(--fs-small); font-weight: 550; }
 .welcome-card-head .state-dot { margin-left: auto; margin-top: 0; }
-.welcome-live { margin-left: auto; color: var(--text-3); font-size: 10px; font-weight: 400; }
+.welcome-live { margin-left: auto; color: var(--text-3); font-size: var(--fs-caption); font-weight: 400; }
 .welcome-recent { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 8px; }
 .welcome-recent-row {
   display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
@@ -132,12 +152,12 @@
 }
 .welcome-recent-row:hover { background: var(--fill); }
 .welcome-recent-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.welcome-recent-text strong { color: var(--text); font-size: 11.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.welcome-recent-text small { color: var(--text-3); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-recent-text strong { color: var(--text); font-size: var(--fs-small); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.welcome-recent-text small { color: var(--text-3); font-size: var(--fs-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .welcome-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 8px; margin: 14px 0 13px; }
 .welcome-facts > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.welcome-facts b { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
-.welcome-facts span { color: var(--text-3); font-size: 10px; }
+.welcome-facts b { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+.welcome-facts span { color: var(--text-3); font-size: var(--fs-caption); }
 .welcome-wait { color: var(--warn) !important; }
 .welcome-settings { width: 100%; justify-content: flex-start; padding: 5px 6px; }
 .welcome-steps { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -151,14 +171,14 @@
   border-radius: 50%;
   background: var(--accent-bg);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 .welcome-steps li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.welcome-steps strong { color: var(--text); font-size: 11.5px; font-weight: 550; }
-.welcome-steps small { color: var(--text-3); font-size: 10.5px; line-height: 1.55; }
-.welcome-note { color: var(--text-3); font-size: 10px; line-height: 1.6; }
-.welcome-note kbd { font-size: 9px; }
+.welcome-steps strong { color: var(--text); font-size: var(--fs-small); font-weight: 550; }
+.welcome-steps small { color: var(--text-3); font-size: var(--fs-caption); line-height: 1.55; }
+.welcome-note { color: var(--text-3); font-size: var(--fs-caption); line-height: 1.6; }
+.welcome-note kbd { font-size: var(--fs-caption); }
 
 @media (max-width: 1000px) {
   .welcome { padding: 36px 24px; }

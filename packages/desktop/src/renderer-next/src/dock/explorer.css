@@ -8,7 +8,7 @@
 .explorer-root-icon { flex: none; color: color-mix(in srgb, var(--warn) 62%, var(--surface-raised) 38%); }
 .explorer-root {
   flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text); font-size: 12px; font-weight: 600;
+  color: var(--text); font-size: var(--fs-small); font-weight: 600;
 }
 .explorer-toolbar .icon-btn.tiny { flex: none; }
 .explorer-view-switch {
@@ -32,7 +32,7 @@
 }
 .explorer-menu button {
   border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text);
-  padding: 6px 8px; font: inherit; font-size: 12px; text-align: left; white-space: nowrap;
+  padding: 6px 8px; font: inherit; font-size: var(--fs-small); text-align: left; white-space: nowrap;
 }
 .explorer-menu button:hover { background: var(--fill); }
 
@@ -42,7 +42,7 @@
 .explorer-search {
   width: 100%; height: 32px; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface) 92%, var(--bg)); color: var(--text);
-  padding: 0 10px 0 30px; font: inherit; font-size: 12.5px;
+  padding: 0 10px 0 30px; font: inherit; font-size: var(--fs-body-sm);
 }
 .explorer-search::placeholder { color: var(--text-3); }
 .explorer-search:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
@@ -59,7 +59,7 @@
 .explorer-row {
   display: flex; align-items: center; gap: 0; width: 100%; min-width: 0; min-height: 26px;
   border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text);
-  padding: 0 8px; font-family: inherit; font-size: 12.5px; font-weight: 400; line-height: 1.4;
+  padding: 0 8px; font-family: inherit; font-size: var(--fs-body-sm); font-weight: 400; line-height: 1.4;
   text-align: left; cursor: pointer;
 }
 /* 大目录不一次布局/绘制所有行；DOM 和键盘焦点仍完整，只是屏幕外的行跳过渲染。 */
@@ -96,14 +96,14 @@
 .explorer-row[data-kind='directory'] .explorer-name { font-weight: 600; }
 .explorer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-row-tail { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; padding-left: 8px; }
-.explorer-tag { flex: none; color: var(--text-3); font-size: 10px; }
+.explorer-tag { flex: none; color: var(--text-3); font-size: var(--fs-caption); }
 /* Git 状态字母：M 黄、U/A 绿、D 红、R 蓝。 */
-.explorer-git { flex: none; min-width: 11px; font-family: var(--mono); font-size: 10.5px; font-weight: 600; line-height: 1; text-align: center; }
+.explorer-git { flex: none; min-width: 11px; font-family: var(--mono); font-size: var(--fs-caption); font-weight: 600; line-height: 1; text-align: center; }
 .explorer-git[data-kind='modified'] { color: var(--warn); }
 .explorer-git[data-kind='untracked'], .explorer-git[data-kind='added'] { color: var(--ok); }
 .explorer-git[data-kind='deleted'] { color: var(--danger); }
 .explorer-git[data-kind='renamed'] { color: var(--info); }
-.explorer-note { display: flex; align-items: center; min-width: 0; color: var(--text-3); font-size: 11px; }
+.explorer-note { display: flex; align-items: center; min-width: 0; color: var(--text-3); font-size: var(--fs-caption); }
 .explorer-note-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; }
 .explorer-note-error { color: var(--danger); }
 
@@ -111,28 +111,28 @@
 .explorer-section {
   display: flex; align-items: center; gap: 6px;
   padding: 6px 8px 3px; color: var(--text-3);
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+  font-size: var(--fs-caption); font-weight: 600; letter-spacing: 0.04em;
 }
 .explorer-section-count {
   min-width: 16px; padding: 0 5px; border-radius: 999px;
   background: var(--fill-2); color: var(--text-3);
-  font-size: 10px; font-weight: 500; line-height: 15px;
+  font-size: var(--fs-caption); font-weight: 500; line-height: 15px;
   text-align: center; font-variant-numeric: tabular-nums;
 }
 /* 内容结果用两行：文件与行号，下面一行是被命中的原文预览；图标和第一行对齐。 */
 .explorer-content-row { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; }
 .explorer-content-row .explorer-chevron, .explorer-content-row .explorer-kind { margin-top: 2px; }
 .explorer-content-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
-.explorer-content-file { display: flex; min-width: 0; color: var(--text-2); font-size: 11px; }
+.explorer-content-file { display: flex; min-width: 0; color: var(--text-2); font-size: var(--fs-caption); }
 .explorer-content-file > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-content-line { flex: none; color: var(--text-3); font-family: var(--mono); }
 .explorer-content-preview {
-  overflow: hidden; color: var(--text-3); font-family: var(--mono); font-size: 11px;
+  overflow: hidden; color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption);
   line-height: 1.35; text-overflow: ellipsis; white-space: pre;
 }
 
 /* 紧凑视图只压缩行高和字号，树的结构与操作不变。 */
-.explorer[data-dense] .explorer-row { min-height: 22px; font-size: 12px; }
+.explorer[data-dense] .explorer-row { min-height: 22px; font-size: var(--fs-small); }
 .explorer[data-dense] .explorer-indent { flex-basis: 12px; }
 
 /* 文件预览是右栏顶部的动态页签内容，独占面板高度；文件和编辑器内容各自内部滚动。 */
@@ -142,7 +142,7 @@
   border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--code-bg);
 }
 .explorer-file-error { flex: none; padding: 5px 8px; border-bottom: 1px solid var(--border); }
-.explorer-preview-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: 10.5px; color: var(--text-3); }
+.explorer-preview-head { display: flex; flex: none; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); font-size: var(--fs-caption); color: var(--text-3); }
 .explorer-preview-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-preview-head > span:first-child { margin-right: auto; }
 .explorer-preview-head .btn { flex: none; }
@@ -150,25 +150,25 @@
   display: flex; flex: none; align-items: center; gap: 8px; padding: 5px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
   background: color-mix(in srgb, var(--warn) 10%, transparent);
-  color: var(--text-2); font-size: 10.5px; line-height: 1.45;
+  color: var(--text-2); font-size: var(--fs-caption); line-height: 1.45;
 }
 .explorer-disk-warning > span:first-child { flex: 1; min-width: 0; }
 .explorer-disk-actions { display: flex; flex: none; align-items: center; gap: 2px; }
 .explorer-disk-actions button {
   padding: 2px 4px; border: 0; border-radius: 4px; background: transparent;
-  color: var(--accent); font: inherit; font-size: 10px; cursor: pointer;
+  color: var(--accent); font: inherit; font-size: var(--fs-caption); cursor: pointer;
 }
 .explorer-disk-actions button:hover { background: var(--fill); }
 .explorer-disk-actions button.is-danger { color: var(--danger); }
 .explorer-disk-notice {
   display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 8px;
-  border-bottom: 1px solid var(--border); color: var(--text-3); font-size: 10px;
+  border-bottom: 1px solid var(--border); color: var(--text-3); font-size: var(--fs-caption);
 }
 .explorer-disk-notice span { flex: 1; min-width: 0; }
 .explorer-disk-notice button { border: 0; background: transparent; color: var(--text-3); cursor: pointer; }
 .explorer-mixed-note {
   flex: none; padding: 3px 8px; border-bottom: 1px solid var(--border);
-  background: var(--fill); color: var(--text-3); font-size: 10px;
+  background: var(--fill); color: var(--text-3); font-size: var(--fs-caption);
 }
 .explorer-context-menu {
   position: fixed; z-index: 300; min-width: 180px; padding: 4px;
@@ -178,14 +178,17 @@
 }
 .explorer-context-menu button {
   padding: 6px 8px; border: 0; border-radius: 5px; background: transparent;
-  color: var(--text); font: inherit; font-size: 11px; text-align: left; cursor: pointer;
+  color: var(--text); font: inherit; font-size: var(--fs-caption); text-align: left; cursor: pointer;
 }
 .explorer-context-menu button:hover,
 .explorer-context-menu button:focus-visible { background: var(--fill); outline: none; }
 .explorer-context-menu button.is-danger { color: var(--danger); }
 .explorer-context-separator { height: 1px; margin: 3px 4px; background: var(--border); }
-.explorer-markdown { flex: 1 1 0; overflow: auto; padding: 10px 14px 24px; min-height: 0; }
-.explorer-preview pre { flex: 1 1 0; margin: 0; overflow: auto; padding: 8px; font-family: var(--mono); font-size: 11px; line-height: 1.55; white-space: pre-wrap; }
+.explorer-markdown { flex: 1 1 0; overflow: auto; padding: 14px 16px 24px; min-height: 0; background: var(--surface); }
+/* Markdown 文件预览：正文限宽成阅读列，白底与聊天区一致，长文不铺满整栏。 */
+.explorer-markdown[data-doc] { padding: 20px 24px 40px; }
+.explorer-markdown[data-doc] > .markdown { max-width: 820px; margin: 0 auto; }
+.explorer-preview pre { flex: 1 1 0; margin: 0; overflow: auto; padding: 8px; font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.55; white-space: pre-wrap; }
 .explorer-image { display: block; flex: 1 1 0; min-height: 0; max-width: 100%; max-height: 100%; margin: 0 auto; object-fit: contain; background: var(--bg); }
 .explorer-pdf { flex: 1 1 0; min-height: 0; width: 100%; border: 0; background: var(--surface); }
 .explorer-media {
@@ -194,28 +197,28 @@
 }
 audio.explorer-media { flex: 0 0 auto; width: 100%; }
 video.explorer-media { width: 100%; object-fit: contain; }
-.explorer-media-unavailable { padding: 12px; color: var(--text-3); font-size: 11px; }
+.explorer-media-unavailable { padding: 12px; color: var(--text-3); font-size: var(--fs-caption); }
 /* Notebook：单元格序号、源码和输出按块排列，输出不执行 HTML。 */
 .explorer-notebook { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 12px 20px; background: var(--code-bg); }
 .explorer-notebook-cell { position: relative; padding: 8px 10px 8px 34px; border-bottom: 1px solid var(--border); }
 .explorer-notebook-cell:last-child { border-bottom: 0; }
-.explorer-notebook-index { position: absolute; left: 8px; top: 10px; color: var(--text-3); font-size: 9px; }
+.explorer-notebook-index { position: absolute; left: 8px; top: 10px; color: var(--text-3); font-size: var(--fs-caption); }
 .explorer-notebook-source,
 .explorer-notebook-text {
   margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-family: var(--mono); font-size: 11px; line-height: 1.6; color: var(--text);
+  font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.6; color: var(--text);
 }
 .explorer-notebook-outputs { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--border); }
 .explorer-notebook-outputs > * + * { margin-top: 6px; }
 .explorer-notebook-image { display: block; max-width: 100%; max-height: 420px; object-fit: contain; }
 .explorer-notebook-fallback { padding: 10px; }
-.explorer-notebook-empty { padding: 10px 12px; color: var(--text-3); font-size: 11px; }
+.explorer-notebook-empty { padding: 10px 12px; color: var(--text-3); font-size: var(--fs-caption); }
 
 /* CSV/TSV：只读表格，表头吸顶，单元格单行省略，整张表自身滚动。 */
 .explorer-delimited-wrap { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-bg); }
 .explorer-delimited {
   border-collapse: collapse; min-width: 100%;
-  font-family: var(--mono); font-size: 11px; line-height: 1.55;
+  font-family: var(--mono); font-size: var(--fs-caption); line-height: 1.55;
 }
 .explorer-delimited th,
 .explorer-delimited td {
@@ -229,21 +232,29 @@ video.explorer-media { width: 100%; object-fit: contain; }
 .explorer-delimited tbody tr:nth-child(even) { background: color-mix(in srgb, var(--fill) 55%, transparent); }
 .explorer-delimited-empty,
 .explorer-delimited-note {
-  padding: 8px 10px; color: var(--text-3); font-size: 10.5px;
+  padding: 8px 10px; color: var(--text-3); font-size: var(--fs-caption);
 }
 .explorer-delimited-note { position: sticky; left: 0; border-top: 1px solid var(--border); }
 /* CodeMirror 自己管滚动和行高；宿主只负责占满预览区剩余高度。 */
 .explorer-editor-host { flex: 1 1 0; min-height: 0; overflow: hidden; background: var(--code-bg); }
+/* 预览和编辑器共用同一套滚动条样式，横向滚动时不出现粗重滚动条。 */
+.explorer-editor-host .cm-scroller { scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
+.explorer-editor-host .cm-scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+.explorer-editor-host .cm-scroller::-webkit-scrollbar-thumb {
+  border: 2px solid transparent; border-radius: 999px;
+  background: var(--border-2); background-clip: padding-box;
+}
+.explorer-editor-host .cm-scroller::-webkit-scrollbar-track { background: transparent; }
 .explorer-editor-loading {
   display: grid; place-items: center; height: 100%;
-  color: var(--text-3); font-size: 11px;
+  color: var(--text-3); font-size: var(--fs-caption);
 }
 .explorer-code-editor { height: 100%; }
 .explorer-editor-host .cm-editor { height: 100%; }
 .explorer-editor-host .cm-scroller { overflow: auto; }
 .explorer-editor-host .cm-panel.cm-search {
   padding: 4px 6px; border-top: 1px solid var(--border);
-  background: var(--surface); color: var(--text); font-size: 11px;
+  background: var(--surface); color: var(--text); font-size: var(--fs-caption);
 }
 .explorer-editor-host .cm-panel.cm-search label { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; }
 .explorer-editor-host .cm-textfield {

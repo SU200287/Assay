@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useCore } from '../core/core'
 import { matchesKeybindingAction } from './keybindings-store'
+import { useShell } from './store'
 import { SettingsPanel } from './SettingsPanel'
 
 // The gear is wired in the sidebar later; the shortcut works from anywhere now.
 export function SettingsHost() {
   const rpc = useCore((state) => state.rpc)
-  const [open, setOpen] = useState(false)
+  const open = useShell((state) => state.settingsOpen)
+  const setOpen = useShell((state) => state.setSettingsOpen)
 
   useEffect(() => {
     const openSettings = () => setOpen(true)
@@ -21,7 +23,7 @@ export function SettingsHost() {
       window.removeEventListener('assay:open-settings', openSettings)
       window.removeEventListener('keydown', shortcut)
     }
-  }, [])
+  }, [setOpen])
 
   return open && rpc ? <SettingsPanel rpc={rpc} onClose={() => setOpen(false)} /> : null
 }

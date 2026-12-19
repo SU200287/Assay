@@ -821,7 +821,7 @@ export const rpcMethods = {
     params: z.object({ source: ConversationSplitSource, text: z.string().trim().min(1).max(100000) }),
     result: SplitPlan
   },
-  // 按用户确认后的计划创建/发送会话；ref 幂等，重复提交返回同一批次并续传未完成的组。
+  // 按用户确认后的计划创建批次并立即返回；会话创建与发送在后台继续，进度经 splitChanged/splitList 同步，ref 幂等。
   'conversations.splitApply': {
     params: z.object({ ref: z.string().uuid(), source: ConversationSplitSource, plan: SplitPlan }),
     result: ConversationSplitBatch

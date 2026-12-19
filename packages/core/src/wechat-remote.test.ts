@@ -179,7 +179,7 @@ describe('WeChat remote control', () => {
     expect(actions.send).toHaveBeenCalledExactlyOnceWith(FIRST, TEXT, expect.stringMatching(/^wechat-/), expect.any(Function))
     const ref = String(actions.send.mock.calls[0]?.[2])
     service.observe(FIRST, [turn('ordinary-desktop-ref'), turn(ref)])
-    await vi.waitFor(() => expect(sent()).toEqual(['Antumi 中的对话已完成。', '[已隐藏] final text']))
+    await vi.waitFor(() => expect(sent()).toEqual(['Assay 中的对话已完成。', '[已隐藏] final text']))
     const current = await next('poll', cursor)
     expect(current.command).toMatchObject({ cursor: 'cursor-1' })
     expect(store.binding()?.cursor).toBe('cursor-1')
@@ -215,14 +215,14 @@ describe('WeChat remote control', () => {
     await service.setNotification('completed', true)
     await service.setNotification('completed', false)
     const since = await publish([packet('51', TEXT)], 'cursor-51')
-    expect(sent()).not.toContain('Antumi 中的对话已完成。')
+    expect(sent()).not.toContain('Assay 中的对话已完成。')
     const wechatRef = actions.send.mock.calls[0]![2]
     service.observe(FIRST, [turn('desktop-after-mute'), turn('desktop-failure', 'failed'), turn(wechatRef)])
-    await vi.waitFor(() => expect(sent()).toEqual(['对话运行失败，请在 Antumi 中查看。', '[已隐藏] final text']))
+    await vi.waitFor(() => expect(sent()).toEqual(['对话运行失败，请在 Assay 中查看。', '[已隐藏] final text']))
     await service.setNotification('failed', false)
     await publish([packet('52', '/status')], 'cursor-52', since)
     service.observe(FIRST, [turn('other-desktop-failure', 'failed')])
-    expect(sent().filter((text) => text === '对话运行失败，请在 Antumi 中查看。')).toHaveLength(1)
+    expect(sent().filter((text) => text === '对话运行失败，请在 Assay 中查看。')).toHaveLength(1)
   })
 
   it('shows safe progress and an actionable request on demand even with request notices muted', async () => {
@@ -353,7 +353,7 @@ describe('WeChat remote control', () => {
     expect(sent().join(' ')).not.toContain('private-token')
     pending = approval({ id: 'a:other', requestId: 'other', tool: 'Bash', title: 'private shell text' })
     service.observe(FIRST, [pending])
-    await vi.waitFor(() => expect(sent()).toContain('对话有操作等待确认，请在 Antumi 中查看。'))
+    await vi.waitFor(() => expect(sent()).toContain('对话有操作等待确认，请在 Assay 中查看。'))
     expect(sent().join(' ')).not.toContain('private shell text')
   })
 
@@ -383,7 +383,7 @@ describe('WeChat remote control', () => {
     expect(sent()).toHaveLength(1)
 
     service.observe(FIRST, [turn('desktop-after-timeout')])
-    await vi.waitFor(() => expect(sent()).toEqual(['对话空闲，可以发送消息。', 'Antumi 中的对话已完成。']))
+    await vi.waitFor(() => expect(sent()).toEqual(['对话空闲，可以发送消息。', 'Assay 中的对话已完成。']))
 
     await publish([packet('11', '/status')], 'cursor-12', index)
     const last = calls.length

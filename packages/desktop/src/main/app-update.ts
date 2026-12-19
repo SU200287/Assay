@@ -31,6 +31,36 @@ const CHECKSUM_LINE = /^([0-9a-f]{64})\s+\*?(\S+)$/
 // An installer this updater downloaded; nothing else in its folder is ever removed.
 const INSTALLER = new RegExp(`^${PRODUCT_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-.+\\.(dmg|exe|AppImage|deb)$`)
 
+// Public GitHub release proxies used before falling back to GitHub itself. They only carry the
+// traffic; the installer is still verified against the SHA-256 from the release's checksums.
+export const DEFAULT_MIRRORS = [
+  'https://gh-proxy.com/',
+  'https://ghfast.top/',
+  'https://ghproxy.net/',
+  'https://github.moeyy.xyz/'
+] as const
+type Route = { readonly kind: 'direct' } | { readonly kind: 'mirror'; readonly prefix: string }
+const REQUEST_TIMEOUT = 15_000
+const PROBE_TIMEOUT = 8_000
+const DOWNLOAD_IDLE_TIMEOUT = 30_000
+
+function normalizeMirror(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, '')
+  return /^https?:\/\//i.test(trimmed) ? trimmed : ''
+}
+
+// A mirror is a prefix proxy (https://mirror/ https://github.com/...) or a template with {url}
+// for services that take the target as a query parameter.
+export function viaMirror(prefix: string, url: string): string {
+  const base = normalizeMirror(prefix)
+  if (!base) return url
+  return base.includes('{url}') ? base.replaceAll('{url}', encodeURIComponent(url)) : `${base}/${url}`
+}
+
+function routeKey(route: Route): string {
+  return route.kind === 'direct' ? 'direct' : route.prefix
+}
+
 // Whether a file in the download folder is one of this updater's installers.
 export function isOwnInstaller(name: string): boolean {
   return INSTALLER.test(name)
@@ -87,9 +117,11 @@ export type UpdaterOptions = {
   api: string
   // GitHub's site, read when the API refuses; github.com unless a test stands in for it.
   site?: string
+  // Built-in mirror prefixes tried before GitHub itself; tests pass none unless testing mirrors.
+  mirrors?: readonly string[]
   preferencesFile: string
   downloads: string
-  fetch: (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>
+  fetch: (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>
   // Why the app cannot replace itself here, or null when it can.
   installBlocked: () => Promise<string | null>
   // Puts the app from the downloaded installer in place of this one and restarts into it.
@@ -112,6 +144,7 @@ export class AppUpdater {
   private installing: Promise<void> | null = null
   private downloaded: string | null = null
   private downloadedAsset: string | null = null
+  private currentRoute: Route | null = null
 
   constructor(private readonly options: UpdaterOptions) {
     this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
@@ -301,14 +334,20 @@ export class AppUpdater {
     this.set({
       status: asset && this.hasDownload(asset) ? 'ready' : 'available',
       canInstall,
-      latest: { version: versionOf(release), notes: (release.body ?? '').slice(0, NOTES_LIMIT), page: release.html_url, download: asset?.browser_download_url ?? null }
+      latest: { version: versionOf(release), notes: (release.body ?? '').slice(0, NOTES_LIMIT), page: release.html_url, download: asset ? this.assetUrl(asset) : null }
     })
+  }
+
+  private assetUrl(asset: ReleaseAsset): string {
+    const route = this.currentRoute ?? this.routeList()[0]
+    return route?.kind === 'mirror' ? viaMirror(route.prefix, asset.browser_download_url) : asset.browser_download_url
   }
 
   private async fetchNewest(): Promise<void> {
     this.set({ status: 'checking', error: null })
     try {
-      const { releases, feed } = await this.releases()
+      const { releases, feed, route } = await this.releases()
+      this.rememberRoute(route)
       const newest = newestRelease(releases, this.options.current, this.state.prerelease)
       const release = newest && feed ? await this.withChecksums(newest) : newest
       if (release) {
@@ -330,11 +369,153 @@ export class AppUpdater {
     return this.options.site ?? 'https://github.com'
   }
 
-  // The API answers 403 or 429 once an address has spent its hourly allowance, as a VPN shared by
-  // many soon does; the site's Atom feed is not counted against it, so the check goes on there.
-  private async releases(): Promise<{ releases: Release[]; feed: boolean }> {
-    const headers = { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` }
-    const response = await this.options.fetch(`${this.options.api}/repos/${RELEASES_REPO}/releases?per_page=20`, { headers: { ...headers, accept: 'application/vnd.github+json' } })
+  private get headers(): Record<string, string> {
+    return { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` }
+  }
+
+  // Bounds a single request until the response headers arrive, so an unreachable host or mirror
+  // falls through instead of stalling the check or download.
+  private async request(url: string, headers: Record<string, string> = this.headers, signal?: AbortSignal): Promise<Response> {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', abort, { once: true })
+    }
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
+    timer.unref?.()
+    try {
+      return await this.options.fetch(url, { headers, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+      // The listener stays on the race signal so aborting a losing route also cancels a body
+      // that has already received its headers.
+    }
+  }
+
+  // Mirrors first, GitHub itself last; mirrors only carry GitHub URLs.
+  private routeList(): Route[] {
+    const mirrors = [...new Set((this.options.mirrors ?? []).map(normalizeMirror).filter(Boolean))]
+    const routes: Route[] = mirrors.map((prefix) => ({ kind: 'mirror', prefix }))
+    routes.push({ kind: 'direct' })
+    return routes
+  }
+
+  private rememberRoute(route: Route): void {
+    this.currentRoute = route
+  }
+
+  // Runs the same attempt over every route at once and takes the first that answers; the rest
+  // are aborted. This makes checks, periodic checks and downloads use whichever mirror is fastest.
+  private raceRoutes<T>(routes: readonly Route[], attempt: (route: Route, signal: AbortSignal) => Promise<T>): Promise<{ value: T; route: Route }> {
+    return new Promise((resolve, reject) => {
+      if (routes.length === 0) {
+        reject(new Error('mirror-unavailable'))
+        return
+      }
+      const controllers = routes.map(() => new AbortController())
+      let settled = false
+      let failed = 0
+      let lastError: unknown = new Error('mirror-unavailable')
+      const finish = (action: () => void) => {
+        if (settled) return
+        settled = true
+        for (const controller of controllers) controller.abort()
+        action()
+      }
+      routes.forEach((route, index) => {
+        attempt(route, controllers[index]!.signal).then(
+          (value) => finish(() => resolve({ value, route })),
+          (error) => {
+            lastError = error
+            failed += 1
+            if (failed === routes.length) finish(() => reject(lastError instanceof Error ? lastError : new Error(String(lastError))))
+          }
+        )
+      })
+    })
+  }
+
+  // First route to return a readable first chunk of the installer wins the probe.
+  private fastestRoute(asset: ReleaseAsset, routes: readonly Route[]): Promise<Route | null> {
+    if (routes.length <= 1) return Promise.resolve(routes[0] ?? null)
+    return new Promise((resolve) => {
+      const controllers = routes.map(() => new AbortController())
+      let settled = false
+      let failed = 0
+      const finish = (route: Route | null) => {
+        if (settled) return
+        settled = true
+        for (const controller of controllers) controller.abort()
+        resolve(route)
+      }
+      routes.forEach((route, index) => {
+        this.probeRoute(route, asset, controllers[index]!.signal).then(
+          () => finish(route),
+          () => {
+            failed += 1
+            if (failed === routes.length) finish(null)
+          }
+        )
+      })
+    })
+  }
+
+  private async probeRoute(route: Route, asset: ReleaseAsset, signal: AbortSignal): Promise<void> {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT)
+    timer.unref?.()
+    try {
+      const response = await this.options.fetch(this.routeUrl(route, asset.browser_download_url), {
+        headers: { ...this.headers, range: 'bytes=0-65535' },
+        signal: controller.signal
+      })
+      if (!response.ok || !response.body) throw new Error('probe-failed')
+      const reader = response.body.getReader()
+      try {
+        const { value } = await reader.read()
+        if (!value || value.byteLength === 0) throw new Error('probe-failed')
+      } finally {
+        await reader.cancel().catch(() => {})
+      }
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  private routeUrl(route: Route, url: string): string {
+    return route.kind === 'mirror' ? viaMirror(route.prefix, url) : url
+  }
+
+  // Mirror routes read the site's Atom feed because public proxies usually only carry github.com
+  // paths, not api.github.com; direct reads the API for release notes and falls back to the feed.
+  private async releases(): Promise<{ releases: Release[]; feed: boolean; route: Route }> {
+    const { value, route } = await this.raceRoutes(this.routeList(), (route, signal) =>
+      route.kind === 'direct' ? this.directReleases(signal) : this.feedReleases(route.prefix, signal))
+    this.rememberRoute(route)
+    return { ...value, route }
+  }
+
+  private async directReleases(signal?: AbortSignal): Promise<{ releases: Release[]; feed: boolean }> {
+    let response: Response
+    try {
+      response = await this.request(
+        `${this.options.api}/repos/${RELEASES_REPO}/releases?per_page=20`,
+        { ...this.headers, accept: 'application/vnd.github+json' },
+        signal
+      )
+    } catch (error) {
+      // api.github.com can be unreachable while github.com still answers; try its feed once.
+      try {
+        return await this.feedReleases('', signal)
+      } catch {
+        throw error
+      }
+    }
     if (response.ok) {
       const releases = z.array(z.unknown()).parse(await response.json()).flatMap((entry) => {
         const parsed = Release.safeParse(entry)
@@ -343,9 +524,20 @@ export class AppUpdater {
       return { releases, feed: false }
     }
     const refused = `GitHub ${response.status}`
+    // 403/429: the hourly API allowance is spent (common behind a shared VPN); the Atom feed is
+    // not counted against it, so the check goes on there.
     if (response.status !== 403 && response.status !== 429) throw new Error(refused)
-    const feed = await this.options.fetch(`${this.site}/${RELEASES_REPO}/releases.atom`, { headers })
-    if (!feed.ok) throw new Error(refused)
+    try {
+      return await this.feedReleases('', signal)
+    } catch {
+      throw new Error(refused)
+    }
+  }
+
+  private async feedReleases(prefix: string, signal?: AbortSignal): Promise<{ releases: Release[]; feed: boolean }> {
+    const direct = `${this.site}/${RELEASES_REPO}/releases.atom`
+    const feed = await this.request(viaMirror(prefix, direct), this.headers, signal)
+    if (!feed.ok) throw new Error(`GitHub ${feed.status}`)
     // The feed has neither assets nor a pre-release flag; the release workflow marks a version
     // with a pre-release part as one, and assets come from its checksums once one is picked.
     const tags = [...(await feed.text()).matchAll(FEED_TAG)].map((match) => decodeURIComponent(match[1] ?? ''))
@@ -359,36 +551,81 @@ export class AppUpdater {
   // so they are verified as the API's would be. Without the file (releases before it, or no way to
   // reach it) it has none: the user is sent to the release page rather than run an unchecked one.
   private async withChecksums(release: Release): Promise<Release> {
-    const base = `${this.site}/${RELEASES_REPO}/releases/download/${encodeURIComponent(release.tag_name)}`
+    const directBase = `${this.site}/${RELEASES_REPO}/releases/download/${encodeURIComponent(release.tag_name)}`
+    let text: string
+    let route: Route
     try {
-      const response = await this.options.fetch(`${base}/SHA256SUMS`, { headers: { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` } })
-      if (!response.ok) return release
-      const assets = (await response.text()).split(/\r?\n/).flatMap((line) => {
-        const match = CHECKSUM_LINE.exec(line.trim())
-        return match?.[1] && match[2] ? [{ name: match[2], browser_download_url: `${base}/${encodeURIComponent(match[2])}`, size: 0, digest: `sha256:${match[1]}` }] : []
+      const winner = await this.raceRoutes(this.routeList(), async (each, signal) => {
+        const response = await this.request(viaMirror(each.kind === 'mirror' ? each.prefix : '', `${directBase}/SHA256SUMS`), this.headers, signal)
+        if (!response.ok) throw new Error(`GitHub ${response.status}`)
+        return response.text()
       })
-      return { ...release, assets }
+      text = winner.value
+      route = winner.route
     } catch {
       return release
     }
+    this.rememberRoute(route)
+    const assets = text.split(/\r?\n/).flatMap((line) => {
+      const match = CHECKSUM_LINE.exec(line.trim())
+      return match?.[1] && match[2] ? [{ name: match[2], browser_download_url: `${directBase}/${encodeURIComponent(match[2])}`, size: 0, digest: `sha256:${match[1]}` }] : []
+    })
+    return { ...release, assets }
   }
 
   private async download(asset: ReleaseAsset, file: string): Promise<void> {
     this.downloaded = null
     this.downloadedAsset = null
     await mkdir(dirname(file), { recursive: true })
+    const routes = this.routeList()
+    // Race the mirrors for the first bytes of the installer, then download from the fastest one;
+    // if it fails part way, the remaining routes are tried in the original order.
+    const fastest = await this.fastestRoute(asset, routes)
+    const ordered = fastest
+      ? [fastest, ...routes.filter((route) => routeKey(route) !== routeKey(fastest))]
+      : routes
+    let lastError: unknown = new Error('download-failed')
+    for (const route of ordered) {
+      try {
+        await this.downloadVia(route, asset, file)
+        this.rememberRoute(route)
+        return
+      } catch (error) {
+        lastError = error
+        await rm(file, { force: true }).catch(() => {})
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError))
+  }
+
+  private async downloadVia(route: Route, asset: ReleaseAsset, file: string): Promise<void> {
     await rm(file, { force: true })
-    const response = await this.options.fetch(asset.browser_download_url, { headers: { 'user-agent': `${PRODUCT_NAME}/${this.options.current}` } })
-    if (!response.ok || !response.body) throw new Error('download-failed')
+    const controller = new AbortController()
+    let timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
+    timer.unref?.()
+    // Reset the idle deadline as chunks arrive; a mirror that stops sending aborts so the next
+    // route can take over.
+    const keepAlive = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => controller.abort(), DOWNLOAD_IDLE_TIMEOUT)
+      timer.unref?.()
+    }
     const hash = createHash('sha256')
     const out = createWriteStream(file)
     let received = 0
     let shown = 0
     try {
+      const response = await this.options.fetch(this.routeUrl(route, asset.browser_download_url), {
+        headers: this.headers,
+        signal: controller.signal
+      })
+      if (!response.ok || !response.body) throw new Error('download-failed')
+      keepAlive()
       const reader = response.body.getReader()
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
+        keepAlive()
         hash.update(value)
         received += value.byteLength
         if (!out.write(value)) await new Promise((resolve) => out.once('drain', resolve))
@@ -399,6 +636,7 @@ export class AppUpdater {
         }
       }
     } finally {
+      clearTimeout(timer)
       await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())))
     }
     if (asset.size > 0 && received !== asset.size) throw new Error('incomplete')
@@ -416,7 +654,7 @@ export class AppUpdater {
     try {
       return Preferences.parse(JSON.parse(text))
     } catch {
-      return { prerelease: false, skipped: null, automatic: true }
+      return { automatic: true, prerelease: false, skipped: null }
     }
   }
 

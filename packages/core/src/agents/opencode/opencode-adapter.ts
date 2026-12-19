@@ -83,7 +83,7 @@ export const opencode: AgentAdapter = {
       return { command }
     },
     ready: async (stage) => {
-      if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS)) throw new Rejection('opencode-mcp-unavailable', 'OpenCode 未能加载 Antumi MCP，请检查 OpenCode 配置后重试')
+      if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS)) throw new Rejection('opencode-mcp-unavailable', 'OpenCode 未能加载 Assay MCP，请检查 OpenCode 配置后重试')
       // Listed is not yet offered: it takes listed tools in after a 100ms debounce and a reload of
       // its catalog, under a second as measured on 2.1.1, and says nothing when it has. A turn that
       // still comes first has them from the next one.

@@ -98,7 +98,7 @@ describe('browser tools over core', () => {
   it('turns core\'s refusals into advice', async () => {
     const tools = browserToolsOverCore(withCore, CONV, new AttachmentStore(dir))
     failWith = new RpcError('closed', -32000, 'browser-app-closed')
-    expect(await tools.call('snapshot', {})).toMatchObject({ isError: true, text: expect.stringContaining('打开 Antumi 应用') })
+    expect(await tools.call('snapshot', {})).toMatchObject({ isError: true, text: expect.stringContaining('打开 Assay 应用') })
     failWith = null
     expect(await tools.call('click', { ref: 'e1' })).toMatchObject({ isError: true, text: expect.stringContaining('没有打开的标签页') })
   })

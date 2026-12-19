@@ -1,10 +1,13 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type TurnEvidence } from '@antumi/protocol'
 import { hasEarlierChatPage, useCore } from '../core/core'
+import { projectDisplayKey, projectFolderName, useProjectDisplay } from '../core/project-display'
 import { Icon, type IconName } from '../ui/Icon'
 import { AgentMark } from '../ui/AgentMark'
 import { AttachmentImage } from '../ui/AttachmentImage'
+import { PermissionPicker } from '../ui/PermissionPicker'
 import { SelectChip } from '../ui/SelectChip'
+import { composerPermissionChoices, currentPermissionText, isComposerPermission } from '../ui/permission-modes'
 import { modeLabel, RequestDock, RequestReceipt, RequestWaitingLine, type RequestItem } from './RequestDock'
 import { requestContextFor, type RequestContext } from './request-context'
 import { WorkspaceRecovery } from './WorkspaceRecovery'
@@ -21,6 +24,7 @@ import { ConversationChanges } from './ConversationChanges'
 import { useConversationBrowserTabs } from './use-browser-tabs'
 import { openBrowserTab } from '../dock/browser-focus'
 import { MessageRail } from './MessageRail'
+import { TurnOutline } from './TurnOutline'
 import { TurnEvidenceCard, useTurnEvidence } from './TurnEvidenceCard'
 import { compactTokens, turnDelivery, turnUsageCacheRead, turnUsageLabel, workspaceTurnFileChanges, type TurnDelivery } from './turn-delivery'
 import { useTurnWorkspaceChanges } from './use-turn-workspace-changes'
@@ -98,6 +102,7 @@ import { rememberChatDefaults } from '../app/chat-defaults'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import { quoteBlockOf, withQuotes, type ReplyQuote } from './message-quote'
 import { chineseDurationLabel, chineseElapsedLabel, durationLabel, elapsedLabel } from './duration-text'
+import { stepAutoOpen } from './step-timeline'
 import {
   imageMarkerLabel,
   insertImageMarkers,
@@ -109,6 +114,13 @@ import '../app/provider-picker.css'
 import './composer.css'
 import './message-actions.css'
 import './thread-loading.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
+
+// 输入框逐字输入会让 RealThread 重渲染；这些子组件只依赖会话数据和稳定的回调，memo 后
+// 父组件重渲染不会连带重画消息刻度、分屏面板或委派列表。
+const MemoMessageRail = memo(MessageRail)
+const MemoConversationSplitPanel = memo(ConversationSplitPanel)
+const MemoRealDelegation = memo(RealDelegation)
 
 // 没有消息时用同一个空数组，让 zustand 的引用比较保持稳定。
 const EMPTY_ITEMS: ChatItem[] = []
@@ -365,8 +377,8 @@ function CopyButton({
   failedLabel = '复制失败',
   icon
 }: {
-  /** 要写入剪贴板的内容。 */
-  text: string
+  /** 要写入剪贴板的内容；延迟计算可避免流式输出时每次都转换整段回复。 */
+  text: string | (() => string)
   /** 默认按钮文字；图标按钮传空字符串，只留图标和提示。 */
   label: string
   className?: string
@@ -384,7 +396,7 @@ function CopyButton({
   const copy = async () => {
     window.clearTimeout(timer.current)
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(typeof text === 'function' ? text() : text)
       setState('copied')
     } catch {
       // 剪贴板可能被权限拒绝；保留失败提示，正文仍可手动复制。
@@ -428,9 +440,10 @@ function MessageActions({
   onReply
 }: {
   markdown?: string
-  plain?: string
+  /** 单条消息的纯文本；传入函数时在点击复制时才转换，流式输出期间不重复解析。 */
+  plain?: string | (() => string)
   /** 整轮回复的纯文本；与单条消息不同时，操作条额外提供“复制整条回复”。 */
-  replyCopy?: string
+  replyCopy?: string | (() => string)
   showMarkdownCopy?: boolean
   plainLabel?: string
   showCopy?: boolean
@@ -606,6 +619,11 @@ function ActivityGroupView({
   // A step's time is the whole segment (thoughts and calls), as Antumi's per-turn seconds are.
   const start = items[0]?.at ?? 0
   const end = live ? now : (items.at(-1)?.at ?? start)
+  // 运行中默认只展开最后两条（当前步骤 + 上一条），更早的收起；搜索命中或手动展开时保留全量。
+  const autoCompact = (live || turnLive) && manual === null && !revealed && items.length > 3
+  const shownItems = autoCompact ? items.slice(-2) : items
+  const hiddenCount = items.length - shownItems.length
+  const hiddenDuration = hiddenCount > 0 ? durationLabel((items[hiddenCount]?.at ?? start) - start) : null
   // Running: say what the call under way does. Settled: like Antumi, just N steps and how long.
   const headline = live ? (running?.description || runSummary(tools)) : null
   return (
@@ -646,14 +664,28 @@ function ActivityGroupView({
         />
       ) : open ? (
         <div className="activity-timeline">
-          {items.map((item, index) => {
-            const next = items[index + 1]
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              className="activity-earlier"
+              onClick={() => {
+                setManual(true)
+                writeDisclosure(disclosure, true)
+              }}
+            >
+              <Icon name="chevron" size={11} />
+              已完成 {hiddenCount} 步
+              {hiddenDuration ? <span className="mono">{hiddenDuration}</span> : null}
+            </button>
+          ) : null}
+          {shownItems.map((item, index) => {
+            const next = shownItems[index + 1]
             return (
               <TimelineItem
                 key={item.stageId + ':' + item.id + ':' + item.revision}
                 item={item}
                 agent={agent}
-                connected={index < items.length - 1 && Boolean(next)}
+                connected={index < shownItems.length - 1 && Boolean(next)}
                 nextAt={next?.at ?? endAt}
                 revealed={reveal?.has(item.id) === true}
               />
@@ -1231,6 +1263,7 @@ function StepTimeline({
     return merged.sort((left, right) => left.at - right.at)
   }
   const done = visible.filter(({ todo }) => todo.status === 'completed').length
+  const currentIndex = visible.at(-1)?.index
   const first = items[0]?.at
   const last = items.at(-1)?.at
   const elapsed = first !== undefined ? durationLabel((live ? now : last ?? now) - first) : null
@@ -1248,6 +1281,7 @@ function StepTimeline({
             key={`${todo.content}:${index}`}
             todo={todo}
             index={index}
+            current={index === currentIndex}
             items={childrenOf(index)}
             agent={agent}
             now={now}
@@ -1265,6 +1299,7 @@ function StepTimeline({
 function StepNode({
   todo,
   index,
+  current,
   items,
   agent,
   now,
@@ -1275,6 +1310,8 @@ function StepNode({
 }: {
   todo: Todo
   index: number
+  /** 是否是本回合最后一个已开始的步骤；Agent 收尾时仍在这一步下继续产生活动。 */
+  current: boolean
   items: ActivityItem[]
   agent: string | undefined
   now: number
@@ -1284,17 +1321,20 @@ function StepNode({
   onStopSubagent?: (itemId: string) => Promise<void>
 }) {
   const active = todo.status === 'in_progress'
-  const [open, setOpen] = useState(active)
+  // 用户手动展开/收起；null 时跟随自动策略，状态变化后恢复自动策略。
+  const [manual, setManual] = useState<boolean | null>(null)
+  const autoOpen = stepAutoOpen(todo.status, turnLive, current)
   const previous = useRef(todo.status)
   useEffect(() => {
-    if (todo.status === 'in_progress') setOpen(true)
-    else if (todo.status === 'completed' && previous.current !== 'completed') setOpen(false)
+    if (previous.current === todo.status) return
     previous.current = todo.status
+    setManual(null)
   }, [todo.status])
   const revealed = Boolean(reveal && items.some((item) => reveal.has(item.id)))
   useEffect(() => {
-    if (revealed) setOpen(true)
+    if (revealed) setManual(true)
   }, [revealed])
+  const open = manual ?? (autoOpen || revealed)
   const tools = items.filter((item): item is ToolItem => item.kind === 'tool')
   const thoughts = items.length - tools.length
   const summary = [runSummary(tools), thoughts ? `思考 ${thoughts}` : ''].filter(Boolean).join(' · ')
@@ -1306,7 +1346,7 @@ function StepNode({
   const firstSubagent = fanout ? items.findIndex((item) => item.kind === 'tool' && subagents.some((agent) => agent.id === item.id)) : -1
   return (
     <div className={`todo-step ${todo.status}`} data-step={index}>
-      <button type="button" className="todo-step-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="todo-step-head" aria-expanded={open} onClick={() => setManual(!open)}>
         <span className="todo-step-node" aria-hidden="true">
           {todo.status === 'completed' ? <Icon name="check" size={8} /> : todo.status === 'in_progress' ? <span className="todo-step-dot" /> : null}
         </span>
@@ -1636,6 +1676,26 @@ function ComposerTextMirror({ text }: { text: string }) {
   )
 }
 
+// 已挂载的每条消息都订阅同一个工作区路径：按 conversations 引用缓存，流式增量更新
+// items 时不必让每条消息都重新在整个会话列表里 find 一次。
+let workspacePathCache: {
+  conversations: ReadonlyArray<{ id: string; workspacePath?: string }> | null
+  activeId: string | null
+  value: string | null
+} = { conversations: null, activeId: null, value: null }
+
+function activeWorkspacePath(state: {
+  conversations: ReadonlyArray<{ id: string; workspacePath?: string }>
+  activeId: string | null
+}): string | null {
+  if (workspacePathCache.conversations === state.conversations && workspacePathCache.activeId === state.activeId) {
+    return workspacePathCache.value
+  }
+  const value = state.conversations.find((each) => each.id === state.activeId)?.workspacePath ?? null
+  workspacePathCache = { conversations: state.conversations, activeId: state.activeId, value }
+  return value
+}
+
 const ItemView = memo(function ItemView({
   item,
   agent,
@@ -1673,9 +1733,7 @@ const ItemView = memo(function ItemView({
   }, [revealed])
   const activeId = useCore((state) => state.activeId)
   const rpc = useCore((state) => state.rpc)
-  const workspacePath = useCore(
-    (state) => state.conversations.find((each) => each.id === state.activeId)?.workspacePath ?? null
-  )
+  const workspacePath = useCore(activeWorkspacePath)
   const replyKind = AGENT_KINDS.find((candidate) => candidate === agent)
   const supportsVisualizations =
     replyKind !== undefined && agentDescriptor(replyKind).inlineVisualizations === 'codex'
@@ -1780,7 +1838,8 @@ const ItemView = memo(function ItemView({
       <div className="msg-user-wrap" data-find-id={item.id}>
         {editing ? (
           <div className="msg-edit">
-            <textarea
+            <AutoGrowTextarea
+              maxHeight={320}
               value={editText}
               onChange={(event) => {
                 const input = event.currentTarget
@@ -1857,8 +1916,12 @@ const ItemView = memo(function ItemView({
         </div>
         <MessageActions
           markdown={item.text}
-          plain={markdownToPlain(item.text)}
-          replyCopy={markdownToPlain(stageReply ?? item.text)}
+          plain={() => markdownToPlain(item.text)}
+          replyCopy={
+            stageReply === '' || (stageReply === undefined && item.text === '')
+              ? ''
+              : () => markdownToPlain(stageReply ?? item.text)
+          }
           showMarkdownCopy
           onFork={() => void forkHere()}
           onReply={onReply ? () => onReply({ author, text: markdownToPlain(item.text) }) : undefined}
@@ -2055,6 +2118,8 @@ export function RealThread() {
   const select = useCore((state) => state.select)
   const conversations = useCore((state) => state.conversations)
   const recentProjects = useCore((state) => state.recentProjects)
+  const projectNames = useProjectDisplay((state) => state.names)
+  const projectNameOf = (path: string) => projectNames[projectDisplayKey(path)] ?? projectFolderName(path)
   const rpc = useCore((state) => state.rpc)
   const setOption = useCore((state) => state.setOption)
   const handoffToAgent = useCore((state) => state.handoffToAgent)
@@ -2142,6 +2207,13 @@ export function RealThread() {
   const [pastingText, setPastingText] = useState(false)
   const pastingTextRef = useRef(false)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
+  const awayFromBottomRef = useRef(false)
+  // 自动贴底和滚动事件每帧都可能重复报告“仍不在底部”；值没变时不要触发整棵会话树重渲染。
+  const setAway = useCallback((away: boolean) => {
+    if (awayFromBottomRef.current === away) return
+    awayFromBottomRef.current = away
+    setAwayFromBottom(away)
+  }, [])
   // 菜单由草稿里的 / 或 @ 推导，不再是一个独立的搜索输入框。
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -2645,6 +2717,16 @@ export function RealThread() {
   })
   const taskRepos = conversation?.taskId ? (activeTask?.repos ?? EMPTY_REPOS) : null
   const projectPath = conversation?.workspacePath ?? ''
+  // 打开的文件夹：项目根与当前会话关联的项目目录；交付卡按它把文件绝对路径缩成相对路径。
+  const projectFolders = useMemo(
+    () =>
+      conversation
+        ? [conversation.projectGroupPath, ...conversation.projectPaths, conversation.workspacePath].filter(
+            (dir): dir is string => Boolean(dir)
+          )
+        : [],
+    [conversation?.projectGroupPath, conversation?.projectPaths, conversation?.workspacePath]
+  )
   // 每轮交付卡的数据只在轮次本身变化时重建：流式输出不断追加当前 stage 的条目，
   // 若每次增量都换新表引用，已挂载的所有轮次块都会跟着重渲染。
   const deliveryCache = useRef<{ signature: string; map: Map<string, TurnDeliveryCard> }>({
@@ -2655,7 +2737,8 @@ export function RealThread() {
     const turns: Array<Extract<ChatItem, { kind: 'turn' }>> = []
     const parts = [
       projectPath,
-      taskRepos === null ? 'free' : taskRepos.map((repo) => repo.worktreePath ?? repo.path).join('|')
+      taskRepos === null ? 'free' : taskRepos.map((repo) => repo.worktreePath ?? repo.path).join('|'),
+      projectFolders.join('|')
     ]
     let start = 0
     for (let index = 0; index < items.length; index++) {
@@ -2680,18 +2763,18 @@ export function RealThread() {
     if (deliveryCache.current.signature === signature) return deliveryCache.current.map
     const map = new Map<string, TurnDeliveryCard>()
     for (const turn of turns) {
-      const delivery = turnDelivery(items, turn, projectPath, taskRepos)
+      const delivery = turnDelivery(items, turn, projectPath, taskRepos, projectFolders)
       const workspace = workspaceTurnChanges.get(turn.id)
       map.set(turn.id, {
         ...delivery,
         // 有工作区记录时以真实改动为准（含脚本生成文件）；没有记录（旧回合/旧 core）退回工具 diff。
-        files: workspace ? workspaceTurnFileChanges(workspace, projectPath, taskRepos) : delivery.files,
+        files: workspace ? workspaceTurnFileChanges(workspace, projectPath, taskRepos, projectFolders) : delivery.files,
         latest: turn.id === latestId
       })
     }
     deliveryCache.current = { signature, map }
     return map
-  }, [items, projectPath, taskRepos, workspaceTurnChanges])
+  }, [items, projectPath, taskRepos, projectFolders, workspaceTurnChanges])
   // 输入、滚动等本组件状态变化不重建消息元素；只有消息数组或 Agent 真正变化时才重新分组。
   // 等待审批/回答时这一轮也还没结束，步骤仍应保持展开和计时。
   const turnLive =
@@ -2875,7 +2958,7 @@ export function RealThread() {
   // 点击对话里的等待行时切到对应请求；滚动和聚焦由 RequestDock 在 activeKey 变化时完成。
   const openRequest = useCallback((id: string) => setActiveRequestKey(id), [])
   const projectName = conversation
-    ? ((conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath).split(/[\\/]/).filter(Boolean).at(-1) ?? '项目')
+    ? projectNameOf(conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath)
     : ''
   // Keep this agent's last model/effort for the next new conversation. The current model's effort
   // list is authoritative: a stale effort from a previous model is never carried over.
@@ -3347,6 +3430,40 @@ export function RealThread() {
     .filter(isKnownMode)
     .filter((mode) => descriptorModes[mode] !== undefined)
   const currentPermission = conversation?.chatOptions?.permissionMode ?? state?.permissionMode ?? null
+  const [permissionSaving, setPermissionSaving] = useState(false)
+  // 四档权限：当前的 Agent / 运行模式不支持时保留并禁用；bypass 只要 Agent 能力支持就能选。
+  const composerPermissionOffered = (() => {
+    const modes = new Set<string>(offeredModes)
+    if (agentDescriptor(agentKind).capabilities.bypass) modes.add('bypass')
+    return [...modes]
+  })()
+  const composerPermissionOptions = composerPermissionChoices(composerPermissionOffered)
+  const composerPermissionLabel = currentPermissionText(
+    currentPermission,
+    currentPermission && isKnownMode(currentPermission) ? descriptorModes[currentPermission]?.label : undefined
+  )
+  // 只影响当前会话，同时写入全局新会话默认；其他已有会话保持自己的选择。
+  const changePermission = async (next: string) => {
+    if (!rpc || !conversation || !isComposerPermission(next) || next === currentPermission) return
+    setPermissionSaving(true)
+    const failures: string[] = []
+    try {
+      await rpc.call('conversations.setOption', { id: conversation.id, option: 'permissionMode', value: next })
+      const updated = await rpc.call('conversations.get', { id: conversation.id })
+      useCore.setState((state) => ({
+        conversations: state.conversations.map((each) => (each.id === updated.id ? updated : each))
+      }))
+    } catch (error) {
+      failures.push(`当前会话：${error instanceof Error ? error.message : String(error)}`)
+    }
+    try {
+      await rpc.call('system.setChatSettings', { defaultPermissionMode: next })
+    } catch (error) {
+      failures.push(`新会话默认：${error instanceof Error ? error.message : String(error)}`)
+    }
+    setPermissionSaving(false)
+    if (failures.length) notify(`权限切换失败：${failures.join('；')}`, { tone: 'error' })
+  }
   const permissionOptions: Array<{ value: string; label: string; description?: string }> = (() => {
     const seen = new Set<string>()
     const options: Array<{ value: string; label: string; description?: string }> = offeredModes.flatMap((mode) => {
@@ -3382,8 +3499,9 @@ export function RealThread() {
           .some((item) =>
             item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'notice'
           )))
+  // 只在回合失败时才需要这段文本：流式输出期间不扫描、拼接整轮内容。
   const failedTurnText =
-    conversation?.lastTurn?.stageId
+    conversation?.lastTurn?.state === 'failed' && conversation.lastTurn.stageId
       ? items
           .flatMap((item) =>
             (item.kind === 'assistant' || item.kind === 'notice') &&
@@ -3983,7 +4101,7 @@ export function RealThread() {
     for (const path of matchProjects(recentProjects, needle)) {
       options.push({
         key: `project:${path}`,
-        label: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path,
+        label: projectNameOf(path),
         detail: path,
         group: '项目',
         target: { kind: 'project', path, relative: null }
@@ -3995,7 +4113,7 @@ export function RealThread() {
         label: entry.title || entry.id.slice(0, 8),
         detail: [
           agentDescriptor(entry.agent).label,
-          entry.projectPaths[0]?.split(/[\\/]/).filter(Boolean).at(-1)
+          entry.projectPaths[0] ? projectNameOf(entry.projectPaths[0]) : undefined
         ].filter(Boolean).join(' · '),
         group: '会话',
         target: { kind: 'conversation', id: entry.id, title: entry.title }
@@ -4010,7 +4128,7 @@ export function RealThread() {
       options.push(target)
     }
     return options.slice(0, 40)
-  }, [trigger?.kind, trigger?.query, fileMatches, recentProjects, conversations, activeId, callTargets, conversation?.workspacePath])
+  }, [trigger?.kind, trigger?.query, fileMatches, recentProjects, conversations, activeId, callTargets, conversation?.workspacePath, projectNames])
   const menuCount =
     trigger?.kind === 'file' ? mentionOptions.length : trigger?.kind === 'command' ? menuCommands.length : 0
   const activeCommand = trigger?.kind === 'command' ? menuCommands[activeIndex] : undefined
@@ -4036,12 +4154,12 @@ export function RealThread() {
     if (!element) return
     element.scrollTo({ top: element.scrollHeight, ...(smooth ? { behavior: 'smooth' as const } : {}) })
     lastHeight.current = element.scrollHeight
-    setAwayFromBottom(false)
+    setAway(false)
   }
 
   const toBottom = () => {
     stickToBottom.current = true
-    setAwayFromBottom(false)
+    setAway(false)
     // 回到最新时释放用户向上读出来的旧轮次；最新一轮始终挂载。
     setWindowStart(null)
     pinToBottom(true)
@@ -4515,14 +4633,12 @@ export function RealThread() {
       // 只清掉本次拆分发送的原文；拆分期间新输入的内容仍留在输入框。
       clearAcceptedDraft(conversationId, newSendAttempt({ text: previewText, quotes: [], images: 0 }))
       setSplitPreview(null)
-      const partial =
-        batch.children.some((child) => child.state === 'pending' && child.error !== null) ||
-        (batch.main.groupId !== null && !batch.main.sent && batch.main.error !== null)
-      if (partial) {
-        notify('已创建部分会话，但有发送失败；可在会话上方拆分面板重试', { tone: 'error' })
-      } else {
-        notify(batch.children.length > 0 ? `已拆分到 ${batch.children.length} 个会话` : '已发送到主会话')
-      }
+      // 会话创建与首条消息发送在 core 后台执行，进度和失败可在会话上方拆分面板查看。
+      notify(
+        batch.children.length > 0
+          ? `已拆分为 ${batch.children.length} 个会话，正在后台准备`
+          : '正在发送到主会话'
+      )
       if (useCore.getState().activeId === conversationId) void useCore.getState().resyncChat(conversationId)
     } catch (error) {
       setSplitPreview((current) =>
@@ -5471,7 +5587,7 @@ export function RealThread() {
     const settle = () => {
       const away = element.scrollHeight - element.scrollTop - element.clientHeight > 120
       stickToBottom.current = !away
-      setAwayFromBottom(away && items.length > 0)
+      setAway(away && items.length > 0)
     }
     let frame = 0
     const key = record.key
@@ -5613,7 +5729,7 @@ export function RealThread() {
           if (!element) return
           const away = element.scrollHeight - element.scrollTop - element.clientHeight > 120
           stickToBottom.current = !away
-          setAwayFromBottom(away && items.length > 0)
+          setAway(away && items.length > 0)
           // 回到最底部后释放向上读出来的旧轮次；查找定位期间不释放，避免命中节点被卸载。
           if (
             !away &&
@@ -5660,7 +5776,7 @@ export function RealThread() {
       >
         <div className="column" ref={column}>
           {rpc && activeId && conversation && canReuseConversation(conversation) ? (
-            <ConversationSplitPanel rpc={rpc} conversationId={activeId} />
+            <MemoConversationSplitPanel rpc={rpc} conversationId={activeId} />
           ) : null}
           {effectiveStart > 0 ? (
             // 已挂载窗口之前还有本地轮次：补挂一页，视口锚点由 expandOlder 保持。
@@ -5807,7 +5923,7 @@ export function RealThread() {
             </div>
           ) : null}
           {rpc && activeId ? (
-            <RealDelegation rpc={rpc} conversationId={activeId} parentAgent={conversation?.agent ?? 'claude'} />
+            <MemoRealDelegation rpc={rpc} conversationId={activeId} parentAgent={conversation?.agent ?? 'claude'} />
           ) : null}
           {conversation?.lastTurn?.state === 'failed' && !busy ? (
             <div className="turn-recover">
@@ -6246,7 +6362,7 @@ export function RealThread() {
         ) : null}
         {/* 等待回答时输入框仍然可用：审批可以直接用一条消息拒绝并改变方向，草稿也不会丢。 */}
         <div
-          className={`composer${dragging ? ' dragging' : ''}`}
+          className={`composer${dragging ? ' dragging' : ''}${turnRunning ? ' is-running' : ''}`}
           data-awaiting={pendingRequests.length > 0 || undefined}
           onDragOver={(event) => {
             if (!event.dataTransfer.types.includes('Files')) return
@@ -6712,6 +6828,16 @@ export function RealThread() {
                 if (others.length) void attachFiles(others)
               }}
             />
+            <PermissionPicker
+              value={currentPermission}
+              label={composerPermissionLabel}
+              options={composerPermissionOptions}
+              busy={permissionSaving}
+              disabled={configurationLocked}
+              onChange={(value) => void changePermission(value)}
+              ariaLabel="本次会话权限"
+              title="切换本次会话权限；新会话默认也使用它，其他已有会话不受影响"
+            />
             {promptSuggestion ? (
               <button
                 type="button"
@@ -6755,47 +6881,65 @@ export function RealThread() {
                   if (value !== conversation?.chatOptions?.effort) void setOption('effort', value)
                 }}
                 disabled={!models.length && !conversation?.chatOptions?.model}
+                footer={
+                  providerSwitchable || accountSwitchable ? (
+                    <div className="composer-secondary-fields">
+                      {providerSwitchable ? (
+                        <label
+                          className="composer-secondary-field"
+                          title={providerSwitchReason ?? `当前 Provider：${providerChoice.label}`}
+                        >
+                          <span>服务商</span>
+                          <select
+                            value={providerId ?? ''}
+                            onChange={(event) => void switchProvider(event.target.value)}
+                            aria-label={providerSwitchReason ? `选择 Provider（${providerSwitchReason}）` : '选择 Provider'}
+                            disabled={providerSwitchReason !== null}
+                          >
+                            {providerChoice.options.map((option) => (
+                              <option key={option.value} value={option.value} disabled={option.disabled}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : null}
+                      {accountSwitchable ? (
+                        <label
+                          className="composer-secondary-field"
+                          title={
+                            accountSwitchReason ??
+                            (accountChoice.selected
+                              ? `当前账号：${accountChoice.label}`
+                              : accountChoice.options[0]?.description ?? '跟随 Agent 当前账号')
+                          }
+                        >
+                          <span>账号</span>
+                          <select
+                            value={accountChoice.selected ?? ''}
+                            onChange={(event) => void switchAccount(event.target.value)}
+                            aria-label={accountSwitchReason ? `选择账号（${accountSwitchReason}）` : '选择 Agent 账号'}
+                            disabled={accountSwitchReason !== null}
+                          >
+                            {accountChoice.options.map((option) => (
+                              <option key={option.value} value={option.value} disabled={option.disabled}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : null}
+                    </div>
+                  ) : null
+                }
               />
-              {providerSwitchable ? (
-                <span
-                  className="composer-chip-slot"
-                  title={providerSwitchReason ?? `当前 Provider：${providerChoice.label}`}
-                >
-                  <SelectChip
-                    value={providerId ?? ''}
-                    options={providerChoice.options}
-                    onChange={(value) => void switchProvider(value)}
-                    ariaLabel={providerSwitchReason ? `选择 Provider（${providerSwitchReason}）` : '选择 Provider'}
-                    disabled={providerSwitchReason !== null}
-                  />
-                </span>
-              ) : null}
-              {accountSwitchable ? (
-                <span
-                  className="composer-chip-slot"
-                  title={
-                    accountSwitchReason ??
-                    (accountChoice.selected
-                      ? `当前账号：${accountChoice.label}`
-                      : accountChoice.options[0]?.description ?? '跟随 Agent 当前账号')
-                  }
-                >
-                  <SelectChip
-                    value={accountChoice.selected ?? ''}
-                    options={accountChoice.options}
-                    onChange={(value) => void switchAccount(value)}
-                    ariaLabel={accountSwitchReason ? `选择账号（${accountSwitchReason}）` : '选择 Agent 账号'}
-                    disabled={accountSwitchReason !== null}
-                  />
-                </span>
-              ) : null}
               {(() => {
-                // Keep the footer's shape from the first keystroke: a warmed empty chat has no
-                // reading yet, so the same ring shows 0% instead of disappearing.
                 const known = Boolean(contextUse && contextPercent !== null && contextWindow)
                 const percent = contextPercent ?? 0
                 const used = contextUse?.used ?? 0
                 const windowTokens = contextWindow ?? 0
+                // 还没有任何用量时不显示 0% 空环，避免在首条消息前占位。
+                if (!known || percent <= 0) return null
                 return (
                   <span
                     className={`composer-context${known && percent >= 0.9 ? ' is-high' : known && percent >= 0.75 ? ' is-warn' : ''}`}
@@ -6990,7 +7134,7 @@ export function RealThread() {
         </div>
       </div>
       {activeId ? (
-        <MessageRail
+        <MemoMessageRail
           key={activeId}
           conversationId={activeId}
           items={items}
@@ -6998,6 +7142,7 @@ export function RealThread() {
           onReveal={revealChatItem}
         />
       ) : null}
+      {activeId ? <TurnOutline key={`outline:${activeId}`} conversationId={activeId} scrollRef={scroll} /> : null}
 
       {agentHandoff ? (
         <div
@@ -7017,7 +7162,7 @@ export function RealThread() {
             </div>
             <label className="agent-handoff-note">
               交接说明（可选）
-              <textarea
+              <AutoGrowTextarea
                 autoFocus
                 rows={3}
                 value={handoffNote}

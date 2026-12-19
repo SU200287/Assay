@@ -108,9 +108,9 @@ describe('discussion prompts', () => {
     expect(revisePrompt(review, 2, [post(reviewer.id, 'fix the TTL')])).toContain('## 修订说明')
   })
 
-  it("names Antumi's own records as such, not as the user", () => {
+  it("names Assay's own records as such, not as the user", () => {
     const notice = { ...post(null, '计票结果'), kind: 'summary' as const }
-    expect(roundPrompt(discussion(false), 2, [notice])).toContain('Antumi 记录：')
+    expect(roundPrompt(discussion(false), 2, [notice])).toContain('Assay 记录：')
     expect(roundPrompt(discussion(false), 2, [post(null, 'hi')])).toContain('用户说：')
   })
 })

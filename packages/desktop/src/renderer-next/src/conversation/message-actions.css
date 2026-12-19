@@ -88,8 +88,11 @@
   flex-wrap: nowrap;
   align-items: center;
   min-width: 0;
-  font: inherit;
   font-family: var(--font);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
   text-align: left;
 }
 
@@ -166,7 +169,7 @@
   gap: 8px;
   margin-top: 2px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .tool-output-head .tool-output-lines {
@@ -176,7 +179,7 @@
 /* 输出默认收起；展开后先给操作行，再给正文。 */
 .tool-output-lines {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .tool-output-tools,
@@ -204,7 +207,7 @@
   background: var(--surface);
   color: var(--text-3);
   padding: 2px 7px;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.6;
   cursor: pointer;
 }
@@ -239,7 +242,7 @@
 .turn-meta {
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
@@ -275,12 +278,12 @@
 }
 
 .agent-handoff-head h2 {
-  font-size: 15px;
+  font-size: var(--fs-body);
   letter-spacing: -0.01em;
 }
 
 .agent-handoff-head p {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
 }
 
 .agent-handoff-actions {
@@ -358,7 +361,7 @@
   color: var(--text);
   padding: 0 8px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .chat-find-input:focus-visible {
@@ -372,14 +375,14 @@
   text-align: right;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .chat-find-note {
   padding: 0 10px 6px 32px;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .chat-find-previous svg { transform: rotate(180deg); }
@@ -406,7 +409,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .pending-reply-dots {
@@ -475,3 +478,29 @@
   }
 }
 
+
+/* 用户消息里的图片：更紧凑的圆角缩略图与柔和的图片序号标记。 */
+.msg-user-images {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.msg-user-images .shot-open {
+  border-radius: 10px;
+}
+.msg-user-image {
+  width: 72px;
+  height: 72px;
+  max-width: 72px;
+  max-height: 72px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-xs);
+  transition: transform var(--motion-micro) ease, box-shadow var(--motion-micro) ease;
+}
+.msg-user .shot-open:hover .msg-user-image {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+.msg-user .msg-user-images {
+  justify-content: flex-start;
+  margin-bottom: 10px;
+}

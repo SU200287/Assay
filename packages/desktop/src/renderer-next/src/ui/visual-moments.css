@@ -57,7 +57,7 @@
   transform: translateY(-50%);
   color: var(--accent);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
 }
 .thread-empty-prompt:hover {
@@ -85,13 +85,13 @@
 }
 .real-stat b {
   font-family: var(--mono);
-  font-size: 19px !important;
+  font-size: var(--fs-metric) !important;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.03em;
 }
 .real-stat span {
-  font-size: 11px !important;
+  font-size: var(--fs-caption) !important;
   letter-spacing: 0.04em;
   color: var(--text-3) !important;
 }

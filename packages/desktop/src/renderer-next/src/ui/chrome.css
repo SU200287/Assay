@@ -23,7 +23,7 @@
   overflow: hidden;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -38,7 +38,7 @@
   -webkit-line-clamp: 2;
   overflow: hidden;
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-title);
   font-weight: 600;
   letter-spacing: -0.012em;
   line-height: 1.32;
@@ -58,7 +58,7 @@
   align-items: center;
   gap: 7px;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   font-weight: 550;
   white-space: nowrap;
 }
@@ -105,7 +105,7 @@
   border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   line-height: 1;
   white-space: nowrap;
 }
@@ -234,7 +234,7 @@
 
 .thread-empty-agent {
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   line-height: 1.5;
 }
 
@@ -247,7 +247,7 @@
 .thread-empty-context {
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.09em;
   line-height: 1.2;
 }
@@ -255,7 +255,7 @@
 .thread-empty h2 {
   margin: 0;
   color: var(--text);
-  font-size: 26px;
+  font-size: var(--fs-display-sm);
   font-weight: 600;
   letter-spacing: -0.028em;
   line-height: 1.18;
@@ -265,7 +265,7 @@
   max-width: 54ch;
   margin: 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   line-height: 1.7;
 }
 
@@ -286,7 +286,7 @@
   border-radius: 10px;
   background: var(--surface);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.55;
   text-align: left;
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
@@ -427,7 +427,7 @@
     height: auto;
     min-height: 22px;
     padding: 4px 8px;
-    font-size: 10px;
+    font-size: var(--fs-caption);
     white-space: normal;
   }
 }
@@ -442,7 +442,7 @@
   }
 
   .thread-empty h2 {
-    font-size: 23px;
+    font-size: var(--fs-heading);
   }
 }
 

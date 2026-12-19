@@ -52,7 +52,7 @@ function validPlan(overrides: Partial<SplitPlanValue> = {}): SplitPlanValue {
     ],
     groups: [
       group({ id: 'g1', title: '缓存排查', destination: 'main' }),
-      group({ id: 'g2', title: '登录页样式', questionIds: ['q2'], needsCodeChange: true, workspace: 'worktree' })
+      group({ id: 'g2', title: '登录页样式', questionIds: ['q2'], needsCodeChange: true, workspace: 'shared' })
     ],
     sharedBrief: '',
     needsSplit: true,
@@ -185,7 +185,7 @@ describe('checkSplitPlan', () => {
     expect(checkSplitPlan(mainWorktree)).toBe('worktree-on-main')
   })
 
-  it('validates project targets and per-project worktree availability', () => {
+  it('validates project targets and forbids creating a new worktree for children', () => {
     const unknown = validPlan({
       groups: [
         group({ id: 'g1', questionIds: ['q1'], destination: 'main', projectPath: '/other' }),
@@ -194,14 +194,13 @@ describe('checkSplitPlan', () => {
     })
     expect(checkSplitPlan(unknown)).toBe('unknown-project')
 
-    const unavailable = validPlan({
-      projects: [project({ worktreeAvailable: false, worktreeReason: '只读' })],
+    const newWorktree = validPlan({
       groups: [
         group({ id: 'g1', questionIds: ['q1'], destination: 'main' }),
         group({ id: 'g2', title: '改代码', questionIds: ['q2'], needsCodeChange: true, workspace: 'worktree' })
       ]
     })
-    expect(checkSplitPlan(unavailable)).toBe('worktree-unavailable')
+    expect(checkSplitPlan(newWorktree)).toBe('worktree-not-allowed')
 
     const secondProject = validPlan({
       projects: [project(), project({ path: '/other', name: 'other', worktreeAvailable: false })],
@@ -210,7 +209,7 @@ describe('checkSplitPlan', () => {
         group({ id: 'g2', questionIds: ['q2'], projectPath: '/other', needsCodeChange: true, workspace: 'worktree' })
       ]
     })
-    expect(checkSplitPlan(secondProject)).toBe('worktree-unavailable')
+    expect(checkSplitPlan(secondProject)).toBe('worktree-not-allowed')
   })
 
   it('validates reuse targets for existing conversations and workspaces', () => {
@@ -315,6 +314,7 @@ describe('split batch schemas and RPC surface', () => {
       ]
     })
     expect(batch.version).toBe(1)
+    expect(batch.integration).toBeNull()
     expect(batch.children[0]).toMatchObject({
       state: 'waiting_approval',
       pendingRequest: { kind: 'approval', title: '运行命令' },

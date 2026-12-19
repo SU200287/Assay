@@ -6,6 +6,7 @@ import { PrReview } from './PrReview'
 import { PrReviewGuide } from './PrReviewGuide'
 import { openBrowserTab } from './browser-focus'
 import './pr-automation.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 const checkTone: Record<string, string> = {
   success: 'ok',
@@ -499,7 +500,7 @@ export function PullRequestsPanel({
             </select>
           </label>
           <input className="real-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="PR 标题" />
-          <textarea className="real-input" rows={5} value={body} onChange={(event) => setBody(event.target.value)} placeholder="PR 描述" />
+          <AutoGrowTextarea className="real-input" rows={5} maxHeight={360} value={body} onChange={(event) => setBody(event.target.value)} placeholder="PR 描述" />
           <label className="pr-create-draft">
             <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
             创建为草稿

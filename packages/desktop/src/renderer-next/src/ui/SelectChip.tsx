@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { EffortEnergySlider } from './EffortEnergySlider'
+import { energyColorVar } from './energy-effort'
 import { Icon, type IconName } from './Icon'
 import { effortLabel } from './effort-label'
 
@@ -21,6 +23,7 @@ export function SelectChip({
   renderOption,
   effort = null,
   onEffort,
+  footer,
   disabled = false
 }: {
   value: string
@@ -33,12 +36,16 @@ export function SelectChip({
   /** The effort this model currently runs with, when its catalog advertises any. */
   effort?: string | null
   onEffort?: (effort: string) => void
+  /** 次要设置（例如 Provider / 账号）收进模型菜单底部，避免底部工具行堆满选择器。 */
+  footer?: ReactNode
   disabled?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLSpanElement>(null)
   const current = options.find((option) => option.value === value) ?? options[0]
   const efforts = current?.efforts ?? []
+  const effortIndex = effort ? efforts.indexOf(effort) : -1
+  const effortStyle = { '--effort-color': energyColorVar(efforts, effortIndex) } as CSSProperties
 
   useEffect(() => {
     if (!open) return
@@ -69,10 +76,19 @@ export function SelectChip({
       >
         {leading ?? (icon ? <Icon name={icon} size={11} /> : null)}
         <span className="composer-chip-label">{current?.label ?? '—'}</span>
-        {effort ? <span className="composer-chip-effort">· {effortLabel(effort)}</span> : null}
+        {effort ? (
+          <span className="composer-effort-badge" style={effortStyle}>
+            <i className="composer-effort-dot" aria-hidden="true" />
+            {effortLabel(effort)}
+          </span>
+        ) : null}
       </button>
       {open ? (
-        <div className="select-menu" role="listbox" aria-label={ariaLabel}>
+        <div
+          className={`select-menu${efforts.length && onEffort ? ' has-effort' : ''}`}
+          role="listbox"
+          aria-label={ariaLabel}
+        >
           {options.map((option) => (
             <button
               key={option.value}
@@ -103,23 +119,15 @@ export function SelectChip({
           ))}
           {efforts.length && onEffort ? (
             <div className="select-menu-efforts">
-              <div className="select-menu-efforts-label">推理强度</div>
-              <div className="select-menu-efforts-chips" role="group" aria-label="推理强度">
-                {efforts.map((each) => (
-                  <button
-                    key={each}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={each === effort}
-                    className="select-menu-effort"
-                    onClick={() => onEffort(each)}
-                  >
-                    {effortLabel(each)}
-                  </button>
-                ))}
-              </div>
+              <EffortEnergySlider
+                efforts={efforts}
+                value={effort ?? ''}
+                onChange={onEffort}
+                ariaLabel="推理强度"
+              />
             </div>
           ) : null}
+          {footer ? <div className="select-menu-footer">{footer}</div> : null}
         </div>
       ) : null}
     </span>

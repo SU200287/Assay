@@ -4,6 +4,7 @@ import { questions } from './demo'
 export type View = 'thread' | 'dock' | 'accept'
 export type DockTab = 'turn' | 'accept' | 'files' | 'git' | 'check' | 'terminal' | 'browser' | 'agents'
 export type Theme = 'light' | 'dark' | null
+export type Palette = 'terracotta' | 'indigo' | 'nord' | 'paper' | 'catppuccin'
 export type Answer = { question: string; answer: string; custom: boolean }
 
 // 通知的语气只影响图标和进度线颜色，不改变调用方传入的文案。
@@ -24,6 +25,25 @@ const storedTheme = (): Theme => {
   }
 }
 
+const PALETTES: readonly Palette[] = ['terracotta', 'indigo', 'nord', 'paper', 'catppuccin']
+
+const storedPalette = (): Palette => {
+  try {
+    const value = localStorage.getItem('wb-palette')
+    return PALETTES.find((each) => each === value) ?? 'terracotta'
+  } catch {
+    return 'terracotta'
+  }
+}
+
+const storedSidebarCollapsed = (): boolean => {
+  try {
+    return localStorage.getItem('assay.sidebarCollapsed') === '1'
+  } catch {
+    return false
+  }
+}
+
 type ShellState = {
   view: View
   dockTab: DockTab
@@ -34,6 +54,12 @@ type ShellState = {
   // The project the new-chat draft sends to. Shared so adding a folder in the sidebar selects it.
   draftProject: string
   theme: Theme
+  /** 界面配色：只覆盖颜色与能量光谱令牌，不改布局与字号。 */
+  palette: Palette
+  /** 侧栏是否收起成 64px 图标轨（宽窗生效，窄窗抽屉仍显示完整内容）。 */
+  sidebarCollapsed: boolean
+  /** 设置面板是否打开；所有入口共用这一份状态，避免只依赖窗口事件。 */
+  settingsOpen: boolean
   // The right panel's width in pixels. App clamps it to the window and remembers the clamped value.
   dockWidth: number
   planApproved: boolean
@@ -65,6 +91,9 @@ type ShellState = {
   setDraftProject: (project: string) => void
   setTheme: (theme: Theme) => void
   toggleTheme: () => void
+  setPalette: (palette: Palette) => void
+  setSidebarCollapsed: (collapsed: boolean) => void
+  setSettingsOpen: (open: boolean) => void
   setDockWidth: (width: number) => void
   answer: (key: string, value: string) => void
   answerCustom: (key: string, text: string) => void
@@ -94,6 +123,9 @@ export const useShell = create<ShellState>((set, get) => ({
   draftMode: 'chat',
   draftProject: '报表服务',
   theme: storedTheme(),
+  palette: storedPalette(),
+  sidebarCollapsed: storedSidebarCollapsed(),
+  settingsOpen: false,
   dockWidth: 600,
   planApproved: true,
   nextPlanVisible: false,
@@ -143,6 +175,23 @@ export const useShell = create<ShellState>((set, get) => ({
   toggleTheme: () => {
     const current = get().theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
     get().setTheme(current === 'dark' ? 'light' : 'dark')
+  },
+  setPalette: (palette) => {
+    set({ palette })
+    try {
+      localStorage.setItem('wb-palette', palette)
+    } catch {
+      // 私有窗口里无法记住时，只影响下次启动的配色。
+    }
+  },
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    set({ sidebarCollapsed })
+    try {
+      localStorage.setItem('assay.sidebarCollapsed', sidebarCollapsed ? '1' : '0')
+    } catch {
+      // 同上，仅影响记忆。
+    }
   },
   // App owns the clamping and the stored value; this only takes a width the bridge or the pointer
   // gave it.

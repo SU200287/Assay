@@ -566,7 +566,7 @@ export function createRpcHandlers(
           )
           return text
         },
-        createConversation: async ({ configuration, allowBypass, title, worktree }) => {
+        createConversation: async ({ configuration, allowBypass, title }) => {
           const profile = configuration.profileId ? profileService().get(configuration.profileId) : undefined
           if (profile && profile.agent !== configuration.agent) {
             throw new Rejection('invalid-params', '智能体配置与会话不匹配')
@@ -587,8 +587,7 @@ export function createRpcHandlers(
                   : configuration.permissionMode ?? undefined,
               model,
               effort,
-              worktree,
-              // 与新建聊天一致：先建空会话，第一条消息发送前再启动 Agent / 准备 worktree。
+              // 与新建聊天一致：先建空会话，第一条消息发送前再启动 Agent。
               deferStart: true,
               deferWorkspace: true,
               modelProvider: profile?.modelProvider ?? configuration.modelProvider ?? undefined,

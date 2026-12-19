@@ -4,7 +4,7 @@
   border-radius: 5px;
   background: var(--bg);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   padding: 3px 5px;
 }
 
@@ -24,14 +24,14 @@
 .usage-dashboard-heading {
   margin: 0;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
 .usage-dashboard-subheading {
   margin: 4px 0 0;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 500;
   letter-spacing: 0.04em;
 }
@@ -62,7 +62,7 @@
 }
 
 .usage-dashboard-quota-head strong {
-  font-size: 11.5px;
+  font-size: var(--fs-small);
 }
 
 .usage-dashboard-account {
@@ -70,7 +70,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-plan {
@@ -79,7 +79,7 @@
   background: var(--fill);
   color: var(--text-3);
   padding: 1px 6px;
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-windows {
@@ -94,7 +94,7 @@
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-window-label {
@@ -145,7 +145,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-meta {
@@ -154,7 +154,7 @@
   flex-wrap: wrap;
   gap: 4px 8px;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-metrics {
@@ -176,7 +176,7 @@
 
 .usage-dashboard-metric-label {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-metric-value {
@@ -184,13 +184,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .usage-dashboard-metric-note {
   color: var(--text-3);
-  font-size: 9px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-table-wrap {
@@ -203,7 +203,7 @@
 .usage-dashboard-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-table th,
@@ -215,7 +215,7 @@
 
 .usage-dashboard-table th {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
@@ -244,7 +244,7 @@
   border-radius: 6px;
   background: var(--bg);
   padding: 5px 8px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-session-main {
@@ -266,7 +266,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .usage-dashboard-session-cost {

@@ -259,4 +259,15 @@ describe('composer drafts', () => {
     writeDraftText('chat-j', 'x'.repeat(200_000))
     expect(readDraft('chat-j').text).toHaveLength(100_000)
   })
+
+  it('keeps older drafts recoverable after the in-memory LRU evicts them', () => {
+    for (let index = 0; index < 70; index++) {
+      writeDraftText(`bulk-${index}`, `draft ${index}`)
+      flushDraft(`bulk-${index}`)
+    }
+    writeDraftText('bulk-extra', 'extra')
+    flushDraft('bulk-extra')
+    expect(readDraft('bulk-0').text).toBe('draft 0')
+    expect(readDraft('bulk-69').text).toBe('draft 69')
+  })
 })

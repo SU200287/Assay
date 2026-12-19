@@ -39,4 +39,21 @@ describe('ChatItemReplay', () => {
     expect(replay.since('a', 0)?.map((each) => each.id)).toEqual(['a1'])
     expect(replay.since('b', 0)?.map((each) => each.id)).toEqual(['b1'])
   })
+
+  it('drops old large batches so replay memory stays bounded', () => {
+    const replay = new ChatItemReplay()
+    const large = (id: string): ChatItem => ({
+      kind: 'assistant',
+      id,
+      stageId: 'stage',
+      revision: 1,
+      at: 1,
+      text: 'x'.repeat(900_000),
+      streaming: false
+    })
+    replay.remember('chat', [large('old')])
+    replay.remember('chat', [large('new')])
+    expect(replay.since('chat', 0)).toBeNull()
+    expect(replay.since('chat', 1)?.map((each) => each.id)).toEqual(['new'])
+  })
 })

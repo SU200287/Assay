@@ -19,7 +19,9 @@ const START_TIMEOUT_MS = 30_000
 const STDERR_TAIL_CHARS = 8 * 1024
 // Ended stages kept rebuilt in memory, least recently read evicted first. Paging walks newest to
 // oldest and touches each hit, so the newest stages stay while older pages are read.
-const HISTORY_CACHE = 32
+// 已结束阶段的驱动缓存：每个驱动保留整阶段的条目（工具输出、diff 等），只留最近几个，
+// 更早的阶段按需从磁盘日志重建。
+const HISTORY_CACHE = 8
 // Ended stages whose queue pause is already read from the log.
 const QUEUE_PAUSE_CACHE = 64
 const SILENCE_NOTICE_MS = 5 * 60_000
@@ -295,6 +297,11 @@ export class ChatHost {
   invalidateHistory(stageId: string): void {
     this.history.delete(stageId)
     this.queuePauses.delete(stageId)
+  }
+
+  // 会话被删除后释放它尚未过期重放批次，避免大条目继续留在内存里。
+  forgetConversation(conversationId: string): void {
+    this.replay.forget(conversationId)
   }
 
   // The high-water sequence of chat item batches emitted for the conversation.
@@ -1501,7 +1508,7 @@ export class ChatHost {
       if (live.silence) live.silence.noticed = true
       this.record(live, {
         dir: 'note', at: this.now(), id: `silent:${ref}`, level: 'warning',
-        text: `${agentDescriptor(live.agent).label} 已有 5 分钟没有新的可见进展（上次进展：${new Date(at).toISOString()}）。它可能仍在思考或等待服务响应；可以继续等待，也可以停止本轮。Antumi 不会自动重发。`
+        text: `${agentDescriptor(live.agent).label} 已有 5 分钟没有新的可见进展（上次进展：${new Date(at).toISOString()}）。它可能仍在思考或等待服务响应；可以继续等待，也可以停止本轮。Assay 不会自动重发。`
       })
       this.flush(live)
     }, SILENCE_NOTICE_MS)
@@ -1557,7 +1564,7 @@ export class ChatHost {
     live.watch = null
     // Stopped by the user while it was still silent: what is left to offer is a retry.
     if (watch.noticed && !watch.stalled && watch.firstFrameAt === null) {
-      this.stallNotice(live, watch, 'warning', `${agentDescriptor(live.agent).label} 一直没有回应，这一轮已停止。Antumi 不会自动重发，以免重复执行已经开始的操作。`, 'retry')
+      this.stallNotice(live, watch, 'warning', `${agentDescriptor(live.agent).label} 一直没有回应，这一轮已停止。Assay 不会自动重发，以免重复执行已经开始的操作。`, 'retry')
     }
   }
 
@@ -1578,7 +1585,7 @@ export class ChatHost {
     if (this.lives.get(live.sessionId) !== live || live.watch !== watch || watch.firstFrameAt !== null) return
     watch.timer = null
     watch.stalled = true
-    this.stallNotice(live, watch, 'warning', `${agentDescriptor(live.agent).label} ${Math.round(timeout / 1000)} 秒没有回应，本轮正在停止。Antumi 不会自动重发，以免重复执行已经开始的操作。`, 'retry')
+    this.stallNotice(live, watch, 'warning', `${agentDescriptor(live.agent).label} ${Math.round(timeout / 1000)} 秒没有回应，本轮正在停止。Assay 不会自动重发，以免重复执行已经开始的操作。`, 'retry')
     this.trace(live, 'first-frame-timeout', watch)
     let frames: unknown[] = []
     try {

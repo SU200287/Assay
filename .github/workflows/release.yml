@@ -1,0 +1,206 @@
+name: Release
+
+# 推送 v* 标签后校验版本号与更新日志，构建三端安装包并发布到 GitHub Releases；
+# 应用更新器（main/app-update.ts）从同一个 Releases 读取版本、安装包与 SHA256SUMS。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已推送的标签，例如 v0.22.5'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  verify:
+    name: Verify version and tests
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Validate tag, package versions and changelog
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs')
+          const tag = process.env.RELEASE_TAG ?? ''
+          if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) {
+            throw new Error(`标签格式不正确：${tag}（应为 vX.Y.Z 或 vX.Y.Z-beta.N）`)
+          }
+          const version = tag.slice(1)
+          for (const dir of ['', 'packages/core', 'packages/daemon', 'packages/desktop', 'packages/protocol']) {
+            const file = dir ? `${dir}/package.json` : 'package.json'
+            const actual = JSON.parse(fs.readFileSync(file, 'utf8')).version
+            if (actual !== version) throw new Error(`${file} 的版本号是 ${actual}，与标签 ${tag} 不一致`)
+          }
+          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8')
+          const section = changelog.split(/^## /m).slice(1).find((entry) => entry.split(/\s/)[0] === version)
+          const notes = section?.slice(section.indexOf('\n') + 1).trim() ?? ''
+          if (!notes) throw new Error(`CHANGELOG.md 里没有 ${version} 的非空说明`)
+          fs.writeFileSync('release-notes.md', `${notes}\n`)
+          console.log(`校验通过：${tag}，${notes.split('\n').length} 行更新说明`)
+          NODE
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Test update and renderer paths
+        run: pnpm exec vitest run packages/desktop/src/renderer-next/src packages/desktop/src/main packages/desktop/src/shared --maxWorkers=2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows installer
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: packages/desktop/dist/Assay-*.exe
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS disk images
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dist:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: packages/desktop/dist/Assay-*.dmg
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux packages
+    needs: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # node-pty 在 Ubuntu 22.04 上重新编译，确保产物不超过桌面端要求的 glibc 2.35 基线。
+      - run: pnpm --filter @antumi/daemon rebuild node-pty
+      - run: pnpm dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: |
+            packages/desktop/dist/Assay-*.AppImage
+            packages/desktop/dist/Assay-*.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, build-windows, build-macos, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-windows
+          path: artifacts/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-macos
+          path: artifacts/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-linux
+          path: artifacts/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
+      - name: Collect installers and write checksums
+        shell: bash
+        run: |
+          mkdir -p release
+          find artifacts -type f \( -name '*.dmg' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} release/ \;
+          test -n "$(ls -A release)"
+          cd release
+          sha256sum *.dmg *.exe *.AppImage *.deb > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ env.RELEASE_TAG }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，不覆盖已发布的 Release。" >&2
+            exit 1
+          fi
+          prerelease=()
+          case "$TAG" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
+          gh release create "$TAG" release/* \
+            --title "Assay $TAG" \
+            --notes-file notes/release-notes.md \
+            "${prerelease[@]}"

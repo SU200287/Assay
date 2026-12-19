@@ -202,7 +202,7 @@ describe('Antigravity ACP', () => {
     expect(items(driver, 'state').at(-1)?.models.map((model) => model.efforts)).toEqual([['low', 'medium', 'high'], []])
   })
 
-  it('signs in with Google, then opens a session with Antumi’s MCP server', () => {
+  it('signs in with Google, then opens a session with Assay’s MCP server', () => {
     const { driver, sent } = start({ mcp: { command: 'node', args: ['mcp.js'] } })
     expect(sent.map((frame) => frame.method)).toEqual(['initialize', 'authenticate', 'session/new'])
     expect(sent[1]?.params).toEqual({ methodId: 'oauth-personal' })
@@ -236,14 +236,14 @@ describe('Antigravity ACP', () => {
     // Antigravity file write requests are automatically rejected in read-only mode.
     receive({ id: 11, method: 'session/request_permission', params: { sessionId: opened.sessionId, toolCall: { toolCallId: 'w1', title: 'Run write_to_file?', kind: 'edit', locations: [{ path: '/project/src/app.ts' }], rawInput: { TargetFile: '/project/src/app.ts' } }, options } })
     expect(due()).toEqual([{ jsonrpc: '2.0', id: 11, result: { outcome: { outcome: 'selected', optionId: 'no' } } }])
-    expect(items(driver, 'approval')[0]).toMatchObject({ resolution: 'denied', detail: '只读模式，Antumi 已拒绝修改 /project/src/app.ts' })
+    expect(items(driver, 'approval')[0]).toMatchObject({ resolution: 'denied', detail: '只读模式，Assay 已拒绝修改 /project/src/app.ts' })
     expect(driver.activity()).toBe('running')
 
     // Announced delete/move calls whose permission frame omits kind are also denied, falling back to reject_always.
     receive({ method: 'session/update', params: { sessionId: opened.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'd1', title: 'Delete temp file', kind: 'delete', status: 'pending' } } })
     receive({ id: 13, method: 'session/request_permission', params: { sessionId: opened.sessionId, toolCall: { toolCallId: 'd1', title: 'Delete temp file' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'never', name: 'Always reject', kind: 'reject_always' }] } })
     expect(due()).toEqual([{ jsonrpc: '2.0', id: 13, result: { outcome: { outcome: 'selected', optionId: 'never' } } }])
-    expect(items(driver, 'approval').at(-1)).toMatchObject({ resolution: 'denied', detail: '只读模式，Antumi 已拒绝修改文件' })
+    expect(items(driver, 'approval').at(-1)).toMatchObject({ resolution: 'denied', detail: '只读模式，Assay 已拒绝修改文件' })
 
     // Mid-turn mode drift out of default fails the stage and cancels the active turn.
     receive({ method: 'session/update', params: { sessionId: opened.sessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: 'auto_edit' } } })

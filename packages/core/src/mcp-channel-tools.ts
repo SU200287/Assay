@@ -76,13 +76,13 @@ export async function serveChannelMcp(home: string | undefined, conversationId: 
   }
   const readOnly = OWN.filter((tool) => tool.readOnly)
   const handle = channelMcpHandler(
-    (tool, args) => withCore({ text: 'Antumi core 没有运行', isError: true }, (rpc) => rpc.call('channelTools.call', { conversationId, tool, arguments: args })),
+    (tool, args) => withCore({ text: 'Assay core 没有运行', isError: true }, (rpc) => rpc.call('channelTools.call', { conversationId, tool, arguments: args })),
     onList,
     // A core from before the platform's tools lists none of them.
     () => withCore(readOnly, (rpc) => (rpc.features.includes('channel-platform-tools') ? rpc.call('channelTools.list', { conversationId }) : Promise.resolve(readOnly)).catch(() => readOnly)),
     processGate(async () => {
       const owns = await withCore<boolean | null | undefined>(undefined, (rpc) => askOwnsProcess(rpc, conversationId, process.pid))
-      if (owns === undefined) throw new Error('Antumi core 没有运行')
+      if (owns === undefined) throw new Error('Assay core 没有运行')
       return owns
     })
   )

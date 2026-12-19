@@ -1586,7 +1586,7 @@ export class TaskService {
 function projectNote(setups: readonly TrustedSetup[], failures: readonly string[]): string {
   const checks = [...new Set(setups.flatMap((setup) => (setup.config.check ? [setup.config.check] : [])))]
   return [
-    checks.length ? `提交验收时 Antumi 会运行项目配置的检查：${checks.map((check) => `\`${check}\``).join('、')}，没通过就退回给你修复。交付前先自己运行一遍。` : null,
+    checks.length ? `提交验收时 Assay 会运行项目配置的检查：${checks.map((check) => `\`${check}\``).join('、')}，没通过就退回给你修复。交付前先自己运行一遍。` : null,
     ...failures.map((failure) => `工作区准备（项目配置的 setup）没有成功，需要的话先处理：${failure}`)
   ].filter(Boolean).join('\n\n')
 }

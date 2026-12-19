@@ -67,6 +67,19 @@ export type ExplorerTabs = { tabs: ExplorerFileTab[]; active: string | null }
 export const EMPTY_EXPLORER_TABS: ExplorerTabs = { tabs: [], active: null }
 export const useExplorerTabs = create<Record<string, ExplorerTabs>>()(() => ({}))
 
+// 会话被删除后清掉它的文件标签；每个标签可能持有整份文件文本或二进制预览，不能长期留在内存里。
+export function pruneExplorerTabs(conversationIds: ReadonlySet<string>): void {
+  useExplorerTabs.setState((all) => {
+    let changed = false
+    const next: Record<string, ExplorerTabs> = {}
+    for (const [id, state] of Object.entries(all)) {
+      if (conversationIds.has(id)) next[id] = state
+      else changed = true
+    }
+    return changed ? next : all
+  })
+}
+
 // 只替换目标会话的状态；未变化的会话保持原引用，订阅它们的组件不会白白重渲染。
 export function updateExplorerTabs(id: string, change: (state: ExplorerTabs) => ExplorerTabs): void {
   if (!id) return

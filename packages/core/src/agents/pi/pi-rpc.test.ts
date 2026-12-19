@@ -80,7 +80,7 @@ describe('Pi over RPC', () => {
     expect(state(opened({ ...OPTIONS, planOnly: true }))).toMatchObject({ permissionMode: 'plan', permissionModes: ['plan'] })
   })
 
-  it('lists its commands but Antumi own mode switch', () => {
+  it('lists its commands but Assay own mode switch', () => {
     expect(state(opened(OPTIONS))?.commands).toEqual([{ name: 'skill:review', description: 'Review a diff', argumentHint: null, kind: 'skill' }])
   })
 
@@ -98,7 +98,7 @@ describe('Pi over RPC', () => {
     expect(shown(replayed)).toEqual(shown(live))
   })
 
-  it('shows an Antumi tool called through the extension, and a write refused in read-only mode', () => {
+  it('shows an Assay tool called through the extension, and a write refused in read-only mode', () => {
     // Recorded by Antumi on Pi 1.3.0 with its own extension and a one-tool MCP server.
     const { live, replayed } = play('pi-mcp-readonly', OPTIONS)
     expect(items(live, 'tool').map((item) => [item.name, item.status, item.output])).toEqual([
@@ -296,7 +296,7 @@ describe('Pi over RPC', () => {
     const driver = opened({ ...OPTIONS, preferred: { permissionMode: 'plan' } })
     const wire = send(driver, 'add a cache')
     // Pi has no plan mode: the model is told on the wire, the chat shows the message alone.
-    expect(wire.message).toMatch(/^（Antumi 规划模式/)
+    expect(wire.message).toMatch(/^（Assay 规划模式/)
     expect(items(driver, 'user').at(-1)?.text).toBe('add a cache')
     reply(driver, '1. Add an LRU\n2. Test it')
     expect(items(driver, 'approval')).toEqual([expect.objectContaining({ tool: 'plan', requestId: 'plan:pi:1', detail: '1. Add an LRU\n2. Test it', resolution: null })])

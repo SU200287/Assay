@@ -32,7 +32,7 @@
 
 .task-launch-head h2 {
   margin: 5px 0 0;
-  font-size: 16px;
+  font-size: var(--fs-title);
   font-weight: 600;
 }
 
@@ -54,7 +54,7 @@
 .task-launch-label {
   flex: 0 0 86px;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .task-launch-row select,
@@ -68,7 +68,7 @@
   color: var(--text);
   padding: 0 6px;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .task-launch-starts {
@@ -92,24 +92,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .task-launch-start > .muted {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .task-launch-note {
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
 .task-launch-error {
   margin-top: 10px;
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .task-launch-foot {

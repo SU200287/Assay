@@ -52,7 +52,7 @@ export async function requireOpenCode(): Promise<string> {
   const command = await findOnPath('opencode', process.env.PATH ?? '', process.platform)
   if (!command) throw new Rejection('opencode-cli-missing', '未找到 OpenCode，请安装后重新检测')
   const version = await opencodeVersion(command)
-  checkCliVersion(command, version, opencodeCompatible(version), new Rejection('opencode-upgrade-required', '请升级 OpenCode，Antumi 需要 2.0 以上版本'))
+  checkCliVersion(command, version, opencodeCompatible(version), new Rejection('opencode-upgrade-required', '请升级 OpenCode，Assay 需要 2.0 以上版本'))
   return command
 }
 

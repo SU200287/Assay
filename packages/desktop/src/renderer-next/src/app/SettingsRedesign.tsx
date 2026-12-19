@@ -31,7 +31,7 @@ import { UsageDashboard } from './UsageDashboard'
 import { PluginsPanel } from './PluginsPanel'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { PERMISSION_SELECT_OPTIONS, permissionModeFromValue } from './permission-mode'
-import { useShell, type Theme } from './store'
+import { useShell, type Palette, type Theme } from './store'
 import {
   CARD_ACCOUNTS,
   CARD_AGENT_CLI,
@@ -49,6 +49,7 @@ import {
   CARD_SHORTCUTS,
   CARD_SKILLS,
   CARD_THEME,
+  CARD_UPDATE,
   CARD_USAGE,
   CATEGORIES,
   CATEGORY_BY_ID,
@@ -81,6 +82,19 @@ import {
   type SettingsDeepLink
 } from './settings-deeplink'
 import { requestOnboarding } from './onboarding-store'
+import { confirmAction } from '../ui/confirm'
+import { Markdown } from '../ui/Markdown'
+import type { UpdateState } from '../../../shared/app-update'
+import {
+  RELEASES_PAGE,
+  checkForUpdate,
+  installUpdate,
+  setUpdateAutomatic,
+  setUpdatePrerelease,
+  skipUpdate,
+  updateErrorText,
+  useUpdate
+} from './update-state'
 import {
   absolutePathProblem,
   activatedSkillNamesOf,
@@ -112,6 +126,7 @@ import packageJson from '../../../../package.json'
 import './settings.css'
 import './settings-redesign.css'
 import './settings-extensions.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 type BadgeTone = 'ok' | 'warn' | 'bad' | 'neutral' | 'accent'
 
@@ -894,19 +909,267 @@ const AUDIT_METHOD_LABELS: Record<string, string> = {
 const AUDIT_OUTCOME_LABELS = { ok: '成功', refused: '已拒绝', error: '失败' } as const
 
 // 审计行只显示应用、动作类别和结果；输入的文本、按键和截图从不在这里出现。
+// 跨天记录较多，时间前带本地日期，避免只看到时分而分不清是哪天。
 function auditEntryLabel(entry: ComputerAuditEntry): string {
   const at = new Date(entry.at)
-  const clock = Number.isNaN(at.getTime())
+  const invalid = Number.isNaN(at.getTime())
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const date = invalid ? '' : `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} `
+  const clock = invalid
     ? entry.at
     : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const target = [entry.app, entry.action].filter((value): value is string => Boolean(value)).join(' · ')
   const code = entry.code ? `（${entry.code}）` : ''
-  return `${clock} ${AUDIT_METHOD_LABELS[entry.method] ?? entry.method}${target ? ` ${target}` : ''}：${AUDIT_OUTCOME_LABELS[entry.outcome]}${code}`
+  return `${date}${clock} ${AUDIT_METHOD_LABELS[entry.method] ?? entry.method}${target ? ` ${target}` : ''}：${AUDIT_OUTCOME_LABELS[entry.outcome]}${code}`
 }
 
 function monitorScaleLabel(monitor: ComputerMonitor): string {
   const scale = monitor.scale ?? (monitor.dpi ? monitor.dpi / 96 : null)
   return scale ? `${Math.round(scale * 100)}%` : '缩放未知'
+}
+
+// 应用更新状态的完整说明：检查、下载、已下载、安装和失败分别说清下一步。
+function updateStatusText(state: UpdateState): string {
+  if (state.status === 'checking') return '正在检查更新…'
+  if (state.status === 'downloading') return `正在下载更新 ${Math.round((state.progress ?? 0) * 100)}%`
+  if (state.status === 'installing') return '正在安装更新…'
+  if (state.status === 'error' && !state.latest) return `检查更新失败：${updateErrorText(state.error ?? '')}`
+  if (state.status === 'error') return `更新失败：${updateErrorText(state.error ?? '')}`
+  if (state.status === 'none') return '已是最新版本'
+  if (state.status === 'ready') return `新版本 v${state.latest?.version ?? ''} 已下载`
+  if (state.status === 'available') return `发现新版本 v${state.latest?.version ?? ''}`
+  return '尚未检查'
+}
+
+// 设置 → 通用 → 软件更新：手动检查、后台下载状态、安装/跳过、自动更新与测试版选项。
+function UpdateCard() {
+  const state = useUpdate((s) => s.state)
+  const loaded = useUpdate((s) => s.loaded)
+  const conversations = useCore((s) => s.conversations)
+  const tasks = useCore((s) => s.tasks)
+  const [automaticSaving, setAutomaticSaving] = useState(false)
+  const [automaticError, setAutomaticError] = useState<string | null>(null)
+  const bridge = window.antumi
+
+  const changeAutomatic = async (next: boolean) => {
+    setAutomaticSaving(true)
+    setAutomaticError(null)
+    try {
+      await setUpdateAutomatic(next)
+    } catch (reason) {
+      setAutomaticError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setAutomaticSaving(false)
+    }
+  }
+
+  if (!bridge?.updateState) {
+    return (
+      <div className="sr-inset">
+        <span>当前环境不检查应用更新，可到 GitHub Releases 查看最新版本。</span>
+        <div>
+          <a className="btn small" href={RELEASES_PAGE} target="_blank" rel="noreferrer">
+            打开发布页
+          </a>
+        </div>
+      </div>
+    )
+  }
+  if (!state && !loaded) return <CardSkeleton rows={2} label="正在读取更新状态…" />
+  if (!state) {
+    return (
+      <div className="sr-inset">
+        <span>当前环境不检查应用更新（开发模式或未启用更新器），可到 GitHub Releases 查看最新版本。</span>
+        <div>
+          <a className="btn small" href={RELEASES_PAGE} target="_blank" rel="noreferrer">
+            打开发布页
+          </a>
+        </div>
+      </div>
+    )
+  }
+
+  const latest = state.latest
+  const skipped = latest !== null && latest.version === state.skipped
+  const statusText = state.status !== 'error' && skipped && latest ? `已跳过版本 v${latest.version}` : updateStatusText(state)
+  const busy = state.status === 'checking' || state.status === 'downloading' || state.status === 'installing'
+  const checked = state.checkedAt === null ? null : new Date(state.checkedAt).toLocaleString('zh-CN', { hour12: false })
+  // 阻塞项来自主进程的会话 id；能在当前会话/任务列表里找到时显示标题，找不到再退回 id。
+  const blockerRows = state.blockers.map(({ sessionId, agent }) => {
+    const conversation =
+      conversations.find((each) => each.sessionId === sessionId) ??
+      conversations.find((each) => each.id === sessionId)
+    const task = conversation?.taskId ? tasks.find((each) => each.id === conversation.taskId) : undefined
+    const label = task?.title ?? conversation?.title ?? `${agent ? agentDescriptor(agent).label : '未知会话'} · ${sessionId}`
+    return { sessionId, label }
+  })
+
+  const stopAndInstall = async () => {
+    const confirmed = await confirmAction({
+      title: '停止正在运行的会话并安装更新？',
+      description: '正在运行的工作会被中断，尚未保存的改动可能丢失；已保存的任务和会话历史会保留。',
+      details: blockerRows.map((row) => `• ${row.label}`).join('\n'),
+      confirmLabel: '停止并安装',
+      danger: true
+    })
+    if (confirmed) installUpdate(blockerRows.map((row) => row.sessionId))
+  }
+
+  return (
+    <>
+      <SettingRow
+        id="update-check"
+        label="检查更新"
+        description={`${statusText}${checked ? ` · 上次检查：${checked}` : ''}`}
+        control={
+          <button
+            type="button"
+            className="btn small"
+            disabled={busy}
+            aria-busy={state.status === 'checking'}
+            onClick={checkForUpdate}
+          >
+            {state.status === 'checking' ? '检查中…' : '检查更新'}
+          </button>
+        }
+      />
+      {state.status === 'error' ? (
+        <p className="sr-error" role="alert">
+          {statusText}
+        </p>
+      ) : null}
+      {blockerRows.length > 0 ? (
+        <>
+          <ul className="sr-update-blockers">
+            {blockerRows.map((row) => (
+              <li key={row.sessionId}>{row.label}</li>
+            ))}
+          </ul>
+          {bridge.platform === 'win32' && state.error === 'agents-running' ? (
+            <div>
+              <button type="button" className="btn small danger" onClick={() => void stopAndInstall()}>
+                停止这些会话并安装
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {latest && !skipped ? (
+        <div className="sr-update-panel">
+          <div className="sr-update-head">
+            <strong>新版本 v{latest.version}</strong>
+            <span className="sr-meta">当前 v{state.current}</span>
+          </div>
+          {latest.notes ? (
+            <div className="sr-update-notes">
+              <Markdown text={latest.notes} fold={false} />
+            </div>
+          ) : (
+            <p className="sr-note">这个版本没有附更新说明。</p>
+          )}
+          {state.status === 'downloading' ? (
+            <div className="sr-update-progress" role="status">
+              <span>{updateStatusText(state)}</span>
+              <progress max={100} value={Math.round((state.progress ?? 0) * 100)} />
+            </div>
+          ) : null}
+          {state.status === 'installing' ? (
+            <p className="sr-note" role="status">
+              正在安装更新，应用将自动重启…
+            </p>
+          ) : null}
+          {state.status === 'ready' && state.automatic ? (
+            <p className="sr-note" role="status">
+              已下载完成，下次启动时会自动安装；也可以现在安装并重启。
+            </p>
+          ) : null}
+          {!state.canInstall ? (
+            <p className="sr-note">
+              {bridge.platform === 'darwin'
+                ? '当前 App 所在位置不支持自动替换，请下载安装包手动安装。'
+                : '当前安装方式不支持自动安装，请下载安装包手动安装。'}
+            </p>
+          ) : null}
+          <div className="sr-update-actions">
+            {state.canInstall ? (
+              <button
+                type="button"
+                className="btn primary small"
+                disabled={busy}
+                onClick={() => installUpdate()}
+              >
+                {state.status === 'error' ? '重试安装' : state.status === 'ready' ? '安装并重启' : '下载并安装'}
+              </button>
+            ) : latest.download ? (
+              <a className="btn primary small" href={latest.download} target="_blank" rel="noreferrer">
+                下载安装包
+              </a>
+            ) : null}
+            <a className="btn small" href={latest.page} target="_blank" rel="noreferrer">
+              发布页
+            </a>
+            <button type="button" className="btn ghost small" onClick={() => skipUpdate(latest.version)}>
+              跳过此版本
+            </button>
+          </div>
+          {state.canInstall ? (
+            <p className="sr-note">
+              {bridge.platform === 'darwin'
+                ? '安装后应用会自动重启，后台 Agent 与终端继续运行。'
+                : bridge.platform === 'win32'
+                  ? '安装前会先停止后台核心与运行中的会话，装完自动重启。'
+                  : '安装后应用会重启进入新版本。'}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {latest && skipped ? (
+        <div className="sr-inset">
+          <span>已跳过版本 v{latest.version}。</span>
+          <div>
+            <button type="button" className="btn small" onClick={() => skipUpdate(null)}>
+              取消跳过
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <SettingRow
+        id="update-automatic"
+        label="后台自动更新"
+        description="启动 10 秒后及每 6 小时检查一次；自动在后台下载并校验，不打断当前工作，下次启动时安装。"
+        control={
+          <Switch
+            checked={state.automatic}
+            disabled={automaticSaving || state.status === 'installing' || !bridge.setUpdateAutomatic}
+            label="后台自动更新"
+            onChange={(next) => void changeAutomatic(next)}
+          />
+        }
+      />
+      {automaticError ? (
+        <p className="sr-error" role="alert">
+          保存自动更新设置失败：{automaticError}
+        </p>
+      ) : null}
+      <SettingRow
+        id="update-prerelease"
+        label="接收测试版"
+        description="同时接收带 -beta 等后缀的预发布版本。"
+        control={
+          <Switch
+            checked={state.prerelease}
+            disabled={!bridge.setUpdatePrerelease}
+            label="接收测试版"
+            onChange={setUpdatePrerelease}
+          />
+        }
+      />
+      <div className="sr-inset">
+        <span>当前版本：v{state.current}</span>
+        <span>更新来源：GitHub Releases（SU200287/Assay）；内置多条镜像自动择优，全部不可用时回退 GitHub 直连，安装包仍按 SHA-256 校验。</span>
+      </div>
+    </>
+  )
 }
 
 function GeneralCategory({
@@ -1170,29 +1433,35 @@ function GeneralCategory({
                   <InlineStatus status={scopeStatus} />
                 </div>
               ) : null}
-              <div className="sr-inset">
-                <span>最近操作（本机审计；不含输入的文字、按键或截图）</span>
-                {auditLoading && !audit ? <span>正在读取操作记录…</span> : null}
-                {auditError ? <span className="sr-error">{auditError}</span> : null}
-                {!auditLoading && !auditError && audit && audit.length > 0
-                  ? audit.map((entry) => <span key={entry.id}>{auditEntryLabel(entry)}</span>)
-                  : null}
-                {!auditLoading && !auditError && audit && audit.length === 0 ? <span>还没有操作记录。</span> : null}
-                <div>
-                  <button
-                    type="button"
-                    className="btn small"
-                    disabled={auditLoading}
-                    onClick={() => void loadAudit()}
-                  >
-                    刷新记录
-                  </button>
+              <details className="sr-inset sr-audit">
+                <summary>最近操作（本机审计；不含输入的文字、按键或截图）</summary>
+                <div className="sr-audit-body">
+                  {auditLoading && !audit ? <span>正在读取操作记录…</span> : null}
+                  {auditError ? <span className="sr-error">{auditError}</span> : null}
+                  {!auditLoading && !auditError && audit && audit.length > 0
+                    ? audit.map((entry) => <span key={entry.id}>{auditEntryLabel(entry)}</span>)
+                    : null}
+                  {!auditLoading && !auditError && audit && audit.length === 0 ? <span>还没有操作记录。</span> : null}
+                  <div>
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={auditLoading}
+                      onClick={() => void loadAudit()}
+                    >
+                      刷新记录
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </details>
             </>
           ) : null}
         </>
       )
+    },
+    {
+      id: CARD_UPDATE.id,
+      content: <UpdateCard />
     },
     {
       id: CARD_ONBOARDING.id,
@@ -1231,9 +1500,19 @@ const THEME_OPTIONS: readonly { value: Theme; label: string; description: string
   { value: 'dark', label: '深色', description: '始终使用深色界面' }
 ]
 
+const PALETTE_OPTIONS: readonly { value: Palette; label: string; description: string }[] = [
+  { value: 'terracotta', label: '赤陶', description: '默认暖灰与赤陶动作色' },
+  { value: 'indigo', label: '靛蓝', description: '冷灰与靛蓝，深色近黑' },
+  { value: 'nord', label: '极夜', description: '蓝灰雪夜色调' },
+  { value: 'paper', label: '宣纸', description: '暖纸底色与皂金强调' },
+  { value: 'catppuccin', label: '猫爪', description: '淡紫灰对夜紫' }
+]
+
 function AppearanceCategory({ query }: { query: string }) {
   const theme = useShell((state) => state.theme)
   const setTheme = useShell((state) => state.setTheme)
+  const palette = useShell((state) => state.palette)
+  const setPalette = useShell((state) => state.setPalette)
 
   const cards: readonly CardContent[] = [
     {
@@ -1265,12 +1544,29 @@ function AppearanceCategory({ query }: { query: string }) {
       id: CARD_APPEARANCE_SCOPE.id,
       content: (
         <>
-          <SettingRow
-            id="appearance-palette"
-            label="配色"
-            description="界面颜色来自当前配色令牌，浅色与深色共用同一套语义变量。"
-            control={<Badge tone="neutral">令牌</Badge>}
-          />
+          <div className="sr-palette-block" id="settings-row-appearance-palette">
+            <div className="sr-palette-heading">
+              <span className="sr-row-label">配色</span>
+              <p className="sr-row-desc">只覆盖颜色与能量光谱令牌，圆角、字体和间距不动；浅色与深色共用语义变量。</p>
+            </div>
+            <div className="sr-palette-options" role="group" aria-label="配色">
+              {PALETTE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="sr-palette-option"
+                  aria-pressed={palette === option.value}
+                  onClick={() => setPalette(option.value)}
+                >
+                  <span className="sr-palette-swatch" data-palette-swatch={option.value} aria-hidden="true" />
+                  <span className="sr-palette-copy">
+                    <strong>{option.label}</strong>
+                    <span>{option.description}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
           <SettingRow
             id="appearance-fonts"
             label="阅读与代码字体"
@@ -1675,6 +1971,14 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
   useEffect(() => {
     void loadDefaultPermission()
   }, [loadDefaultPermission])
+
+  // 输入框下面的权限选择也会写这个默认值；设置页打开时跟着 core 推送同步。
+  useEffect(() => {
+    const stop = rpc.on('system.chatSettingsChanged', ({ settings }) => {
+      setDefaultPermission(settings.defaultPermissionMode ?? null)
+    })
+    return stop
+  }, [rpc])
 
   const chooseDefaultPermission = async (value: string) => {
     const mode = permissionModeFromValue(value)
@@ -2666,7 +2970,7 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
                         onChange={(event) => setMcpCwd(event.target.value)}
                         placeholder="工作目录（可选，必须是绝对路径）"
                       />
-                      <textarea
+                      <AutoGrowTextarea
                         className="real-input"
                         rows={2}
                         value={mcpEnv}
@@ -2684,7 +2988,7 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
                         onChange={(event) => setMcpUrl(event.target.value)}
                         placeholder="https://…"
                       />
-                      <textarea
+                      <AutoGrowTextarea
                         className="real-input"
                         rows={2}
                         value={mcpHeaders}

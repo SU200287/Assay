@@ -45,14 +45,14 @@ export function apply(ctx: Context): void {
   const fail = (id: string | number | undefined, error: unknown) => write({ jsonrpc: '2.0', id, error: { code: -32602, message: error instanceof Error ? error.message : String(error) } })
   const agent = (): Agent => {
     const found = ctx.agents.list().find((entry) => entry.session.id === sessionId)
-    if (!found) throw new Error('Antumi: session is not ready')
+    if (!found) throw new Error('Assay: session is not ready')
     return found
   }
   const modeOption = () => ({ id: 'antumi.permissionMode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: available.map((value) => ({ value, name: value })) })
   const setMode = (value: unknown) => {
     const next = DshMode.parse(value)
-    if (!available.includes(next)) throw new Error(`Antumi: mode ${next} is unavailable in this stage`)
-    if (prompting && !reviewing) throw new Error('Antumi: wait for the turn to finish before switching mode')
+    if (!available.includes(next)) throw new Error(`Assay: mode ${next} is unavailable in this stage`)
+    if (prompting && !reviewing) throw new Error('Assay: wait for the turn to finish before switching mode')
     const current = agent()
     ctx.permissionPresets.set(current.session, PRESETS[next])
     ctx.planMode.set(current, next === 'plan')
@@ -84,7 +84,7 @@ export function apply(ctx: Context): void {
     const plan = request.questions.length === 1 ? request.questions[0] : undefined
     const isPlan = plan?.intent?.kind === 'plan-review'
     const answer = new Promise<unknown>((resolve, reject) => { questions.set(id, { resolve, reject }) })
-    const abort = () => questions.get(id)?.reject(new UserQuestionError('Antumi: question cancelled', 'ASK_ABORTED'))
+    const abort = () => questions.get(id)?.reject(new UserQuestionError('Assay: question cancelled', 'ASK_ABORTED'))
     if (request.signal?.aborted) abort()
     else request.signal?.addEventListener('abort', abort, { once: true })
     if (isPlan) reviewing = true
@@ -97,10 +97,10 @@ export function apply(ctx: Context): void {
     try {
       const result = Answer.parse(await answer)
       if (isPlan && plan) {
-        if (result.outcome.outcome === 'cancelled') throw new UserQuestionError('Antumi: plan review cancelled', 'ASK_CANCELLED')
+        if (result.outcome.outcome === 'cancelled') throw new UserQuestionError('Assay: plan review cancelled', 'ASK_CANCELLED')
         return { answers: [{ id: plan.id, selected: [result.outcome.outcome === 'accepted' ? plan.intent?.approve ?? 'Approve' : 'Keep planning'] }] }
       }
-      if (result.outcome.outcome !== 'answered') throw new UserQuestionError('Antumi: question cancelled', 'ASK_CANCELLED')
+      if (result.outcome.outcome !== 'answered') throw new UserQuestionError('Assay: question cancelled', 'ASK_CANCELLED')
       const answers = result.outcome.answers ?? []
       return { answers: request.questions.map((question) => {
         const selected = answers.find((entry) => entry.questionId === question.id)?.selectedOptionIds ?? []
@@ -146,24 +146,24 @@ export function apply(ctx: Context): void {
     if (frame.method === '_session/steering') {
       if (!prompting || frame.params?.sessionId !== sessionId) { reply(frame.id, { outcome: 'promptRequired', reason: 'noRunningTurn' }); return }
       const blocks = z.array(z.looseObject({ type: z.string(), text: z.string().optional() })).parse(frame.params?.prompt)
-      if (blocks.some((block) => block.type !== 'text')) { fail(frame.id, new Error('Antumi: a message into the running turn takes text only')); return }
+      if (blocks.some((block) => block.type !== 'text')) { fail(frame.id, new Error('Assay: a message into the running turn takes text only')); return }
       agent().steer(createUserMessage({ content: [{ type: 'text', text: blocks.map((block) => block.text ?? '').join('') }], source: { kind: 'user' } }))
       reply(frame.id, { outcome: 'injected' })
       return
     }
     if (frame.method === 'session/set_mode' || (frame.method === 'session/set_config_option' && frame.params?.configId === 'antumi.permissionMode')) {
-      if (frame.params?.sessionId !== sessionId) throw new Error('Antumi: unknown session')
+      if (frame.params?.sessionId !== sessionId) throw new Error('Assay: unknown session')
       setMode(frame.params?.modeId ?? frame.params?.value)
       reply(frame.id, { configOptions: [...configOptions, modeOption()] })
       return
     }
     if (frame.method === 'session/new' || frame.method === 'session/resume') {
-      if (sessionId) throw new Error('Antumi: one session per agent process')
+      if (sessionId) throw new Error('Assay: one session per agent process')
       // Extra roots are enforced by Antumi's filesystem and shell providers.
       if (frame.params) delete frame.params.additionalDirectories
     }
     if (frame.method === 'session/prompt') {
-      if (prompting) throw new Error('Antumi: a prompt is already running')
+      if (prompting) throw new Error('Assay: a prompt is already running')
       prompting = true
       hasUsage = false
       totals.inputTokens = totals.outputTokens = totals.cacheReadTokens = totals.cacheWriteTokens = 0
@@ -221,16 +221,16 @@ export function apply(ctx: Context): void {
         try { id = Frame.parse(JSON.parse(line)).id; await fromClient(line) } catch (error) { fail(id, error) }
       }
       input.end()
-    })().catch((error) => ctx.logger.error('Antumi input failed: %o', error))
+    })().catch((error) => ctx.logger.error('Assay input failed: %o', error))
     void (async () => {
       for await (const line of outgoing) {
         try { fromAgent(line) } catch (error) {
           fail(Frame.safeParse(JSON.parse(line)).data?.id, error)
         }
       }
-    })().catch((error) => ctx.logger.error('Antumi output failed: %o', error))
+    })().catch((error) => ctx.logger.error('Assay output failed: %o', error))
     return () => {
-      for (const pending of questions.values()) pending.reject(new UserQuestionError('Antumi: runtime closed', 'ASK_ABORTED'))
+      for (const pending of questions.values()) pending.reject(new UserQuestionError('Assay: runtime closed', 'ASK_ABORTED'))
       questions.clear()
       incoming.close()
       outgoing.close()

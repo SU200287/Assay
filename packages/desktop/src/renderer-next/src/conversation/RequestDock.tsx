@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import {
+  ALLOW_SITE_ALWAYS,
   CHAT_PERMISSION_MODES,
   agentDescriptor,
+  isHostApproval,
   isPlanApproval,
   type AgentKind,
   type ApprovalChoice,
@@ -40,6 +42,20 @@ const DECISION_LABEL: Record<ChatDecision, string> = {
   deny: '拒绝'
 }
 
+// 浏览器站点询问有两个 allowForSession 作用域；只按 decision 取文案会让两个选项都显示成“本会话允许”。
+const HOST_CHOICE_LABEL: Record<string, string> = {
+  [ALLOW_SITE_ALWAYS]: '始终允许这个网站'
+}
+
+function choiceLabel(item: ApprovalItem, choice: NonNullable<ApprovalItem['choices']>[number]): string {
+  if (choice.label) return choice.label
+  if (isHostApproval(item)) {
+    const hostLabel = HOST_CHOICE_LABEL[choice.id]
+    if (hostLabel) return hostLabel
+  }
+  return DECISION_LABEL[choice.decision]
+}
+
 function isChatPermissionMode(value: string): value is ChatPermissionMode {
   return CHAT_PERMISSION_MODES.some((mode) => mode === value)
 }
@@ -73,7 +89,7 @@ export function approvalOptions(item: ApprovalItem): ApprovalOption[] {
       key: choice.id,
       decision: choice.decision,
       choiceId: choice.id,
-      label: choice.label ?? DECISION_LABEL[choice.decision],
+      label: choiceLabel(item, choice),
       denies: isPlainDeny(choice)
     }))
   }
@@ -97,9 +113,10 @@ export function approvalReceipt(item: ApprovalItem): ReceiptState | null {
   const choice = item.chosen ? item.choices?.find((each) => each.id === item.chosen) : undefined
   if (choice) {
     const denied = choice.decision === 'deny'
+    const label = denied ? choice.label : choice.label ?? (isHostApproval(item) ? HOST_CHOICE_LABEL[choice.id] : undefined)
     return {
       tone: denied ? 'bad' : 'ok',
-      label: `${denied ? '已拒绝' : '已允许'}${choice.label ? ` · ${choice.label}` : ''}`
+      label: `${denied ? '已拒绝' : '已允许'}${label ? ` · ${label}` : ''}`
     }
   }
   switch (item.resolution) {

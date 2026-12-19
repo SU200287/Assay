@@ -14,5 +14,5 @@ export const prepareCursorMcp = clearMcpReadyFile
 
 // Cursor can swallow an MCP launch error and still open the ACP session successfully.
 export async function waitForCursorMcp(file: string, waitMs = 5000): Promise<void> {
-  if (!await mcpReadyWithin(file, waitMs)) throw new Rejection('cursor-mcp-unavailable', 'Cursor 未能加载 Antumi MCP，请检查 CLI 版本、服务器权限或企业策略后重试')
+  if (!await mcpReadyWithin(file, waitMs)) throw new Rejection('cursor-mcp-unavailable', 'Cursor 未能加载 Assay MCP，请检查 CLI 版本、服务器权限或企业策略后重试')
 }

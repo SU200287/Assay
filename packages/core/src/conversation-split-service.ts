@@ -59,11 +59,11 @@ type SplitChats = {
 
 type SplitProfiles = { get(id: string): AgentProfile | undefined }
 
+// 拆分出的主/子会话都沿用来源配置的工作区，不提供新建 worktree 选项。
 export type CreateSplitConversation = (input: {
   configuration: ConversationConfiguration
   allowBypass: boolean
   title?: string
-  worktree?: boolean
 }) => Promise<Conversation>
 
 export type SendSplitMessage = (input: { id: string; text: string; ref: string; queue: boolean }) => Promise<void>
@@ -199,6 +199,10 @@ export class ConversationSplitService {
   private readonly now: () => number
   // 正在生成摘要的子会话，避免重复事件并发触发两次摘要请求。
   private readonly observing = new Set<string>()
+  // 每个批次同一时间只跑一个后台创建/发送流程，避免重复建会话或并发写版本。
+  private readonly fulfilling = new Map<string, Promise<StoredConversationSplit>>()
+  // 每个批次同一时间只发送一条整合请求，自动与手动整合不会并发重复。
+  private readonly integrating = new Map<string, Promise<void>>()
 
   constructor(private readonly deps: ConversationSplitDeps) {
     this.now = deps.now ?? Date.now
@@ -298,8 +302,7 @@ export class ConversationSplitService {
       const created = await this.deps.createConversation({
         configuration: resolved.configuration,
         allowBypass: resolved.allowBypass,
-        title: mainGroup?.title ?? SPLIT_FALLBACK_TITLE,
-        worktree: false
+        title: mainGroup?.title ?? SPLIT_FALLBACK_TITLE
       })
       parentId = created.id
       // 以建好的主会话配置为准，确保子会话继承的是最终落库的权限、模型和项目。
@@ -331,7 +334,8 @@ export class ConversationSplitService {
           waitReason: null,
           summary: null,
           error: null
-        }))
+        })),
+      integration: null
     }
     const record: StoredConversationSplit = { batch, plan: normalized }
     this.deps.store.save(record)
@@ -342,7 +346,10 @@ export class ConversationSplitService {
       detail: `${normalized.groups.length} 个分组，${batch.children.length} 个新子任务`
     })
     this.deps.changed(batch)
-    return (await this.fulfill(record)).batch
+    // 创建会话和启动 Agent 可能耗时数十秒；先返回批次，让界面关闭预览并显示进度，
+    // 后续每步状态与错误通过 changed 通知和 splitList 持续同步。
+    this.startFulfill(record)
+    return batch
   }
 
   list(parentId: string): ConversationSplitBatch[] {
@@ -358,6 +365,7 @@ export class ConversationSplitService {
           this.markUnknown(record.batch.id, child.id, '状态无法确认，稍后重试')
         }
       }
+      this.backfillLegacyIntegration(record.batch.id)
     }
     return this.deps.store.listByParent(parentId).map((record) => record.batch)
   }
@@ -391,16 +399,35 @@ export class ConversationSplitService {
       existing.batch.children.some((child) => child.state === 'pending') ||
       (existing.batch.main.groupId !== null && !existing.batch.main.sent)
     if (!pending) return existing.batch
-    this.recordOnly(existing.batch.id, [{ kind: 'retry', actor: 'user', detail: '重试未发送的组' }])
-    const latest = this.deps.store.get(existing.batch.id) ?? existing
-    return (await this.fulfill(latest)).batch
+    if (this.fulfilling.has(existing.batch.id)) return existing.batch
+    const recorded =
+      this.recordOnly(existing.batch.id, [{ kind: 'retry', actor: 'user', detail: '重试未发送的组' }]) ?? existing
+    // 重试同样在后台执行，界面立即回到批次面板显示每个子会话的进度。
+    this.startFulfill(recorded)
+    return recorded.batch
   }
 
-  private async continueExisting(record: StoredConversationSplit): Promise<ConversationSplitBatch> {
+  private continueExisting(record: StoredConversationSplit): ConversationSplitBatch {
+    const latest = this.deps.store.get(record.batch.id) ?? record
     const pending =
-      record.batch.children.some((child) => child.state === 'pending') ||
-      (record.batch.main.groupId !== null && !record.batch.main.sent)
-    return pending ? (await this.fulfill(record)).batch : record.batch
+      latest.batch.children.some((child) => child.state === 'pending') ||
+      (latest.batch.main.groupId !== null && !latest.batch.main.sent)
+    if (pending) this.startFulfill(latest)
+    return latest.batch
+  }
+
+  // 等待当前进行中的后台创建/发送与整合结束；指定批次时只等该批次。
+  async whenIdle(batchId?: string): Promise<void> {
+    if (batchId) {
+      while (true) {
+        const running = [this.fulfilling.get(batchId), this.integrating.get(batchId)].filter(Boolean)
+        if (running.length === 0) return
+        await Promise.allSettled(running)
+      }
+    }
+    while (this.fulfilling.size > 0 || this.integrating.size > 0) {
+      await Promise.allSettled([...this.fulfilling.values(), ...this.integrating.values()])
+    }
   }
 
   // 判断新消息是否应作为已有拆分子会话的追问：只读，不发送。
@@ -650,6 +677,7 @@ export class ConversationSplitService {
       this.patchChild(record.batch.id, child.id, { state: 'failed', error, pendingRequest: null, waitReason: null }, () => [
         { kind: 'child-failed', actor: 'system', detail: error }
       ])
+      this.maybeAutoIntegrate(record.batch.id)
       return
     }
     this.observing.add(conversationId)
@@ -676,6 +704,7 @@ export class ConversationSplitService {
       this.patchChild(batchId, childId, { state: 'failed', error, pendingRequest: null, waitReason: null }, () => [
         { kind: 'child-failed', actor: 'system', detail: error }
       ])
+      this.maybeAutoIntegrate(batchId)
       return
     }
     const group = record.plan.groups.find((each) => each.id === child.groupId)
@@ -697,6 +726,7 @@ export class ConversationSplitService {
       this.patchChild(batchId, childId, { state: 'failed', error }, () => [
         { kind: 'child-failed', actor: 'system', detail: error }
       ])
+      this.maybeAutoIntegrate(batchId)
       return
     }
     const latest = this.deps.store.byChildConversation(conversationId)
@@ -709,6 +739,166 @@ export class ConversationSplitService {
       { state: 'done', summary, error: null, pendingRequest: null, waitReason: null },
       () => [{ kind: 'child-done', actor: 'system', detail: codePointSlice(summary, 120) }]
     )
+    this.maybeAutoIntegrate(batchId)
+  }
+
+  private integrationEntries(record: StoredConversationSplit): {
+    title: string
+    state: ConversationSplitChildState
+    summary: string | null
+    error: string | null
+  }[] {
+    return record.batch.children.map((child) => {
+      const group = record.plan.groups.find((each) => each.id === child.groupId)
+      return {
+        title: group ? `${child.title}（${questionTexts(record.plan, group).join(' / ')}）` : child.title,
+        state: child.state,
+        summary: child.state === 'done' ? child.summary : null,
+        error: child.error
+      }
+    })
+  }
+
+  private integrationSignature(batch: ConversationSplitBatch): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify(
+          batch.children.map((child) => ({
+            id: child.id,
+            state: child.state,
+            summary: child.summary,
+            error: child.error
+          }))
+        )
+      )
+      .digest('hex')
+  }
+
+  private allChildrenSettled(batch: ConversationSplitBatch): boolean {
+    return (
+      batch.children.length > 0 &&
+      batch.children.every((child) => child.state === 'done' || child.state === 'failed')
+    )
+  }
+
+  // 旧批次没有 integration 字段时，从事件顺序找最后一次结果之后的整合请求。
+  private legacyIntegratedEvent(batchId: string): ConversationSplitEvent | null {
+    let lastIntegrate: ConversationSplitEvent | null = null
+    let lastResult = 0
+    for (const event of this.deps.store.events(batchId, 200)) {
+      if (event.kind === 'integrate') lastIntegrate = event
+      else if (
+        event.kind === 'child-done' ||
+        event.kind === 'child-failed' ||
+        event.kind === 'child-removed'
+      ) {
+        lastResult = event.id
+      }
+    }
+    return lastIntegrate && lastIntegrate.id > lastResult ? lastIntegrate : null
+  }
+
+  // 升级前已手动整合过的批次补写 integration，避免面板继续显示手动按钮或再次整合。
+  private backfillLegacyIntegration(batchId: string): void {
+    const record = this.deps.store.get(batchId)
+    if (!record || record.batch.integration !== null) return
+    if (!this.allChildrenSettled(record.batch)) return
+    if (!record.batch.children.some((child) => child.state === 'done' && child.summary)) return
+    const event = this.legacyIntegratedEvent(batchId)
+    if (!event) return
+    this.mutate(batchId, (latest) => {
+      if (latest.batch.integration !== null) return null
+      return {
+        record: {
+          ...latest,
+          batch: {
+            ...latest.batch,
+            integration: {
+              at: event.at,
+              auto: event.actor === 'system',
+              signature: this.integrationSignature(latest.batch)
+            }
+          }
+        },
+        events: []
+      }
+    })
+  }
+
+  private needsAutoIntegration(record: StoredConversationSplit): boolean {
+    const { batch } = record
+    if (!this.allChildrenSettled(batch)) return false
+    if (!batch.children.some((child) => child.state === 'done' && child.summary)) return false
+    // 每个批次只自动整合首次全部结束的结果；之后用户直接在子会话里继续对话，
+    // 即使再次完成也不能自动唤醒主会话，避免打断用户在子会话中的独立交流。
+    if (batch.integration !== null) return false
+    if (this.legacyIntegratedEvent(batch.id)) return false
+    return true
+  }
+
+  private maybeAutoIntegrate(batchId: string): void {
+    const record = this.deps.store.get(batchId)
+    if (!record || !this.needsAutoIntegration(record)) return
+    if (this.integrating.has(batchId)) return
+    const parentId = record.batch.parentConversationId
+    let conversation: Conversation
+    try {
+      conversation = this.deps.chats.get(parentId)
+    } catch {
+      return
+    }
+    if (conversation.channel || conversation.archivedAt != null || conversation.surface === 'terminal') return
+    const entries = this.integrationEntries(record)
+    const done = entries.filter((entry) => entry.state === 'done' && entry.summary)
+    if (done.length === 0) return
+    void this.sendIntegration(record, parentId, entries, done.length, true).catch((error) => {
+      console.error('[antumi-core] auto integrate split conversation failed', batchId, error)
+    })
+  }
+
+  private async sendIntegration(
+    record: StoredConversationSplit,
+    parentId: string,
+    entries: ReturnType<ConversationSplitService['integrationEntries']>,
+    doneCount: number,
+    auto: boolean
+  ): Promise<void> {
+    const batchId = record.batch.id
+    const signature = this.integrationSignature(record.batch)
+    const task = (async () => {
+      await this.deps.sendMessage({
+        id: parentId,
+        text: splitIntegratePrompt(entries),
+        ref: stableRef('split', batchId, 'integrate', signature),
+        queue: true
+      })
+      this.mutate(batchId, (latest) => ({
+        record: {
+          ...latest,
+          batch: {
+            ...latest.batch,
+            integration: { at: this.now(), auto, signature }
+          }
+        },
+        events: [
+          {
+            kind: 'integrate',
+            actor: auto ? 'system' : 'user',
+            detail: auto
+              ? `子会话都结束后自动整合 ${doneCount} 条摘要`
+              : `已请求整合 ${doneCount} 条子会话摘要`
+          }
+        ]
+      }))
+    })()
+    this.integrating.set(batchId, task)
+    try {
+      await task
+    } finally {
+      if (this.integrating.get(batchId) === task) this.integrating.delete(batchId)
+    }
+    // 发送期间可能又有子会话完成；成功后再按最新批次判断一次是否需要自动整合。
+    this.maybeAutoIntegrate(batchId)
   }
 
   async integrate(parentId: string, batchId: string, expectedVersion?: number): Promise<void> {
@@ -723,35 +913,33 @@ export class ConversationSplitService {
     if (expectedVersion !== undefined && record.batch.version !== expectedVersion) {
       throw new Rejection('split-batch-stale', '拆分状态已更新，请刷新面板后重试')
     }
-    const entries = record.batch.children.map((child) => {
-      const group = record.plan.groups.find((each) => each.id === child.groupId)
-      return {
-        title: group ? `${child.title}（${questionTexts(record.plan, group).join(' / ')}）` : child.title,
-        state: child.state,
-        summary: child.state === 'done' ? child.summary : null,
-        error: child.error
+    const running = this.integrating.get(batchId)
+    if (running) {
+      await running.catch(() => {})
+      const latest = this.deps.store.get(batchId)
+      if (!latest) throw new Rejection('split-batch-not-found', '拆分记录不存在')
+      if (latest.batch.integration?.signature === this.integrationSignature(latest.batch)) return
+      const latestEntries = this.integrationEntries(latest)
+      const latestDone = latestEntries.filter((entry) => entry.state === 'done' && entry.summary)
+      if (latestDone.length === 0) {
+        throw new Rejection('split-no-results', '还没有已完成的子会话摘要')
       }
-    })
+      await this.sendIntegration(latest, parentId, latestEntries, latestDone.length, false)
+      return
+    }
+    const entries = this.integrationEntries(record)
     const done = entries.filter((entry) => entry.state === 'done' && entry.summary)
     if (done.length === 0) {
       throw new Rejection('split-no-results', '还没有已完成的子会话摘要')
     }
-    await this.deps.sendMessage({
-      id: parentId,
-      text: splitIntegratePrompt(entries),
-      ref: randomUUID(),
-      queue: true
-    })
-    this.recordOnly(batchId, [
-      { kind: 'integrate', actor: 'user', detail: `已请求整合 ${done.length} 条子会话摘要` }
-    ])
+    await this.sendIntegration(record, parentId, entries, done.length, false)
   }
 
   // core 重启或重新连接后，续传未完成的创建/发送，并补上停摆期间已结束子会话的摘要。
   async resumePending(): Promise<void> {
     for (const record of this.deps.store.listPending()) {
       try {
-        await this.fulfill(record)
+        await this.startFulfill(record)
       } catch (error) {
         console.error('[antumi-core] resuming conversation split failed', record.batch.id, error)
       }
@@ -775,6 +963,9 @@ export class ConversationSplitService {
           this.observeTurn(child.conversationId, conversation.lastTurn.stageId, conversation.lastTurn.state)
         }
       }
+      // 离线期间已经全部结束但尚未整合的批次，恢复连接后补发一次自动整合。
+      this.backfillLegacyIntegration(record.batch.id)
+      this.maybeAutoIntegrate(record.batch.id)
     }
   }
 
@@ -799,6 +990,7 @@ export class ConversationSplitService {
       detail: child?.title ?? null
     })
     this.deps.changed(bumped.batch)
+    this.maybeAutoIntegrate(bumped.batch.id)
   }
 
   private resolveSource(source: ConversationSplitSource): ResolvedSource {
@@ -962,6 +1154,41 @@ export class ConversationSplitService {
     }
   }
 
+  // 启动或复用同批次后台流程；意外异常转为可见的失败状态，避免界面永久停在待处理。
+  private startFulfill(record: StoredConversationSplit): Promise<StoredConversationSplit> {
+    const batchId = record.batch.id
+    const running = this.fulfilling.get(batchId)
+    if (running) return running
+    const run = this.fulfill(record)
+      .catch((error) => {
+        console.error('[antumi-core] conversation split background fulfillment failed', batchId, error)
+        return this.markUnfinished(batchId, errorMessage(error)) ?? record
+      })
+      .finally(() => {
+        if (this.fulfilling.get(batchId) === run) this.fulfilling.delete(batchId)
+      })
+    this.fulfilling.set(batchId, run)
+    return run
+  }
+
+  private markUnfinished(batchId: string, message: string): StoredConversationSplit | null {
+    const latest = this.deps.store.get(batchId)
+    if (!latest) return null
+    for (const child of latest.batch.children) {
+      if (child.state !== 'pending' || child.error !== null) continue
+      this.patchChild(batchId, child.id, { error: message }, () => [
+        { kind: 'child-failed', actor: 'system', detail: message }
+      ])
+    }
+    const afterChildren = this.deps.store.get(batchId)
+    if (afterChildren?.batch.main.groupId && !afterChildren.batch.main.sent && afterChildren.batch.main.error === null) {
+      this.patchMain(batchId, { error: message }, () => [
+        { kind: 'main-failed', actor: 'system', detail: message }
+      ])
+    }
+    return this.deps.store.get(batchId)
+  }
+
   // 按持久化记录继续未完成的创建和发送；每一步都重新读取最新记录，避免覆盖并发写入的摘要。
   private async fulfill(record: StoredConversationSplit): Promise<StoredConversationSplit> {
     const batchId = record.batch.id
@@ -1026,11 +1253,12 @@ export class ConversationSplitService {
                 : [group.projectPath]
               : configuration.projectPaths
         try {
+          // 子会话复用主会话/目标项目现有工作区和分支，不新建 worktree 或分支；
+          // 旧版本落库的 worktree 分组也按共享目录继续，避免升级后续传再建分支。
           const created = await this.deps.createConversation({
             configuration: { ...configuration, projectPaths },
             allowBypass,
-            title: child.title,
-            worktree: group.workspace === 'worktree'
+            title: child.title
           })
           conversationId = created.id
           this.patchChild(
@@ -1042,7 +1270,7 @@ export class ConversationSplitService {
                 kind: 'child-created',
                 actor: 'system',
                 conversationId,
-                detail: group.workspace === 'existing' ? '复用已有工作区' : group.workspace === 'worktree' ? '独立 worktree' : '共享目录'
+                detail: group.workspace === 'existing' ? '复用已有工作区' : '共享目录'
               }
             ]
           )

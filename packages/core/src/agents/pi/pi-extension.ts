@@ -66,20 +66,20 @@ function inside(file, dir) {
 }
 
 function refusal(name, input) {
-  if (config.lockdown) return (config.readTools || []).includes(name) ? null : '聊天平台只能使用指定的项目工具（Antumi）'
+  if (config.lockdown) return (config.readTools || []).includes(name) ? null : '聊天平台只能使用指定的项目工具（Assay）'
   const file = typeof input.path === 'string' ? path.resolve(process.cwd(), input.path) : null
   if ((name === 'edit' || name === 'write') && file && (config.noEdit || []).some((dir) => inside(file, dir))) {
-    return input.path + ' 在只读文件夹里，不能修改（Antumi）'
+    return input.path + ' 在只读文件夹里，不能修改（Assay）'
   }
   if (mode === 'acceptEdits' && (name === 'edit' || name === 'write') && file && ![process.cwd(), ...(config.workDirs || [])].some((dir) => inside(file, dir))) {
-    return input.path + ' 在项目外，自动模式下不能修改（Antumi）'
+    return input.path + ' 在项目外，自动模式下不能修改（Assay）'
   }
   if (!FENCED.has(mode)) return null
   if (READ_TOOLS.has(name) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   const where = mode === 'plan' ? '规划模式' : '只读模式'
   const what = name === 'bash' ? '这条命令（只允许不带管道、重定向的只读命令）' : name
-  return where + '下不能运行' + what + '：只读代码、搜索文件，不要修改任何东西（Antumi）'
+  return where + '下不能运行' + what + '：只读代码、搜索文件，不要修改任何东西（Assay）'
 }
 
 // The provider's key goes to Pi's provider as it is, and out of the environment, so Pi's bash and
@@ -110,7 +110,7 @@ export default function antumi(pi) {
     }
   }
   if (!config.lockdown) pi.registerCommand(${JSON.stringify(PI_MODE_COMMAND)}, {
-    description: 'Antumi: switch permission mode',
+    description: 'Assay: switch permission mode',
     handler: async (args) => {
       const next = String(args || '').trim()
       if (!MODES.has(next)) throw new Error('unknown mode: ' + next)

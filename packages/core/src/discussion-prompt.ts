@@ -38,7 +38,7 @@ function describe(discussion: Members, member: DiscussionMember): string {
 // The others' words reach a member fenced, as what they are: another model's view, not the user's
 // request. Only the user's own posts are the user's: what Antumi writes is not.
 function fenced(discussion: Members, post: DiscussionPost): string {
-  if (post.memberId === null) return post.kind === 'user' ? `用户说：\n${post.text}` : `Antumi 记录：\n${post.text}`
+  if (post.memberId === null) return post.kind === 'user' ? `用户说：\n${post.text}` : `Assay 记录：\n${post.text}`
   const text = post.text.replace(CLOSING_TAG, '<\\/discussion-post')
   return `<discussion-post speaker="${speakerName(discussion, post.memberId)}" round="${post.round}">\n${text}\n</discussion-post>`
 }
@@ -59,7 +59,7 @@ export function openingPrompt(discussion: Discussion, member: DiscussionMember, 
     ? discussion.projectPaths.map((path, index) => `${index + 1}. ${path}`).join('\n')
     : '（没有关联项目）'
   return [
-    '你正在参加 Antumi 的一场圆桌讨论，和其他几位 AI 一起讨论用户给出的主题。讨论分几轮进行，最后由主持人总结。',
+    '你正在参加 Assay 的一场圆桌讨论，和其他几位 AI 一起讨论用户给出的主题。讨论分几轮进行，最后由主持人总结。',
     '',
     '## 主题',
     topic,
@@ -177,7 +177,7 @@ const REVIEW_RULES = '评审只针对稿件本身：指出具体的问题和改�
 // The author's first message: what to write, who reviews it, and how a review ends.
 export function draftPrompt(discussion: Discussion, author: DiscussionMember, topic: string, userPosts: readonly DiscussionPost[]): string {
   return [
-    '你正在参加 Antumi 的一场起草评审：你是作者，先写出完整的稿件，再由其他几位 AI 各自独立评审；你按评审意见修订，直到评审都通过或修订次数用完。',
+    '你正在参加 Assay 的一场起草评审：你是作者，先写出完整的稿件，再由其他几位 AI 各自独立评审；你按评审意见修订，直到评审都通过或修订次数用完。',
     '',
     '## 要起草的内容',
     topic,
@@ -204,7 +204,7 @@ export function draftPrompt(discussion: Discussion, author: DiscussionMember, to
 export function reviewPrompt(discussion: Discussion, reviewer: DiscussionMember, topic: string, version: number, unseen: readonly DiscussionPost[], first: boolean): string {
   const author = discussion.members.find((member) => member.id === discussion.chairId)
   const intro = first ? [
-    '你正在参加 Antumi 的一场起草评审：作者写稿，你和其他几位 AI 各自独立评审，作者按意见修订。你看不到其他评审的意见，他们也看不到你的。',
+    '你正在参加 Assay 的一场起草评审：作者写稿，你和其他几位 AI 各自独立评审，作者按意见修订。你看不到其他评审的意见，他们也看不到你的。',
     '',
     '## 要起草的内容',
     topic,
@@ -252,7 +252,7 @@ export function revisePrompt(discussion: Discussion, version: number, unseen: re
 export function splitPrompt(discussion: Discussion, chair: DiscussionMember, topic: string, userPosts: readonly DiscussionPost[]): string {
   const others = discussion.members.filter((member) => member.id !== chair.id)
   return [
-    '你正在主持 Antumi 的一场分工调研：先把问题拆开，分给其他几位 AI 各查一块，他们各自调研、互相看不到；最后由你汇总成报告。',
+    '你正在主持 Assay 的一场分工调研：先把问题拆开，分给其他几位 AI 各查一块，他们各自调研、互相看不到；最后由你汇总成报告。',
     '',
     '## 要调研的问题',
     topic,
@@ -275,7 +275,7 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
 // A member is sent its own part, never the others' findings, so each looks into its part alone.
 export function researchPrompt(discussion: Discussion, member: DiscussionMember, topic: string, part: string, unseen: readonly DiscussionPost[]): string {
   return [
-    '你正在参加 Antumi 的一场分工调研：主持人把问题拆开，每人各查一块，最后由主持人汇总。你看不到其他成员的调研，他们也看不到你的。',
+    '你正在参加 Assay 的一场分工调研：主持人把问题拆开，每人各查一块，最后由主持人汇总。你看不到其他成员的调研，他们也看不到你的。',
     '',
     '## 整体问题（背景）',
     topic,

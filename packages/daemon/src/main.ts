@@ -71,7 +71,7 @@ const server = net.createServer((socket) => {
 // shows up only here: leave as the claim does elsewhere.
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code !== 'EADDRINUSE') throw error
-  console.error(`[antumi-daemon] another Antumi daemon is already serving ${paths.daemonSocket}`)
+  console.error(`[antumi-daemon] another Assay daemon is already serving ${paths.daemonSocket}`)
   process.exit(1)
 })
 

@@ -95,6 +95,12 @@ export function MessageRail({
   const [wideEnough, setWideEnough] = useState(true)
   const [railCenter, setRailCenter] = useState<number | null>(null)
   const [railRight, setRailRight] = useState<number | null>(null)
+  // 拖动右栏时 ResizeObserver 每帧回调；数值没变就跳过 setState，省掉整条刻度的重渲染。
+  const railMetricsRef = useRef<{ center: number | null; right: number | null; wide: boolean }>({
+    center: null,
+    right: null,
+    wide: true
+  })
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
 
@@ -201,9 +207,18 @@ export function MessageRail({
     const element = scrollRef.current
     if (!element) return
     const measure = () => {
-      setRailCenter(element.offsetTop + element.offsetHeight / 2)
+      const metrics = railMetricsRef.current
+      const center = element.offsetTop + element.offsetHeight / 2
+      if (metrics.center !== center) {
+        metrics.center = center
+        setRailCenter(center)
+      }
       const scrollbarWidth = Math.max(0, element.offsetWidth - element.clientWidth)
-      setRailRight(Math.max(RAIL_MIN_RIGHT_PX, scrollbarWidth + RAIL_SCROLLBAR_GAP))
+      const right = Math.max(RAIL_MIN_RIGHT_PX, scrollbarWidth + RAIL_SCROLLBAR_GAP)
+      if (metrics.right !== right) {
+        metrics.right = right
+        setRailRight(right)
+      }
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
@@ -216,7 +231,12 @@ export function MessageRail({
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element) return
-    const measure = () => setWideEnough(element.clientWidth >= MIN_RAIL_WIDTH_PX)
+    const measure = () => {
+      const wide = element.clientWidth >= MIN_RAIL_WIDTH_PX
+      if (railMetricsRef.current.wide === wide) return
+      railMetricsRef.current.wide = wide
+      setWideEnough(wide)
+    }
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)

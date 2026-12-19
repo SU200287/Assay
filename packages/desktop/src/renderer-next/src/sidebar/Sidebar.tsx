@@ -5,11 +5,21 @@ import { projects } from '../app/demo'
 import { archivedChats, groupConversations, pickProjectFolder, prefetchConversation, useCore, type ProjectGroup } from '../core/core'
 import { useShell } from '../app/store'
 import { startNewChat } from '../app/start-new-chat'
+import { openProjectDialog, projectDialogNote } from '../app/project-dialog'
+import { canShowSystemNotifications, showConversationNotification } from '../app/system-notifications'
 import { MemoryPanel } from '../app/MemoryPanel'
 import { Icon } from '../ui/Icon'
 import { BrandMark } from '../ui/BrandMark'
 import { confirmAction } from '../ui/confirm'
 import { promptAction } from '../ui/prompt'
+import {
+  MAX_PROJECT_NAME,
+  PROJECT_COLOR_CHOICES,
+  projectDisplayKey,
+  projectDisplayName,
+  projectFolderName,
+  useProjectDisplay
+} from '../core/project-display'
 import { AgentMark } from '../ui/AgentMark'
 import {
   clearHandledNeedsHistory,
@@ -33,10 +43,6 @@ import './needs.css'
 import './sidebar-polish.css'
 import './project-group.css'
 
-function shortProjectName(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-}
-
 // 搜索结果高亮：只包住命中的片段，保留原文大小写；needle 已由调用方转成小写。
 function Highlight({ text, needle }: { text: string; needle: string }) {
   if (!needle) return <>{text}</>
@@ -58,18 +64,110 @@ function Highlight({ text, needle }: { text: string; needle: string }) {
   return <>{parts}</>
 }
 
+// 输入框自己持有即时文本，稍后才把查询交给整个侧栏过滤：逐字输入不会重画全部项目与会话行。
+const SEARCH_DEBOUNCE_MS = 120
+
+function SidebarSearchBox({
+  query,
+  onQuery,
+  inputRef
+}: {
+  query: string
+  onQuery: (value: string) => void
+  inputRef: { current: HTMLInputElement | null }
+}) {
+  const [value, setValue] = useState(query)
+  const committed = useRef(query)
+  const timer = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (query === committed.current) return
+    committed.current = query
+    setValue(query)
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
+  }, [query])
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current)
+    },
+    []
+  )
+
+  const commit = (next: string) => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current)
+      timer.current = null
+    }
+    const changed = committed.current !== next
+    committed.current = next
+    setValue(next)
+    if (changed) onQuery(next)
+  }
+
+  const change = (next: string) => {
+    setValue(next)
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      timer.current = null
+      if (committed.current === next) return
+      committed.current = next
+      onQuery(next)
+    }, SEARCH_DEBOUNCE_MS)
+  }
+
+  return (
+    <div className={`search${value ? ' has-query' : ''}`}>
+      <Icon name="search" size={14} className="search-icon" />
+      <input
+        ref={inputRef}
+        type="search"
+        value={value}
+        onChange={(event) => change(event.target.value)}
+        onBlur={() => {
+          if (value !== committed.current) commit(value)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !value) return
+          event.preventDefault()
+          event.stopPropagation()
+          commit('')
+        }}
+        placeholder="搜索聊天、消息、项目"
+        aria-label="搜索"
+      />
+      {value ? (
+        <button
+          type="button"
+          className="search-clear"
+          title="清除搜索"
+          aria-label="清除搜索"
+          onClick={() => {
+            commit('')
+            inputRef.current?.focus()
+          }}
+        >
+          <Icon name="plus" size={12} />
+        </button>
+      ) : (
+        <kbd className="search-kbd" title="按 / 聚焦搜索">
+          /
+        </kbd>
+      )}
+    </div>
+  )
+}
+
 // 项目显示名只改界面，不改磁盘文件夹；按项目路径保存，重启后仍生效。
-const PROJECT_NAMES_KEY = 'assay.projectNames'
 const COLLAPSED_KEY = 'assay.collapsedProjects'
-const PINNED_PROJECTS_KEY = 'assay.pinnedProjects'
-const PROJECT_COLORS_KEY = 'assay.projectColors'
 const SIDEBAR_MODE_KEY = 'assay.sidebarMode'
 // 已标为已读/忽略的提醒按条目 id 保存；该收件箱跨 workspace 共用，所以不加 workspace 前缀。
 const NEEDS_IGNORED_KEY = 'assay.needsIgnored'
 
 const TASK_STATUS_LABEL: Record<string, string> = { pending: '待开始', running: '进行中', review: '待验收', done: '已完成', abandoned: '已放弃' }
-
-const PROJECT_COLOR_CHOICES = ['var(--accent)', 'var(--info)', 'var(--ok)', 'var(--warn)', 'var(--danger)'] as const
 
 const NEEDS_FILTERS = [
   { id: 'all', label: '全部' },
@@ -223,36 +321,12 @@ function readStringSet(key: string): Set<string> {
   }
 }
 
-function readProjectColors(): Record<string, string> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(PROJECT_COLORS_KEY) ?? '{}')
-    if (typeof parsed !== 'object' || parsed === null) return {}
-    return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-    )
-  } catch {
-    return {}
-  }
-}
-
 function readCollapsed(): Set<string> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
     return new Set(Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : [])
   } catch {
     return new Set()
-  }
-}
-
-function readProjectNames(): Record<string, string> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(PROJECT_NAMES_KEY) ?? '{}')
-    if (typeof parsed !== 'object' || parsed === null) return {}
-    return Object.fromEntries(
-      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-    )
-  } catch {
-    return {}
   }
 }
 
@@ -270,6 +344,8 @@ export function Sidebar() {
   const notify = useShell((state) => state.notify)
   const setDraftProject = useShell((state) => state.setDraftProject)
   const setBoardOpen = useShell((state) => state.setBoardOpen)
+  const sidebarCollapsed = useShell((state) => state.sidebarCollapsed)
+  const setSidebarCollapsed = useShell((state) => state.setSidebarCollapsed)
   const [query, setQuery] = useState('')
   // “/”聚焦搜索框时复用同一个 input，避免再建一个受控状态。
   const searchInput = useRef<HTMLInputElement>(null)
@@ -281,10 +357,10 @@ export function Sidebar() {
   const [chatMenuPos, setChatMenuPos] = useState<{ left: number; top: number } | null>(null)
   const [projectMenu, setProjectMenu] = useState<string | null>(null)
   const [deletingProject, setDeletingProject] = useState<string | null>(null)
-  const [projectNames, setProjectNames] = useState<Record<string, string>>(readProjectNames)
+  const projectNames = useProjectDisplay((state) => state.names)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
-  const [pinnedProjects, setPinnedProjects] = useState<Set<string>>(() => readStringSet(PINNED_PROJECTS_KEY))
-  const [projectColors, setProjectColors] = useState<Record<string, string>>(readProjectColors)
+  const projectColors = useProjectDisplay((state) => state.colors)
+  const pinnedProjects = useProjectDisplay((state) => state.pinned)
   const [mode, setMode] = useState<'projects' | 'recent' | 'tasks' | 'needs'>(() => {
     try {
       const saved = localStorage.getItem(SIDEBAR_MODE_KEY); return saved === 'tasks' || saved === 'needs' ? saved : 'projects'
@@ -365,7 +441,7 @@ export function Sidebar() {
     // 组根即使暂时没有会话也保留一行，成员和任务才归得回来。
     for (const root of roots) {
       if (byId.has(root)) continue
-      const project: ProjectGroup = { id: root, name: shortProjectName(root), color: 'var(--text-3)', chats: [] }
+      const project: ProjectGroup = { id: root, name: projectFolderName(root), color: 'var(--text-3)', chats: [] }
       realProjects.push(project)
       byId.set(root, project)
     }
@@ -394,7 +470,7 @@ export function Sidebar() {
     if (!realProjects.some((project) => project.id === path)) {
       realProjects.push({
         id: path,
-        name: shortProjectName(path),
+        name: projectFolderName(path),
         color: 'var(--text-3)',
         chats: []
       })
@@ -804,13 +880,22 @@ export function Sidebar() {
       const path = await pickProjectFolder()
       // Cancelling is not an error: nothing changes and nothing is said.
       if (!path) return
-      rememberProject(path)
-      if (draft) setDraftProject(path)
-      // 与“新聊天”走同一入口：按已就绪/上次使用的 Agent 建会话并复用空会话，不再写死 claude。
-      await startNewChat(path)
-      const shell = useShell.getState()
-      saveSidebarSelection(shell.draft ? null : shell.activeChatId)
-      notify(`已添加项目：${shortProjectName(path)}`)
+      const result = await openProjectDialog({ path, allowStartChat: true, allowBranchSelection: true })
+      if (!result) return
+      rememberProject(result.path)
+      if (draft) {
+        // 已存在项目的路径大小写/斜杠可能不同，草稿选择要对应最近项目列表里的那一条。
+        const key = projectDisplayKey(result.path)
+        const known = useCore.getState().recentProjects.find((each) => projectDisplayKey(each) === key)
+        setDraftProject(known ?? result.path)
+      }
+      if (result.startChat) {
+        // 与“新聊天”走同一入口：按已就绪/上次使用的 Agent 建会话并复用空会话，不再写死 claude。
+        await startNewChat(result.path, { branch: result.branch })
+        const shell = useShell.getState()
+        saveSidebarSelection(shell.draft ? null : shell.activeChatId)
+      }
+      notify(`${result.existing ? '已更新项目' : '已添加项目'}：${projectDisplayName(result.path)}${projectDialogNote(result)}`)
     } catch (error) {
       notify(`选择项目或创建会话失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -921,33 +1006,24 @@ export function Sidebar() {
     }
   }
 
-  const projectName = (project: { id: string; name: string }) => projectNames[project.id] ?? project.name
-  const projectColor = (project: { id: string; color: string }) => projectColors[project.id] ?? project.color
+  const projectName = (project: { id: string; name: string }) =>
+    projectNames[projectDisplayKey(project.id)] ?? project.name
+  const projectColor = (project: { id: string; color: string }) =>
+    projectColors[projectDisplayKey(project.id)] ?? project.color
+  const projectNameOf = (path: string) =>
+    projectNames[projectDisplayKey(path)] ?? projectFolderName(path)
+  const isPinned = (id: string) => pinnedProjects.has(projectDisplayKey(id))
 
   const toggleProjectPin = (id: string) => {
     setProjectMenu(null)
-    setPinnedProjects((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      try {
-        localStorage.setItem(PINNED_PROJECTS_KEY, JSON.stringify([...next]))
-      } catch {
-        // A blocked store only forgets the pin after restart.
-      }
-      return next
-    })
+    const persisted = useProjectDisplay.getState().update(id, { pinned: !isPinned(id) })
+    if (!persisted) notify('本机存储不可用，固定状态重启后可能无法保留')
   }
 
   const chooseProjectColor = (id: string, color: string) => {
     setProjectMenu(null)
-    const next = { ...projectColors, [id]: color }
-    setProjectColors(next)
-    try {
-      localStorage.setItem(PROJECT_COLORS_KEY, JSON.stringify(next))
-    } catch {
-      // A blocked store only forgets the colour after restart.
-    }
+    const persisted = useProjectDisplay.getState().update(id, { color })
+    if (!persisted) notify('本机存储不可用，颜色重启后可能无法保留')
   }
 
   const changeMode = (next: 'projects' | 'recent' | 'tasks' | 'needs') => {
@@ -1013,27 +1089,21 @@ export function Sidebar() {
     const current = projectName(project)
     const raw = await promptAction({
       title: '重命名项目',
-      description: '只改侧栏显示名，不改文件夹，也不影响 Git。',
+      description: '只改界面显示名，不改文件夹，也不影响 Git。',
       label: '项目名称',
       initial: current,
-      maxLength: 60,
+      maxLength: MAX_PROJECT_NAME,
       confirmLabel: '保存'
     })
     if (raw === null) return
     const answer = raw.trim()
     if (!answer || answer === current) return
-    if (answer.length > 60) {
-      notify('项目名不能超过 60 个字符')
+    if (answer.length > MAX_PROJECT_NAME) {
+      notify(`项目名不能超过 ${MAX_PROJECT_NAME} 个字符`)
       return
     }
-    const next = { ...projectNames, [project.id]: answer }
-    setProjectNames(next)
-    try {
-      localStorage.setItem(PROJECT_NAMES_KEY, JSON.stringify(next))
-    } catch {
-      // A blocked store only loses the alias after restart.
-    }
-    notify('已重命名项目')
+    const persisted = useProjectDisplay.getState().update(project.id, { name: answer })
+    notify(`已重命名项目${persisted ? '' : '（本机存储不可用，重启后可能无法保留）'}`)
   }
 
   // 删除项目会先删掉它下面的聊天；任务 worktree 由 core 保留，不随项目一起丢。
@@ -1136,7 +1206,7 @@ export function Sidebar() {
   const matchesLifecycleQuery = (conversation: Conversation) =>
     !needle ||
     conversation.title.toLowerCase().includes(needle) ||
-    shortProjectName(conversationProjectPath(conversation)).toLowerCase().includes(needle) ||
+    projectNameOf(conversationProjectPath(conversation)).toLowerCase().includes(needle) ||
     hitById.has(conversation.id)
   const lifecycleOrder = (a: Conversation, b: Conversation) =>
     Number(b.pinnedAt != null) - Number(a.pinnedAt != null) || b.updatedAt - a.updatedAt
@@ -1144,7 +1214,7 @@ export function Sidebar() {
   const visibleSnoozed = snoozedConversations.filter(matchesLifecycleQuery).sort(lifecycleOrder)
   const visibleArchived = archived.filter(
     (entry) =>
-      !needle || entry.title.toLowerCase().includes(needle) || shortProjectName(entry.path).toLowerCase().includes(needle)
+      !needle || entry.title.toLowerCase().includes(needle) || projectNameOf(entry.path).toLowerCase().includes(needle)
   )
   const shown = source
     .map((project) => ({
@@ -1153,7 +1223,7 @@ export function Sidebar() {
         ? project.chats.filter(
             (chat) =>
               chat.title.toLowerCase().includes(needle) ||
-              (projectNames[project.id] ?? project.name).toLowerCase().includes(needle) ||
+              projectNameOf(project.id).toLowerCase().includes(needle) ||
               hitById.has(chat.id)
           )
         : project.chats
@@ -1164,7 +1234,7 @@ export function Sidebar() {
     project.chats.reduce((latest, chat) => Math.max(latest, chat.updatedAt ?? 0), 0)
   const ordered = [...shown].sort(
     (a, b) =>
-      Number(pinnedProjects.has(b.id)) - Number(pinnedProjects.has(a.id)) ||
+      Number(isPinned(b.id)) - Number(isPinned(a.id)) ||
       activityOf(b) - activityOf(a) ||
       a.name.localeCompare(b.name)
   )
@@ -1180,7 +1250,8 @@ export function Sidebar() {
   const needsItems = buildNeedItems({
     conversations: coreConversations.filter((conversation) => conversation.archivedAt == null),
     tasks,
-    unread
+    unread,
+    projectLabel: (path) => (path ? projectNameOf(path) : '未归属项目')
   })
   const activeNeeds = needsItems.filter((item) => !ignoredNeeds.has(item.key))
   // 旧版本的 history 用 review 表示待验收；筛选“已完成”时一并兼容。
@@ -1235,20 +1306,9 @@ export function Sidebar() {
     const pending = introduced.filter((item) => item.source === 'task' && item.category === 'done')
     if (!pending.length) return
     if (needsPreferences.inactiveOnly && document.hasFocus()) return
-    if (typeof Notification === 'undefined' || Notification.permission === 'denied') return
+    if (!canShowSystemNotifications()) return
     for (const item of pending) {
-      try {
-        const notification = new Notification(item.title, { body: item.meta, silent: false })
-        notification.onclick = () => {
-          window.focus()
-          notification.close()
-          if (!item.conversationId) return
-          openChat(item.conversationId)
-          if (real) void selectConversation(item.conversationId)
-        }
-      } catch {
-        // 系统通知不可用时跳过即可，收件箱本身仍然显示这条提醒。
-      }
+      showConversationNotification(item.title, item.meta, item.conversationId)
     }
   }, [coreStatus, needsSignature, needsPreferences, real])
 
@@ -1358,7 +1418,7 @@ export function Sidebar() {
                   <span className="lifecycle-text">
                     <span className="lifecycle-title">{entry.title}</span>
                     <span className="lifecycle-meta">
-                      {shortProjectName(entry.path)} · 归档于 {formatNeedsTime(entry.archivedAt, clock)}
+                      {projectNameOf(entry.path)} · 归档于 {formatNeedsTime(entry.archivedAt, clock)}
                     </span>
                   </span>
                 </button>
@@ -1432,7 +1492,7 @@ export function Sidebar() {
                       <Highlight text={conversation.title} needle={needle} />
                     </span>
                     <span className="lifecycle-meta">
-                      {shortProjectName(conversationProjectPath(conversation))}
+                      {projectNameOf(conversationProjectPath(conversation))}
                       {' · '}
                       {effectiveLifecycle === 'settled'
                         ? `已结算${conversation.settledAt != null ? ` ${formatNeedsTime(conversation.settledAt, clock)}` : ''}`
@@ -1525,48 +1585,24 @@ export function Sidebar() {
           <BrandMark size={26} />
         </div>
         <span className="brand-name">Assay</span>
+        <button
+          type="button"
+          className="sidebar-collapse-toggle"
+          title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+          aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+          aria-pressed={sidebarCollapsed}
+          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+        >
+          <Icon name="sidebar" size={15} />
+        </button>
       </div>
 
       <div className="side-actions">
-        <button type="button" className="new-chat" onClick={() => void startChat()}>
+        <button type="button" className="new-chat" title="新聊天" onClick={() => void startChat()}>
           <Icon name="plus" size={14} />
           新聊天 <kbd>Ctrl N</kbd>
         </button>
-        <div className={`search${query ? ' has-query' : ''}`}>
-          <Icon name="search" size={14} className="search-icon" />
-          <input
-            ref={searchInput}
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== 'Escape' || !query) return
-              event.preventDefault()
-              event.stopPropagation()
-              setQuery('')
-            }}
-            placeholder="搜索聊天、消息、项目"
-            aria-label="搜索"
-          />
-          {query ? (
-            <button
-              type="button"
-              className="search-clear"
-              title="清除搜索"
-              aria-label="清除搜索"
-              onClick={() => {
-                setQuery('')
-                searchInput.current?.focus()
-              }}
-            >
-              <Icon name="plus" size={12} />
-            </button>
-          ) : (
-            <kbd className="search-kbd" title="按 / 聚焦搜索">
-              /
-            </kbd>
-          )}
-        </div>
+        <SidebarSearchBox query={query} onQuery={setQuery} inputRef={searchInput} />
         {searching ? (
           <div
             className={`search-note${searchStatus === 'loading' ? ' loading' : ''}${searchStatus === 'error' ? ' error' : ''}`}
@@ -1908,7 +1944,7 @@ export function Sidebar() {
                 >
                   <span className="task-title">{task.title}</span>
                   <span className="task-meta">
-                    {task.repos[0] ? shortProjectName(task.repos[0].path) : ''}
+                    {task.repos[0] ? projectNameOf(task.repos[0].path) : ''}
                     {task.agent
                       ? `${task.repos[0] ? ' · ' : ''}${agentDescriptor(task.agent).label}`
                       : ''}
@@ -1933,7 +1969,7 @@ export function Sidebar() {
           <section key={project.id} className="project">
             {isRecent ? null : (
             <div
-              className={`project-row${activeProjectPath === project.id ? ' current' : ''}${folded ? ' folded' : ''}${pinnedProjects.has(project.id) ? ' pinned' : ''}${projectMenu === project.id ? ' menu-open' : ''}`}
+              className={`project-row${activeProjectPath === project.id ? ' current' : ''}${folded ? ' folded' : ''}${isPinned(project.id) ? ' pinned' : ''}${projectMenu === project.id ? ' menu-open' : ''}`}
             >
               <button
                 type="button"
@@ -1947,7 +1983,7 @@ export function Sidebar() {
                 <Icon name="chevron" size={12} className="p-chevron" />
               </button>
               <span className="p-name" title={`${projectName(project)} · ${project.id}`}>
-                {pinnedProjects.has(project.id) ? <Icon name="pin" size={10} className="p-pin" /> : null}
+                {isPinned(project.id) ? <Icon name="pin" size={10} className="p-pin" /> : null}
                 {/* 优先在下划线后换行，搜索时保留连续文本，支持跨分隔符匹配。 */}
                 {needle ? (
                   <Highlight text={projectName(project)} needle={needle} />
@@ -2025,7 +2061,7 @@ export function Sidebar() {
                         </button>
                       ) : null}
                       <button type="button" role="menuitem" onClick={() => toggleProjectPin(project.id)}>
-                        {pinnedProjects.has(project.id) ? '取消固定项目' : '固定项目'}
+                        {isPinned(project.id) ? '取消固定项目' : '固定项目'}
                       </button>
                       <div className="project-colors" role="group" aria-label="项目颜色">
                         {PROJECT_COLOR_CHOICES.map((color) => (
@@ -2184,6 +2220,8 @@ export function Sidebar() {
                             <span className="chat-snippet" title={hitById.get(chat.id)}>
                               <Highlight text={hitById.get(chat.id) ?? ''} needle={needle} />
                             </span>
+                          ) : chat.updatedAt ? (
+                            <span className="chat-meta">{formatNeedsTime(chat.updatedAt, clock)}</span>
                           ) : null}
                         </span>
                       </button>
@@ -2321,7 +2359,7 @@ export function Sidebar() {
                       }
                     >
                       <Icon name="chevron" size={10} />
-                      加载更早的 {Math.min(10, remaining)} 个会话
+                      还有 {remaining} 个会话{remaining > 10 ? ' · 展开更多' : ''}
                     </button>
                   ) : null}
                 </div>
@@ -2418,26 +2456,23 @@ export function Sidebar() {
             aria-expanded={memoryOpen}
             onClick={() => setMemoryOpen(true)}
           >
-            <Icon name="spark" size={16} />
+            <Icon name="spark" size={15} />
+            <span>记忆</span>
           </button>
           <button
             type="button"
             className="side-settings"
             title="设置"
             aria-label="设置"
-            onClick={() => window.dispatchEvent(new Event('assay:open-settings'))}
+            onClick={() => {
+              useShell.getState().setSettingsOpen(true)
+              window.dispatchEvent(new Event('assay:open-settings'))
+            }}
           >
-            <Icon name="gear" size={17} />
+            <Icon name="gear" size={15} />
+            <span>设置</span>
           </button>
         </div>
-        {coreStatus !== 'connected' ? (
-          <div className="side-foot-status">
-            <span className={`state-dot ${coreStatus === 'error' ? 'bad' : ''}`} aria-hidden="true" />
-            <span className="side-status">
-              {coreStatus === 'error' ? '连接失败' : coreStatus === 'connecting' ? '正在连接…' : '演示模式'}
-            </span>
-          </div>
-        ) : null}
       </div>
       {memoryOpen ? <MemoryPanel onClose={() => setMemoryOpen(false)} /> : null}
     </aside>

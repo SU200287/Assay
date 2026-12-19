@@ -89,7 +89,7 @@ export function splitClassificationPrompt(input: {
   const projectSection =
     projects.length > 0
       ? [
-          '可选目标项目（groups[].project 填写这里的编号；不确定时选 1）：',
+          '可选目标项目（groups[].project 填写这里的编号；默认选 1，即当前会话/草稿所在项目；不确定时选 1）：',
           JSON.stringify(
             projects.map((project, index) => ({
               index: index + 1,
@@ -118,7 +118,7 @@ export function splitClassificationPrompt(input: {
               canFollowUp: work.conversationId !== null
             }))
           ),
-          '复用规则：已有会话可以追问就直接选它（不会新建会话）；只有已有工作区没有可直接追问的会话时也选它（在新会话中复用该工作区）；全新且无关的代码工作不要选已有工作，将在新 worktree 中开始。不要选择无关的活跃工作。'
+          '复用规则：已有会话可以追问就直接选它（不会新建会话）；只有已有工作区没有可直接追问的会话时也选它（在新会话中复用该工作区）；全新且无关的代码工作不要选已有工作，将在主会话的工作区中开始。不要选择无关的活跃工作。'
         ].join('\n')
       : '当前没有可复用的已有工作/会话；groups[].existingWork 填 null。'
   const briefSection =
@@ -128,9 +128,12 @@ export function splitClassificationPrompt(input: {
   return [
     '你是任务分流助手：判断用户一次提出的多个问题之间是否关联，以及每组应如何开始处理。',
     '规则：',
-    '- 共享上下文、或后一个问题需要前一个问题答案的，必须放进同一组，避免跨会话等待。',
-    '- 彼此独立、可以并行处理的问题才拆成不同组。',
-    '- 如果所有问题其实属于一个连贯任务，只返回一个组。',
+    '- 只有当后一个问题必须等前一个问题的结论/产出才能开始，或两道题是在改同一个交付物、同一处代码时，才放进同一组。',
+    '- 只是相似、同类型、参考同一批页面/组件、共用同一个数据源或接口、属于同一个大模块，不等于有关联；如果各自交付不同的页面/文件/功能点、可以并行完成，就必须拆成不同组。',
+    '- 共享数据源、公共接口或相同背景只写进 sharedBrief，绝不能作为合并分组的理由。',
+    '- 例如：一次列出多个并列开发任务（如为多个页面分别新增类似功能），即使写法相似、共用接口，也应按任务拆成多组；围绕同一个问题的多个追问/方面才合并为一组。',
+    '- 如果所有问题其实属于同一个交付物的连贯任务，才只返回一个组。',
+    '- 目标项目默认选 1（当前会话/草稿所在项目）；只有原文明确提到另一个项目的名称、路径或仓库时才选其他项目；不要根据文件名、模块名或技术栈猜测其他项目。',
     sourceRule,
     '- destination 只能是 main 或 new，至多一个组为 main。',
     '- needsCodeChange 为 true 表示解决该组需要修改项目文件，否则为 false。',
@@ -294,8 +297,17 @@ export function parseSplitPlan(raw: string, context: SplitPlanContext): SplitPla
       if (seenMain) destination = 'new'
       else seenMain = true
     }
-    const chosenProject =
-      draft.projectIndex !== null ? context.projects[draft.projectIndex - 1] : context.projects[0]
+    const primaryProject = context.projects[0]
+    let chosenProject =
+      draft.projectIndex !== null ? context.projects[draft.projectIndex - 1] : primaryProject
+    // 模型有时会凭文件名猜测其他已登记项目；原文没有点名（路径或项目名）时回退到来源项目。
+    if (chosenProject && primaryProject && chosenProject.path !== primaryProject.path) {
+      const haystack = context.originalText.toLocaleLowerCase()
+      const mentioned =
+        haystack.includes(chosenProject.path.toLocaleLowerCase()) ||
+        haystack.includes(chosenProject.name.toLocaleLowerCase())
+      if (!mentioned && draft.existingWorkIndex === null) chosenProject = primaryProject
+    }
     let projectPath = destination === 'main' ? defaultProjectPath : chosenProject?.path ?? defaultProjectPath
     let workspace: SplitGroup['workspace'] = 'shared'
     let existingConversationId: string | null = null
@@ -312,11 +324,7 @@ export function parseSplitPlan(raw: string, context: SplitPlanContext): SplitPla
         if (work.projectPath) projectPath = work.projectPath
       }
     }
-    if (destination === 'new' && existingConversationId === null && workspace === 'shared' && draft.needsCodeChange) {
-      const projectOption = context.projects.find((project) => project.path === projectPath)
-      const available = projectOption ? projectOption.worktreeAvailable : context.worktree.available
-      if (available) workspace = 'worktree'
-    }
+    // 子会话沿用主会话或目标项目的工作区与分支，不新建 worktree/分支。
     const doneMeans = draft.doneMeans || defaultDoneMeans(draft.title)
     return {
       id: `g${index + 1}`,

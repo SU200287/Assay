@@ -218,3 +218,49 @@ describe('resyncing a conversation after missed notifications', () => {
     expect(useCore.getState().itemsByConversation['chat-1']).toBeUndefined()
   })
 })
+
+describe('locally added projects', () => {
+  const storage = () => {
+    const values = new Map<string, string>()
+    return {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value)
+      },
+      removeItem: (key: string) => {
+        values.delete(key)
+      },
+      clear: () => values.clear()
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useCore.setState({ recentProjects: [], rpc: null })
+  })
+
+  it('persists a project added without creating a chat', () => {
+    vi.stubGlobal('localStorage', storage())
+    useCore.getState().rememberProject('D:\\code\\App')
+    useCore.getState().rememberProject('d:/code/app/')
+    expect(useCore.getState().recentProjects).toEqual(['D:\\code\\App'])
+    expect(JSON.parse(localStorage.getItem('assay.addedProjects') ?? '[]')).toEqual(['D:\\code\\App'])
+  })
+
+  it('forgets the locally added copy with the project', async () => {
+    vi.stubGlobal('localStorage', storage())
+    useCore.getState().rememberProject('D:\\code\\App')
+    useCore.setState({
+      rpc: {
+        features: [],
+        call: (method: string) => {
+          expect(method).toBe('projects.forget')
+          return Promise.resolve({ ok: true })
+        }
+      } as never
+    })
+    await useCore.getState().forgetProject('d:/code/app/')
+    expect(useCore.getState().recentProjects).toEqual([])
+    expect(JSON.parse(localStorage.getItem('assay.addedProjects') ?? '[]')).toEqual([])
+  })
+})

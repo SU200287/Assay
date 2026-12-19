@@ -104,7 +104,7 @@ describe('PortService', () => {
   it('reports an old daemon without pretending its empty result means there are no ports', async () => {
     const fake = daemonWith([])
     fake.fail(new Error('unknown-method'))
-    expect(await new PortService(fake.daemon, () => base).list()).toEqual({ ports: [], problem: '当前 daemon 不支持端口管理，请重启 Antumi daemon。' })
+    expect(await new PortService(fake.daemon, () => base).list()).toEqual({ ports: [], problem: '当前 daemon 不支持端口管理，请重启 Assay daemon。' })
   })
 
   it('rechecks ownership before stopping and refuses a stale or unknown service', async () => {

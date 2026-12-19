@@ -63,7 +63,7 @@ export class SourceWritebackStore {
     const rows = this.db.prepare("SELECT data FROM source_writes WHERE json_extract(data,'$.state')='pending'").all()
     for (const row of rows) {
       const write = SourceWrite.parse(JSON.parse(JsonRow.parse(row).data))
-      this.saveWrite({ ...write, state: 'uncertain', reason: 'Antumi 在写入完成前退出，结果待确认', updatedAt: now })
+      this.saveWrite({ ...write, state: 'uncertain', reason: 'Assay 在写入完成前退出，结果待确认', updatedAt: now })
     }
   }
 

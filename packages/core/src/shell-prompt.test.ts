@@ -35,8 +35,8 @@ const READS = { '.zshenv': 'READ=env', '.zprofile': 'READ="$READ profile"', '.zs
 
 describe('terminalEnv', () => {
   it('says the terminal takes colour, and turns on ls colours unless the user set them', () => {
-    expect(terminalEnv({})).toEqual({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Antumi', CLICOLOR: '1' })
-    expect(terminalEnv({ CLICOLOR: '0' })).toEqual({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Antumi' })
+    expect(terminalEnv({})).toEqual({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Assay', CLICOLOR: '1' })
+    expect(terminalEnv({ CLICOLOR: '0' })).toEqual({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Assay' })
   })
 })
 

@@ -49,9 +49,13 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
   child.stdin.on('error', ignore)
   child.stdout.on('error', ignore)
   child.stderr.on('error', ignore)
-  // Without a pid the spawn itself failed (EACCES, say), and nothing else will report it.
-  child.on('error', () => {
-    if (child.pid === undefined) finish(-1)
+  // Without a pid the spawn itself failed (a missing folder or command, EACCES, say). Its reason
+  // goes to stderr so core can tell the user why, not just that the process exited.
+  child.on('error', (error) => {
+    if (child.pid === undefined) {
+      events.errorOutput(error.message)
+      finish(-1)
+    }
   })
   // close rather than exit: stdout may still hold the last lines when the process exits.
   child.on('close', (code, signal) => finish(code ?? signalExitCode(signal)))

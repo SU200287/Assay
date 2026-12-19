@@ -49,6 +49,40 @@ describe('message markdown streaming', () => {
     expect(html).toContain('Scripts/2026-12-16/uspChangeSMTMaterial.sql')
   })
 
+  it('renders a markdown file as a document with GFM tables, aligned cells and sanitized HTML', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '<details open><summary>更多</summary><p>内容</p></details>\n\n<script>alert(1)</script>\n\n> [!NOTE]\n> 备注\n\n| 项 | 值 |\n| :--- | ---: |\n| 状态 | `完成` |',
+        filePath: '/project/docs/guide.md'
+      })
+    )
+    expect(html).toContain('markdown-document')
+    expect(html).toContain('<details')
+    expect(html).toContain('<summary>更多</summary>')
+    expect(html).not.toContain('<script')
+    expect(html).toContain('md-alert')
+    expect(html).toContain('data-alert="note"')
+    expect(html).toContain('md-table')
+    expect(html).toContain('<table>')
+    expect(html).toContain('style="text-align:left"')
+    expect(html).toContain('style="text-align:right"')
+  })
+
+  it('resolves relative links and images in markdown file previews', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '[Next](../README.md#L12)\n\n![Diagram](images/a%20b.png)\n\n![Badge](https://example.com/badge.png)\n\n[Web](https://example.com)',
+        filePath: 'C:\\project\\docs\\guide.md'
+      })
+    )
+    expect(html).toContain('class="md-file-link"')
+    expect(html).toContain('title="C:\\project\\README.md"')
+    expect(html).toContain('src="antumi-preview://file/C:/project/docs/images/a%20b.png"')
+    expect(html).toContain('href="https://example.com/badge.png"')
+    expect(html).not.toContain('src="https://example.com')
+    expect(html).toContain('href="https://example.com"')
+  })
+
   it('keeps a mermaid block as source while the reply is streaming', () => {
     const html = renderToStaticMarkup(
       createElement(MermaidDiagram, {

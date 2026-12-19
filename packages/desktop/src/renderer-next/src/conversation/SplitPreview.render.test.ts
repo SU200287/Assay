@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SplitPlan } from '@antumi/protocol'
 import { SplitPreview, type SplitPreviewProps } from './SplitPreview'
 
-function plan(worktreeAvailable = true): SplitPlan {
+function plan(): SplitPlan {
   return SplitPlan.parse({
     questions: [
       { id: 'q1', text: '缓存为什么失效？' },
@@ -13,14 +13,14 @@ function plan(worktreeAvailable = true): SplitPlan {
     ],
     groups: [
       { id: 'g1', title: '缓存排查', questionIds: ['q1', 'q2'], destination: 'main', needsCodeChange: false, workspace: 'shared', projectPath: '/repo', doneMeans: '给出根因' },
-      { id: 'g2', title: '登录页样式', questionIds: ['q3'], destination: 'new', needsCodeChange: true, workspace: worktreeAvailable ? 'worktree' : 'shared', projectPath: '/other', doneMeans: '修复样式' }
+      { id: 'g2', title: '登录页样式', questionIds: ['q3'], destination: 'new', needsCodeChange: true, workspace: 'shared', projectPath: '/other', doneMeans: '修复样式' }
     ],
     sharedBrief: '同一仓库的问题',
     needsSplit: true,
-    worktree: { available: worktreeAvailable, reason: worktreeAvailable ? null : '当前会话是只读模式' },
+    worktree: { available: true, reason: null },
     projects: [
       { path: '/repo', name: 'repo', worktreeAvailable: true, worktreeReason: null },
-      { path: '/other', name: 'other', worktreeAvailable, worktreeReason: worktreeAvailable ? null : '只读模式' }
+      { path: '/other', name: 'other', worktreeAvailable: true, worktreeReason: null }
     ],
     existingWork: [
       { id: 'task:1', kind: 'task', title: '已有任务', projectPath: '/other', workspacePath: '/worktree/a', branch: 'fix/a', state: 'running', conversationId: null }
@@ -57,7 +57,8 @@ describe('SplitPreview', () => {
     expect(html).toContain('同一仓库的问题')
     expect(html).toContain('缓存排查')
     expect(html).toContain('留在主会话')
-    expect(html).toContain('独立 worktree')
+    expect(html).toContain('沿用现有工作区与分支')
+    expect(html).not.toContain('独立 worktree')
     expect(html).toContain('改代码')
     expect(html).toContain('缓存为什么失效？')
     expect(html).toContain('合并到上一组')
@@ -66,11 +67,11 @@ describe('SplitPreview', () => {
     expect(html).toContain('确认拆分（1 个新会话）')
   })
 
-  it('disables worktree and shows the reason when the source cannot use one', () => {
-    const html = render({ plan: plan(false) })
-    expect(html).toContain('只读模式')
-    expect(html).toContain('disabled=""')
-    expect(html).toContain('aria-pressed="true"')
+  it('does not offer creating a new worktree for child conversations', () => {
+    const html = render({ plan: plan() })
+    expect(html).not.toContain('独立 worktree')
+    expect(html).not.toContain('共享目录')
+    expect(html).toContain('沿用现有工作区与分支')
   })
 
   it('shows an apply error and disables actions while busy', () => {

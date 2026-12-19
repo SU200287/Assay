@@ -1492,7 +1492,10 @@ void (async () => {
     if (await worktreeRoots.rootOf(folder) && !await stat(folder).then(() => true, () => false)) projects.forget(folder)
   }
 })().catch((error: unknown) => console.error('[antumi-core] tidying recent projects failed:', error))
-void conversations.backfillProjectGroups().catch((error: unknown) => console.error('[antumi-core] grouping earlier conversations failed:', error))
+void conversations
+  .backfillProjectGroups()
+  .then(() => conversations.repairBrokenWorktrees())
+  .catch((error: unknown) => console.error('[antumi-core] grouping earlier conversations failed:', error))
 // Stages that ended before turns were kept, counted once in the background.
 void turns.catchUp().catch((error: unknown) => console.error('[antumi-core] counting earlier chat turns failed:', error))
 void analytics.catchUp((stage) => conversations.stageChatItems(stage.conversationId, stage.id), smallModels.endedSince(0))

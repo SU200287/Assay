@@ -117,7 +117,7 @@ export class ProjectStar {
   private request(credential: Credential, path: string, method: 'GET' | 'PUT', signal: AbortSignal): Promise<Response> {
     return this.fetch(`${API}${path}`, {
       method, signal, redirect: 'error',
-      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Antumi' }
+      headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Assay' }
     })
   }
 }

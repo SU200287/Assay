@@ -39,7 +39,7 @@ const prompt = (frame: unknown) => z.object({ params: z.object({ prompt: z.array
 const approvalForm = (tool: string, detail: string) => ({ jsonrpc: '2.0', id: 0, method: 'elicitation/create', params: { mode: 'form', sessionId: SESSION, message: `Allow tool: ${tool}\n${detail}`, requestedSchema: { type: 'object', properties: { value: { type: 'string', enum: ['Approve', `Approve ${tool} for this session`, 'Deny'] } }, required: ['value'] } } })
 
 describe('omp ACP', () => {
-  it('opens in the mode Antumi’s extension was started in, and offers its modes, bypass only where allowed', () => {
+  it('opens in the mode Assay’s extension was started in, and offers its modes, bypass only where allowed', () => {
     const { driver } = opened()
     expect(driver.ready()).toBe(true)
     expect(state(driver)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'plan', 'readOnly'], model: 'mock/mock-1' })
@@ -236,7 +236,7 @@ describe('omp ACP', () => {
     expect(prompt(driver.send('hi').wire)).toBe('hi')
   })
 
-  it('sends the MCP servers omp’s own config names, beside the user’s picked in Antumi, which win a name', () => {
+  it('sends the MCP servers omp’s own config names, beside the user’s picked in Assay, which win a name', () => {
     const dialect: AcpDialect = { ...ompDialect, ownMcpServers: () => [{ name: 'docs', type: 'http', url: 'https://docs.example/mcp', headers: { Authorization: 'Bearer x' } }, { name: 'shared', type: 'stdio', command: 'own', args: [] }, { name: 'antumi', type: 'stdio', command: 'fake', args: [] }] }
     const { frames } = opened({ mcp: { command: 'antumi-mcp', args: [] }, userMcp: [{ name: 'shared', type: 'stdio', command: 'picked', args: [] }] }, dialect)
     const opening = frames.find((frame) => frame.method === 'session/new')

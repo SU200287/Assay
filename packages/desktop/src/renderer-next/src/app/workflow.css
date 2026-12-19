@@ -7,7 +7,7 @@
   height: 100%;
   padding: 12px;
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
 }
 
 .workflow-head {
@@ -24,8 +24,8 @@
   min-width: 0;
 }
 
-.workflow-head-text strong { font-size: 14px; font-weight: 600; }
-.workflow-head-text span { color: var(--text-3); font-size: 10.5px; }
+.workflow-head-text strong { font-size: var(--fs-body); font-weight: 600; }
+.workflow-head-text span { color: var(--text-3); font-size: var(--fs-caption); }
 .workflow-head-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 
 /* 面板以对话框形式覆盖在应用上；组件本身仍可单独挂载。 */
@@ -103,7 +103,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   font-weight: 600;
 }
 
@@ -112,7 +112,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .workflow-main {
@@ -149,7 +149,7 @@
   gap: 3px;
   min-width: 0;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
 }
 
 .workflow-field input,
@@ -192,7 +192,7 @@
 .workflow-section-head h3 {
   margin: 0;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -202,14 +202,14 @@
 .workflow-hint {
   margin: 0;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
 .workflow-empty {
   margin: 0;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
 }
 
@@ -227,7 +227,7 @@
   align-items: center;
   gap: 4px;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -261,13 +261,13 @@
   border-radius: 50%;
   background: var(--fill-2);
   color: var(--text-2);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .workflow-stage-name { flex: 1; min-width: 60px; }
 
-.workflow-profile { font-family: var(--mono); font-size: 10px; }
+.workflow-profile { font-family: var(--mono); font-size: var(--fs-caption); }
 
 /* 阶段执行选项：权限、工作区、模型和推理强度。保存的智能体自带这些设置时输入框禁用。 */
 .workflow-stage-options {
@@ -282,7 +282,7 @@
   gap: 2px;
   min-width: 0;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .workflow-stage-options input:disabled,
@@ -296,7 +296,7 @@
   align-items: center;
   gap: 10px;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .workflow-stage-foot label {
@@ -314,7 +314,7 @@
   color: var(--text);
   padding: 5px 10px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -366,7 +366,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   font-weight: 600;
 }
 
@@ -377,7 +377,7 @@
   background: var(--fill-2);
   color: var(--text-2);
   padding: 1px 7px;
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
 }
 
@@ -387,7 +387,7 @@
 
 .workflow-run-time {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -397,7 +397,7 @@
 .workflow-stage-error {
   margin: 0;
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.5;
   word-break: break-word;
 }
@@ -437,15 +437,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
-.workflow-run-stage-status { color: var(--text-3); font-size: 10px; }
+.workflow-run-stage-status { color: var(--text-3); font-size: var(--fs-caption); }
 
 .workflow-run-stage-time,
 .workflow-run-stage-attempt {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -462,7 +462,7 @@
   margin-left: auto;
 }
 
-.workflow-approval-kind { color: var(--warn); font-size: 9.5px; white-space: nowrap; }
+.workflow-approval-kind { color: var(--warn); font-size: var(--fs-caption); white-space: nowrap; }
 
 .workflow-run-stage > .workflow-button { align-self: flex-start; }
 
@@ -478,7 +478,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.55;
 }
 

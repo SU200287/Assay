@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ConversationConfiguration } from './conversation'
 
 // 批量问题拆分：用户一次提出多个问题时，核心先进行分类分组，用户确认后按组创建
-// 普通会话、独立 worktree 会话或复用已有工作。
+// 子会话（沿用主会话的工作区与分支）或复用已有工作；子会话不新建 worktree。
 // 这里的 schema 与校验规则同时供 core 和 desktop 使用，界面不重复实现“计划是否合法”的判断。
 
 export const SPLIT_TITLE_MAX = 40
@@ -75,9 +75,10 @@ export const SplitGroup = z.object({
   questionIds: z.array(z.string().min(1).max(100)).min(1),
   // main：发送到原会话/新建的主会话；new：新建/复用独立工作。
   destination: z.enum(['main', 'new']),
-  // 是否预期修改项目文件；新建会话时决定是否默认使用独立 worktree。
+  // 是否预期修改项目文件；仅用于界面提示，不再决定新建 worktree。
   needsCodeChange: z.boolean(),
-  // shared：共享项目目录；worktree：独立分支与工作目录；existing：复用已有工作区路径。
+  // shared：共享项目/主会话工作区；existing：复用已有工作区路径；
+  // worktree 仅为兼容旧计划保留，校验时拒绝新子会话新建 worktree。
   workspace: z.enum(['shared', 'worktree', 'existing']),
   // 目标项目仓库路径；没有项目的会话为空字符串。
   projectPath: z.string().trim().max(4096).default(''),
@@ -150,6 +151,15 @@ export const ConversationSplitChild = z.object({
 })
 export type ConversationSplitChild = z.infer<typeof ConversationSplitChild>
 
+// 一次已成功发给主会话的整合请求；signature 对应当时各子会话的状态与摘要，
+// 用于所有子会话结束或追问后判断是否需要再次自动整合，并避免重复发送。
+export const ConversationSplitIntegration = z.object({
+  at: z.number(),
+  auto: z.boolean(),
+  signature: z.string()
+})
+export type ConversationSplitIntegration = z.infer<typeof ConversationSplitIntegration>
+
 export const ConversationSplitBatch = z.object({
   id: z.string().uuid(),
   parentConversationId: z.string().uuid(),
@@ -162,7 +172,8 @@ export const ConversationSplitBatch = z.object({
     sent: z.boolean(),
     error: z.string().nullable()
   }),
-  children: z.array(ConversationSplitChild)
+  children: z.array(ConversationSplitChild),
+  integration: ConversationSplitIntegration.nullable().default(null)
 })
 export type ConversationSplitBatch = z.infer<typeof ConversationSplitBatch>
 
@@ -365,9 +376,8 @@ export function checkSplitPlan(plan: SplitPlan): string | null {
       if (group.existingConversationId !== null || group.existingWorktreePath !== null) {
         return 'worktree-conflict'
       }
-      const option = value.projects.find((project) => project.path === group.projectPath)
-      const available = option ? option.worktreeAvailable : value.worktree.available
-      if (!available) return 'worktree-unavailable'
+      // 子会话必须沿用主会话的工作区与分支，不能为拆分另建分支。
+      return 'worktree-not-allowed'
     }
     for (const questionId of group.questionIds) {
       if (!questionIds.has(questionId)) return 'unknown-question'

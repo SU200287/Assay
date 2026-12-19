@@ -10,6 +10,7 @@ private phase; the release build attaches a generated list of every dependency.
 | --- | --- | --- |
 | Antumi (https://github.com/flyhero/antumi) | Apache-2.0 | Base source snapshot: core, daemon, protocol, desktop |
 | Geist / Geist Mono | SIL Open Font License 1.1 | Bundled UI and code typefaces (`packages/desktop/src/renderer/src/assets/fonts`, `@fontsource-variable/geist-mono`) |
+| Noto Sans SC | SIL Open Font License 1.1 | Bundled CJK typeface (`@fontsource-variable/noto-sans-sc`) |
 | Orca Windows computer-use runtime (https://github.com/stablyai/orca) | MIT | Vendored `native/computer-use-windows/runtime.ps1` at commit `ace7ed90b5633aabc15ff05888d9e8db6d760c99` (Orca 1.4.259), in `packages/desktop/resources/computer-use-windows/runtime.ps1`. Modified only for provider naming and user-facing messages; behavior and safety rules are unchanged. |
 
 The full Apache-2.0 text is in `LICENSE`. Font license texts ship next to the

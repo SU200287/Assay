@@ -237,7 +237,7 @@ export class PiRpc implements ChatDriver {
 
   explainFailure(stderr: string): string | null {
     if (/No API key found/i.test(stderr)) return '没有可用的模型：在终端运行 pi，用 /login 登录模型服务商，或设置服务商的 API key'
-    if (/unknown (option|flag)|--mode/i.test(stderr)) return `这个 Pi 版本不支持 Antumi 的启动参数，请升级 Pi`
+    if (/unknown (option|flag)|--mode/i.test(stderr)) return `这个 Pi 版本不支持 Assay 的启动参数，请升级 Pi`
     return null
   }
 

@@ -108,6 +108,13 @@ export const CARD_COMPUTER: CardSpec = {
   keywords: ['computer', 'use', '桌面', '控制', '截图', '点击', '输入', '辅助功能', '屏幕录制', '权限']
 }
 
+export const CARD_UPDATE: CardSpec = {
+  id: 'update',
+  title: '软件更新',
+  description: '检查新版本、后台自动下载并安装更新，查看当前版本与发布说明；支持内置镜像加速。',
+  keywords: ['update', 'upgrade', 'version', 'release', 'about', 'mirror', '更新', '升级', '检查更新', '新版本', '自动更新', '版本', '关于', '镜像', '加速', 'GitHub']
+}
+
 export const CARD_SHORTCUTS: CardSpec = {
   id: 'shortcuts',
   title: '按键绑定',
@@ -224,10 +231,10 @@ export const CATEGORY_BY_ID: Record<CategoryId, CategorySpec> = {
   general: {
     id: 'general',
     label: '通用',
-    description: '桌面控制、首次引导与工作台的基础行为。',
+    description: '桌面控制、软件更新、首次引导与工作台的基础行为。',
     icon: 'gear',
-    keywords: ['general', '通用', '基础', '桌面', 'computer', '引导', 'onboarding'],
-    cards: [CARD_COMPUTER, CARD_ONBOARDING]
+    keywords: ['general', '通用', '基础', '桌面', 'computer', '引导', 'onboarding', '更新', 'update'],
+    cards: [CARD_COMPUTER, CARD_UPDATE, CARD_ONBOARDING]
   },
   shortcuts: {
     id: 'shortcuts',
@@ -309,6 +316,30 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     title: '桌面控制开关',
     description: '开启或关闭 Agent 读取并操作其他应用窗口的能力。',
     keywords: ['computer', 'desktop', 'control', '开关', '截图', '点击', '输入', '权限']
+  },
+  {
+    id: 'update-check',
+    sectionId: 'general',
+    cardId: CARD_UPDATE.id,
+    title: '检查更新',
+    description: '手动检查 GitHub Releases 是否有新版本。',
+    keywords: ['update', 'check', 'upgrade', 'release', '更新', '检查更新', '新版本', '手动']
+  },
+  {
+    id: 'update-automatic',
+    sectionId: 'general',
+    cardId: CARD_UPDATE.id,
+    title: '后台自动更新',
+    description: '启动后及定时在后台检查并下载更新，下次启动时安装。',
+    keywords: ['update', 'auto', 'background', '更新', '自动更新', '后台', '下载']
+  },
+  {
+    id: 'update-prerelease',
+    sectionId: 'general',
+    cardId: CARD_UPDATE.id,
+    title: '接收测试版',
+    description: '同时接收带 beta 等后缀的预发布版本。',
+    keywords: ['update', 'beta', 'prerelease', 'canary', '更新', '测试版', '预发布']
   },
   {
     id: 'appearance-palette',

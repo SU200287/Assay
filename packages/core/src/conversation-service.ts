@@ -5,10 +5,11 @@ import { decodeChatItemCursor, takeChatItemPage, type ChatStageItems } from './c
 import { searchMessage, searchSnippet } from './conversation-search'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { statSync } from 'node:fs'
 import { lstat, mkdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, TurnWorkspaceChange, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, TurnWorkspaceChange, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner, shortTaskId } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { chatItemSearchTexts, textMatches } from '@antumi/protocol'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
@@ -40,10 +41,9 @@ import { commitAll, commitAndPush, pushBranch } from './project-commit'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { UsageReport } from './usage-source'
-import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { branchExists, isEmptyDirectory, isWorktreeCheckout, normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
-import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
 import { ConversationTitles, deriveConversationTitle, type TitleGenerator } from './conversation-titles'
 import { conversationRoute, decideRoute, providerLaunch, sameRoute, type RouteDecision } from './conversation-route'
@@ -166,6 +166,10 @@ const LAUNCH_SWEEP_GRACE_MS = 30_000
 const CHAT_IDLE_MS = 30 * 60_000
 // Long enough for one draft's slashes; a skill installed since shows within a couple of minutes.
 const COMMAND_READ_TTL_MS = 2 * 60_000
+// 每轮工作区改动记录只缓存最近查看过的若干会话，其余按需从磁盘读取。
+const TURN_WORKSPACE_CACHE = 12
+// 已自动处理过的请求 id 只需覆盖当前运行；超出后丢弃最旧的，避免长期运行后无限增长。
+const AUTO_ANSWERED_CACHE = 2000
 
 // Whether `promise` settles within `ms`.
 function settles(promise: Promise<void>, ms: number): Promise<boolean> {
@@ -266,8 +270,6 @@ export class ConversationService {
     this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
     this.changed(this.get(id))
   }
-  private maxConcurrentAgents = 20
-  private agentConcurrency: Partial<Record<AgentKind, number>> = {}
   private automaticInvestigation: AutomaticInvestigationHooks | null = null
   setAutomaticInvestigation(hooks: AutomaticInvestigationHooks): void { this.automaticInvestigation = hooks }
   private agentMemory: AgentMemoryHooks | null = null
@@ -507,10 +509,9 @@ export class ConversationService {
     return { ...vault, write: vault.write && !stage.planOnly && !conversation.workspaceReadOnly }
   }
 
-  setCapacity(settings: Pick<ChatSettings, 'maxConcurrentAgents' | 'agentConcurrency'>, released: () => void): void {
+  // 设置里的并发字段仅保留用于旧客户端兼容，不再生效：Agent 运行数量不设上限。
+  setCapacity(_settings: Pick<ChatSettings, 'maxConcurrentAgents' | 'agentConcurrency'>, released: () => void): void {
     const hadCapacity = this.capacityReleased !== null
-    this.maxConcurrentAgents = settings.maxConcurrentAgents ?? 20
-    this.agentConcurrency = settings.agentConcurrency ?? {}
     this.capacityReleased = released
     if (hadCapacity) released()
   }
@@ -527,18 +528,10 @@ export class ConversationService {
     return Boolean(sessionId && this.readied.has(sessionId))
   }
 
-  // Count sessions, not turns: an agent awaiting approval still owns a process and a slot. A
-  // launch in progress reserves its slot until it either attaches a session or fails.
-  capacityAvailable(agent: AgentKind, conversationId?: string | null): boolean {
-    const existing = conversationId ? this.store.get(conversationId) : null
-    if (existing?.sessionId && existing.agent === agent) return true
-    const active = new Map(this.store.list().filter((conversation) => conversation.sessionId !== null)
-      .map((conversation) => [conversation.id, conversation.agent]))
-    // A handoff may replace this conversation's old process before starting the new agent.
-    if (existing?.sessionId && conversationId) active.delete(conversationId)
-    for (const [id, launch] of this.launching) if (!active.has(id)) active.set(id, launch.agent)
-    return active.size < this.maxConcurrentAgents &&
-      [...active.values()].filter((kind) => kind === agent).length < (this.agentConcurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY)
+  // 不再限制 Agent 同时运行的数量：任何会话、任务、定时或频道都可以直接启动。保留方法给
+  // 任务、定时、频道、团队等调用方作为统一入口，始终返回可用。
+  capacityAvailable(_agent: AgentKind, _conversationId?: string | null): boolean {
+    return true
   }
 
   // Task summaries are opt-in; older clients expect only free conversations. A group chat's members
@@ -789,9 +782,9 @@ export class ConversationService {
       let records = this.turnWorkspaceRecords.get(conversationId)
       if (!records) {
         records = new Map()
-        this.turnWorkspaceRecords.set(conversationId, records)
       }
       records.set(turnId, record)
+      this.rememberTurnWorkspace(conversationId, records)
       await this.persistTurnWorkspace(conversationId, records)
       this.emit({ type: 'turnChanges', conversationId })
     })().catch((error: unknown) => {
@@ -801,6 +794,16 @@ export class ConversationService {
 
   private turnWorkspaceFile(id: string): string {
     return path.join(this.sessionsRoot, id, 'turn-changes.json')
+  }
+
+  private rememberTurnWorkspace(id: string, records: Map<string, TurnWorkspaceChange>): void {
+    this.turnWorkspaceRecords.delete(id)
+    this.turnWorkspaceRecords.set(id, records)
+    while (this.turnWorkspaceRecords.size > TURN_WORKSPACE_CACHE) {
+      const oldest = this.turnWorkspaceRecords.keys().next()
+      if (oldest.done) break
+      this.turnWorkspaceRecords.delete(oldest.value)
+    }
   }
 
   private loadTurnWorkspace(id: string): Promise<void> {
@@ -816,7 +819,7 @@ export class ConversationService {
           for (const record of parsed.data) {
             if (!records.has(record.turnId)) records.set(record.turnId, record)
           }
-          this.turnWorkspaceRecords.set(id, records)
+          this.rememberTurnWorkspace(id, records)
         } catch {
           // 文件不存在或损坏时按空记录处理，下一轮仍会重新写入。
         }
@@ -901,7 +904,6 @@ export class ConversationService {
       const permissionMode = start.permissionMode ?? 'ask'
       if (!helperAllowsMode(permissionMode)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
       if (this.store.helper(parent.id)) throw new Rejection('invalid-params', '这个会话已有小助手')
-      if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
       // On what its parent runs on now: the provider, unless the parent's agent runs on its own account.
       const parentStage = this.store.stages(parent.id).at(-1)
       const modelProvider = parentStage ? parentStage.route?.providerId ?? null : parent.modelProvider ?? null
@@ -924,7 +926,6 @@ export class ConversationService {
     const { permissionMode, model, effort, worktree = false, branch } = start
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
-    if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     if (start.modelProvider) this.requireProvider(start.modelProvider, agent)
     if (!start.channel && (start.readOnly || start.profile?.capability === 'readOnly' || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
       throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(agent).label} 不支持只读模式，请选择支持只读的外部智能体`)
@@ -1379,7 +1380,8 @@ export class ConversationService {
     const failed: typeof cleaned = []
     const restore = async () => {
       for (const worktree of cleaned) {
-        if (await stat(worktree.dir).then((info) => info.isDirectory(), () => false)) continue
+        // 空目录残留不算已恢复，否则清理记录会被误删、工作树一直缺着。
+        if (await isWorktreeCheckout(worktree.dir)) continue
         if (await restoreWorktree(worktree.repo, worktree.dir, worktree.branch, worktree.head)) made.push({ topLevel: worktree.repo, dir: worktree.dir })
         else failed.push(worktree)
       }
@@ -1453,7 +1455,6 @@ export class ConversationService {
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
-    if (!this.capacityAvailable(agent, id)) throw new Rejection('agent-capacity')
     const images = await this.chatImages(choice.images ?? [])
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (current.sessionId) await this.stop(id)
@@ -1527,7 +1528,6 @@ export class ConversationService {
       }
       return this.get(existing.id)
     }
-    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
     const { id } = await this.create(agent, projectPaths, allowBypass, { ...start, deferStart: true, investigation: issue }, null, issue.automaticId)
     this.fetchingIssues.set(id, { step: 'issue', error: null })
     this.store.setSource(id, { ...issue.source, title: issue.title })
@@ -1659,7 +1659,6 @@ export class ConversationService {
     if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
     const point = this.cutPoint(source, stageId, itemId)
     const { stages, index, cutStage, kept, before, fork, agent } = point
-    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     const messages = this.forkMessages(source, point)
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
@@ -1832,6 +1831,36 @@ export class ConversationService {
     }
   }
 
+  // 工作树被清理或手动删除后，空的残留目录会让文件树和 Agent 都停在空目录里。
+  // 启动时修复未归档的会话：分支还在就原位恢复工作树，否则回到会话所属的项目主目录。
+  async repairBrokenWorktrees(): Promise<void> {
+    if (!this.worktreesRoot) return
+    const roots = this.worktreesRoot.all()
+    for (const listed of this.store.list()) {
+      const conversation = this.store.get(listed.id)
+      if (!conversation || conversation.archivedAt != null || conversation.managedWorkspace) continue
+      const group = conversation.projectGroupPath
+      const workspace = conversation.workspacePath
+      if (!group || group === workspace || this.launching.has(conversation.id)) continue
+      // 只处理位于 worktree 根目录下的会话，避免误改普通项目目录。
+      const managed = roots.some((root) => {
+        const relative = path.relative(path.resolve(root), workspace)
+        return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+      })
+      if (!managed || !await isEmptyDirectory(workspace)) continue
+      if (!await stat(group).then((info) => info.isDirectory(), () => false)) continue
+      await rmdir(workspace).catch(() => {})
+      const branch = `antumi/${shortTaskId(conversation.id)}`
+      const restored = await branchExists(group, branch).then((exists) => exists && restoreWorktree(group, workspace, branch, ''))
+      if (!restored) {
+        this.store.moveWorkspace(conversation.id, group, [group])
+        const head = await folderHead(group)
+        if (head) this.store.setProjectStart(conversation.id, group, head)
+      }
+      this.changed(this.get(conversation.id))
+    }
+  }
+
   // A session the agent ran outside Antumi, taken in as a stage that has ended, on that session: the
   // next start resumes it, as it would a stage of Antumi's own. title: what the session was called.
   importStage(id: string, agent: AgentKind, providerSessionId: string | null, transcript: Transcript, title: { text: string; locked: boolean } | null = null, update?: { stageId: string; order: readonly string[] }, origin?: { account?: string | null; backend?: string | null }): Conversation {
@@ -1936,7 +1965,6 @@ export class ConversationService {
     if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
     // Its agent waits for the issue, which only beginInvestigation hands over.
     if (!launch.brief && this.preparingOf(this.store.get(id)!)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
-    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
     // 任务会话由 TaskService 的守卫负责；自由会话在这里拦住同一 TFVC 项目的并发写入。
     const startingConversation = this.get(id)
     if (!startingConversation.taskId) await this.tfsGuard?.(id, startingConversation.projectPaths)
@@ -1956,6 +1984,7 @@ export class ConversationService {
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false, cancel.signal)
       this.assertNotCancelled(cancel.signal)
       const current = this.get(id)
+      this.requireWorkspace(current)
       // A plain chat start does not change Git. Waiting on another conversation's repository lock
       // here made a new chat sit at "starting" for up to 30 seconds; Git-mutating starts are still
       // guarded by TaskService and the Git operations themselves.
@@ -1978,6 +2007,19 @@ export class ConversationService {
       if (current) this.changed(current)
       this.capacityReleased?.()
     }
+  }
+
+  // 工作目录可能在会话空闲时被从磁盘上清理掉（例如手动删除了 worktree）。直接启动只会让子进程
+  // 以 -1 退出、界面仅显示 "exited"；这里提前拦住并给出明确提示，前端据此显示工作区恢复入口。
+  private requireWorkspace(conversation: Conversation): void {
+    const workspace = conversation.workspacePath
+    let directory = false
+    try {
+      directory = statSync(workspace).isDirectory()
+    } catch {
+      // 目录不存在或无法访问，按工作区不可用处理。
+    }
+    if (!directory) throw new Rejection('invalid-workspace', `工作目录不存在：${workspace}`)
   }
 
   // lost: the provider session that turned out not to be there to resume.
@@ -2206,7 +2248,7 @@ export class ConversationService {
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       if (unsetEnv.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) {
         ({ env, unsetEnv } = blankProxyUnset({ env, unsetEnv }))
-        if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Antumi 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
+        if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Assay 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
       }
       // Locked down, it gets none of the daemon's own environment either (the user's keys and tokens).
       this.assertNotCancelled(cancel)
@@ -2524,6 +2566,54 @@ export class ConversationService {
       const stage = this.store.activeStage(id)
       const adapter = adapterOf(agent)
       const restartModes: readonly string[] = adapter.restartForModes?.(stage?.backend) ?? []
+      // A live stage keeps the launch-time allowBypass flag; granting bypass to a conversation
+      // that was started without it needs a restart so the driver is launched with the permission.
+      if (value === 'bypass' && !this.allowsBypass(id) && stage) {
+        const onProvider = this.catalogProvider(conversation, agent) !== undefined
+        const backend = stage.backend ?? agentDescriptor(agent).legacyBackend ?? null
+        const backendModes: readonly string[] | undefined = onProvider && agentDescriptor(agent).providerModes
+          ? agentDescriptor(agent).providerModes
+          : backend ? agentDescriptor(agent).backendModes?.[backend] : undefined
+        const canBypass = backendModes ? backendModes.includes('bypass') : agentDescriptor(agent).capabilities.bypass
+        if (!canBypass) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode bypass`)
+        if (this.launching.has(id)) throw new Rejection('conversation-running')
+        if (this.chats.activity(id) !== 'idle') throw new Rejection('chat-busy', '请在回合结束后切换模式或模型')
+        if (conversation.planOnly) throw new Rejection('plan-only', '此阶段只能规划')
+        const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
+        const previousOptions = this.store.chatOptions(id)
+        const preservedAgentChoice = state?.kind === 'state'
+          ? {
+              ...previousOptions[agent],
+              ...(state.model ? { model: state.model } : {}),
+              ...(state.effort ? { effort: state.effort } : {})
+            }
+          : previousOptions[agent]
+        const pinnedBackend = stage.backend ?? agentDescriptor(agent).legacyBackend ?? null
+        const pinnedAccount = stage.account ?? undefined
+        await this.stop(id)
+        this.store.setChatOptions(id, {
+          permissionMode: value,
+          allowBypass: true,
+          ...(preservedAgentChoice ? { [agent]: preservedAgentChoice } : {})
+        })
+        try {
+          await this.start(id, agent, '', false, {
+            planOnly: conversation.planOnly,
+            backend: pinnedBackend,
+            ...(pinnedAccount !== undefined ? { account: pinnedAccount } : {})
+          })
+        } catch (error) {
+          this.store.setChatOptions(id, {
+            permissionMode: previousOptions.permissionMode,
+            allowBypass: previousOptions.allowBypass,
+            ...(previousOptions[agent] !== undefined ? { [agent]: previousOptions[agent] } : {})
+          })
+          this.changed(this.get(id))
+          throw error
+        }
+        this.changed(this.get(id))
+        return
+      }
       if (restartModes.length > 0 && stage) {
         const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
         const currentMode = state?.kind === 'state' ? state.permissionMode : this.store.chatOptions(id).permissionMode ?? null
@@ -2537,7 +2627,9 @@ export class ConversationService {
           const allowed = state?.kind === 'state' && state.permissionModes.length
             ? state.permissionModes
             : (adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes)
-          if (!allowed.includes(value)) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
+          if (!allowed.includes(value) && !(value === 'bypass' && agentDescriptor(agent).capabilities.bypass)) {
+            throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
+          }
           const previousOptions = this.store.chatOptions(id)
           const preservedAgentChoice = state?.kind === 'state'
             ? {
@@ -2623,9 +2715,12 @@ export class ConversationService {
     const current = chosen[agent] ?? {}
     const model = (name: string | null | undefined) => models.find((each) => each.id === name)
     if (option === 'permissionMode') {
-      // Bypass is for the start to allow, which asks the user's setting again.
+      // 用户明确选择全部放行时，同时给这个会话放开 bypass 授权；其余模式沿用已有规则。
       if ((value !== 'bypass' || !canBypass) && !permissionModes.includes(value)) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
-      this.store.setChatOptions(id, { permissionMode: value })
+      this.store.setChatOptions(id, {
+        permissionMode: value,
+        ...(value === 'bypass' ? { allowBypass: true } : {})
+      })
     } else if (option === 'model') {
       const picked = model(value)
       if (!picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${value}`)
@@ -3326,8 +3421,7 @@ export class ConversationService {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
       const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null)
       const key = `${conversationId}:${item.requestId}`
-      if (!answer || this.autoAnswered.has(key)) continue
-      this.autoAnswered.add(key)
+      if (!answer || !this.rememberAutoAnswered(key)) continue
       if (item.kind === 'question') {
         const timer = setTimeout(() => {
           this.heldQuestions.delete(key)
@@ -3364,10 +3458,20 @@ export class ConversationService {
       const answer = channelAnswer(item)
       if (!answer || (item.kind !== 'approval' && item.kind !== 'question')) continue
       const key = `${conversationId}:${item.requestId}`
-      if (this.autoAnswered.has(key)) continue
-      this.autoAnswered.add(key)
+      if (!this.rememberAutoAnswered(key)) continue
       this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
+  }
+
+  private rememberAutoAnswered(key: string): boolean {
+    if (this.autoAnswered.has(key)) return false
+    this.autoAnswered.add(key)
+    while (this.autoAnswered.size > AUTO_ANSWERED_CACHE) {
+      const oldest = this.autoAnswered.values().next()
+      if (oldest.done) break
+      this.autoAnswered.delete(oldest.value)
+    }
+    return true
   }
 
   private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): void {
@@ -3948,6 +4052,7 @@ export class ConversationService {
       this.turnWorkspacePending.delete(id)
       this.turnWorkspaceRecords.delete(id)
       this.turnWorkspaceLoading.delete(id)
+      this.chats.forgetConversation(id)
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.

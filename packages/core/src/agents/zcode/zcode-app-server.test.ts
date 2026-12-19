@@ -103,7 +103,7 @@ describe('ZCode over its app-server', () => {
     ])
   })
 
-  it('shows a session turn by turn: approvals, a refusal, Antumi tools, a question, a stop and a steer', () => {
+  it('shows a session turn by turn: approvals, a refusal, Assay tools, a question, a stop and a steer', () => {
     const { live } = play('zcode-session', OPTIONS)
     expect(live.providerSessionId()).toBe(SESSION)
     const turns = items(live, 'turn')
@@ -130,7 +130,7 @@ describe('ZCode over its app-server', () => {
     expect(live.items.get('u:r1')).toMatchObject({ text: 'hello there' })
   })
 
-  it('resumes a session with Antumi MCP server given again and the saved mode switched back', () => {
+  it('resumes a session with Assay MCP server given again and the saved mode switched back', () => {
     const resumed = records('zcode-resume')
     const sent = resumed.flatMap((record) => { const frame = Sent.safeParse(record.dir === 'out' ? record.frame : null); return frame.success ? [frame.data] : [] })
     expect(sent[0]).toMatchObject({ method: 'session/resume', params: { sessionId: SESSION, mcpServers: [{ name: 'antumi', command: 'node', args: ['/antumi/mcp.mjs'], env: [] }] } })
@@ -149,7 +149,7 @@ describe('ZCode over its app-server', () => {
 
   it('refuses a file edit in a read-only stage without asking', () => {
     const { live } = play('zcode-readonly', { ...OPTIONS, preferred: { permissionMode: 'readOnly' }, readOnly: true })
-    expect(items(live, 'approval')[0]).toMatchObject({ tool: 'Write', resolution: 'denied', detail: '此阶段只读，Antumi 已拒绝这次修改' })
+    expect(items(live, 'approval')[0]).toMatchObject({ tool: 'Write', resolution: 'denied', detail: '此阶段只读，Assay 已拒绝这次修改' })
     expect(items(live, 'tool')[0]).toMatchObject({ name: 'Write', status: 'denied' })
     expect(state(live)).toMatchObject({ permissionMode: 'readOnly' })
   })
@@ -253,7 +253,7 @@ describe('ZCode over its app-server', () => {
     receive(driver, { id: 'server-2', method: 'interaction/requestOfficialMcpAuthHeaders', params: {} })
     expect(driver.due()).toEqual([
       { id: 'server-1', result: { additionalDirectories: ['/work/other', '/work/ref'], nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: false, askUserQuestionAutoResolutionEnabled: false } },
-      { id: 'server-2', error: { code: -32601, message: 'Antumi does not handle interaction/requestOfficialMcpAuthHeaders' } }
+      { id: 'server-2', error: { code: -32601, message: 'Assay does not handle interaction/requestOfficialMcpAuthHeaders' } }
     ])
   })
 
@@ -310,7 +310,7 @@ describe('ZCode over its app-server', () => {
     expect(driver.activity()).toBe('running')
   })
 
-  it('lets Antumi read-only tools through and refuses edits of a reference project', () => {
+  it('lets Assay read-only tools through and refuses edits of a reference project', () => {
     const driver = opened({ ...OPTIONS, references: ['/work/ref'], knowledgeBase: { path: '/work/vault', write: false } })
     sendText(driver, 'go', 'r1')
     receive(driver, permission('p1', 'mcp__antumi__show_preview', { path: '/work/repo/a.png' }))
@@ -326,10 +326,10 @@ describe('ZCode over its app-server', () => {
     receive(driver, permission('p10', 'Write', { file_path: '../ref/b.ts', content: 'x' }))
     expect(driver.due()).toEqual([
       { id: 'server-p1', result: { decision: 'allow', reason: 'Approved once' } },
-      { id: 'server-p2', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 /work/ref/a.ts' } },
-      { id: 'server-p4', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 /work/ref/demo.ipynb' } },
-      { id: 'server-p5', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 /work/vault/note.ipynb' } },
-      { id: 'server-p10', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 ../ref/b.ts' } }
+      { id: 'server-p2', result: { decision: 'deny', reason: '参考项目只读，Assay 已拒绝修改 /work/ref/a.ts' } },
+      { id: 'server-p4', result: { decision: 'deny', reason: '参考项目只读，Assay 已拒绝修改 /work/ref/demo.ipynb' } },
+      { id: 'server-p5', result: { decision: 'deny', reason: '参考项目只读，Assay 已拒绝修改 /work/vault/note.ipynb' } },
+      { id: 'server-p10', result: { decision: 'deny', reason: '参考项目只读，Assay 已拒绝修改 ../ref/b.ts' } }
     ])
     expect(driver.items.get('a:p2')).toMatchObject({ resolution: 'denied' })
     expect(driver.items.get('a:p4')).toMatchObject({ resolution: 'denied', title: '/work/ref/demo.ipynb' })

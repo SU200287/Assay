@@ -213,7 +213,7 @@ export class PullRequestService {
     } catch (error) {
       throw this.rejection(error)
     }
-    if (restarted === 0) throw new Rejection('pull-request-rerun-unsupported', '这些检查不能在 Antumi 里重跑；请到托管平台重试。')
+    if (restarted === 0) throw new Rejection('pull-request-rerun-unsupported', '这些检查不能在 Assay 里重跑；请到托管平台重试。')
     return this.refreshLink(link, true)
   }
 
@@ -247,7 +247,7 @@ export class PullRequestService {
     const link = this.requireLink(taskId, repoPath, false)
     const host = this.hostFor(link.repo)
     if (!host.reviewCapabilities(link.repo).inlineComment) {
-      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里写行内评论，请到托管平台评论。`)
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Assay 里写行内评论，请到托管平台评论。`)
     }
     try {
       const { files, truncated } = await host.reviewFiles(link.repo, link.number)
@@ -262,7 +262,7 @@ export class PullRequestService {
     const link = this.requireLink(taskId, repoPath, true)
     const host = this.hostFor(link.repo)
     if (!host.reviewCapabilities(link.repo).reply) {
-      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里回复评审线程，请到托管平台回复。`)
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Assay 里回复评审线程，请到托管平台回复。`)
     }
     const text = body.trim()
     if (!text) throw new Rejection('pull-request-review-empty', '回复不能为空。')
@@ -278,7 +278,7 @@ export class PullRequestService {
     const link = this.requireLink(taskId, repoPath, true)
     const host = this.hostFor(link.repo)
     if (!host.reviewCapabilities(link.repo).resolve) {
-      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里解决评审线程，请到托管平台处理。`)
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Assay 里解决评审线程，请到托管平台处理。`)
     }
     try {
       await host.resolveThread(link.repo, link.number, threadId, resolved)
@@ -299,13 +299,13 @@ export class PullRequestService {
     const host = this.hostFor(link.repo)
     const capabilities = host.reviewCapabilities(link.repo)
     if (!capabilities.submitReview) {
-      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里提交评审，请到托管平台提交。`)
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Assay 里提交评审，请到托管平台提交。`)
     }
     if (!capabilities.verdicts.includes(fields.verdict)) {
       throw new Rejection('pull-request-review-verdict-unsupported', `${pullRequestNoun(link.repo.host)} 不支持「${REVIEW_VERDICT_LABEL[fields.verdict]}」，请到托管平台提交。`)
     }
     if (fields.comments.length > 0 && !capabilities.inlineComment) {
-      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Antumi 里写行内评论。`)
+      throw new Rejection('pull-request-review-unsupported', `${pullRequestNoun(link.repo.host)} 不支持在 Assay 里写行内评论。`)
     }
     if (fields.verdict !== 'approve' && fields.body.trim().length === 0 && fields.comments.length === 0) {
       throw new Rejection('pull-request-review-empty', '评论或要求修改至少要写一段说明，或带一条行内评论。')

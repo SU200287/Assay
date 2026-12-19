@@ -35,7 +35,7 @@ export function bookmarkToolsOverCore(withCore: <T>(work: (rpc: RpcConnection) =
       name: BROWSER_BOOKMARKS_TOOL,
       title: '查找收藏',
       description:
-        '在用户为 Antumi 浏览器收藏的网页里按关键词找地址：标题、网址、所在文件夹都会匹配，多个词要同时出现。' +
+        '在用户为 Assay 浏览器收藏的网页里按关键词找地址：标题、网址、所在文件夹都会匹配，多个词要同时出现。' +
         '用户提到某个网站却没给地址时（如「去后台看看」「打开报表」），先用它找，再用 browser_navigate 打开。只读。',
       inputSchema: {
         type: 'object',

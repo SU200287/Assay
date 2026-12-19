@@ -5,6 +5,7 @@ import { useCore } from '../core/core'
 import { useShell } from './store'
 import './task-launch.css'
 import './task-edit.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 /** 编辑任务标题和详情；依赖与启动选项仍在各自的面板里。 */
 export function TaskEditDialog({ task, onClose }: { task: Task; onClose: () => void }) {
@@ -89,7 +90,8 @@ export function TaskEditDialog({ task, onClose }: { task: Task; onClose: () => v
           </label>
           <label>
             <span>详情</span>
-            <textarea
+            <AutoGrowTextarea
+              maxHeight={380}
               value={details}
               onChange={(event) => setDetails(event.target.value)}
               rows={8}

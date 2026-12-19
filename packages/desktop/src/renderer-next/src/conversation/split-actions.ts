@@ -11,7 +11,8 @@ import {
 } from '@antumi/protocol'
 
 // 拆分预览里的纯编辑操作：目标项目/已有工作/工作区、完成标准、合并/删除分组、改名，
-// 以及校验提示。放在 React 组件外，便于单元测试；最终合法性仍以 core 的 checkSplitPlan 为准。
+// 以及校验提示。子会话沿用主会话或目标项目的工作区与分支，不新建 worktree。
+// 放在 React 组件外，便于单元测试；最终合法性仍以 core 的 checkSplitPlan 为准。
 
 export function groupQuestionTexts(plan: SplitPlan, group: SplitGroup): string[] {
   const byId = new Map(plan.questions.map((question) => [question.id, question.text]))
@@ -19,11 +20,6 @@ export function groupQuestionTexts(plan: SplitPlan, group: SplitGroup): string[]
     const text = byId.get(id)
     return text ? [text] : []
   })
-}
-
-function projectWorktreeAvailable(plan: SplitPlan, projectPath: string): boolean {
-  const option = plan.projects.find((project) => project.path === projectPath)
-  return option ? option.worktreeAvailable : plan.worktree.available
 }
 
 function validProjectPath(plan: SplitPlan, path: string): string {
@@ -93,7 +89,8 @@ function normalizeGroup(plan: SplitPlan, input: SplitGroup): SplitGroup {
       existingWorktreePath = null
     }
   } else {
-    workspace = workspace === 'worktree' && projectWorktreeAvailable(plan, projectPath) ? 'worktree' : 'shared'
+    // 子会话不能新建 worktree，旧计划里的 worktree 也退回共享工作区。
+    workspace = 'shared'
     existingWorktreePath = null
   }
   return { ...input, projectPath, workspace, existingConversationId, existingWorktreePath }
@@ -149,8 +146,7 @@ export function setSplitGroupExistingWork(plan: SplitPlan, groupId: string, work
         ...group,
         existingConversationId: null,
         existingWorktreePath: null,
-        workspace:
-          group.needsCodeChange && projectWorktreeAvailable(plan, group.projectPath) ? 'worktree' : 'shared'
+        workspace: 'shared'
       }
     }
     const work = existingWorkById(plan, workId)
@@ -202,40 +198,20 @@ export function setSplitGroupDestination(
         }
         return normalizeGroup(plan, {
           ...next,
-          workspace:
-            group.needsCodeChange && projectWorktreeAvailable(plan, group.projectPath) ? 'worktree' : 'shared'
+          workspace: 'shared'
         })
       }
       if (destination === 'main' && group.destination === 'main') {
         const next = {
           ...group,
           destination: 'new' as const,
-          workspace:
-            group.needsCodeChange && projectWorktreeAvailable(plan, group.projectPath)
-              ? ('worktree' as const)
-              : ('shared' as const)
+          workspace: 'shared' as const
         }
         return normalizeGroup(plan, next)
       }
       return group
     })
   }
-}
-
-export function setSplitGroupWorkspace(
-  plan: SplitPlan,
-  groupId: string,
-  workspace: 'shared' | 'worktree'
-): SplitPlan {
-  const target = plan.groups.find((group) => group.id === groupId)
-  if (!target || target.destination !== 'new') return plan
-  if (workspace === 'worktree' && !projectWorktreeAvailable(plan, target.projectPath)) return plan
-  return mapGroup(plan, groupId, (group) => ({
-    ...group,
-    workspace,
-    existingConversationId: null,
-    existingWorktreePath: null
-  }))
 }
 
 // 合并两组：保留按当前顺序在前那组的标题，问题按原文顺序合并；任一组留在主会话，合并后仍留在主会话。
@@ -267,8 +243,7 @@ export function mergeSplitGroups(plan: SplitPlan, groupId: string, otherId: stri
       )
       if (work?.projectPath) projectPath = work.projectPath
     } else {
-      workspace =
-        needsCodeChange && projectWorktreeAvailable(plan, projectPath) ? 'worktree' : 'shared'
+      workspace = 'shared'
     }
   }
   const merged = normalizeGroup(plan, {
@@ -320,6 +295,8 @@ export function splitPlanProblem(plan: SplitPlan): string | null {
       const option = group ? plan.projects.find((project) => project.path === group.projectPath) : undefined
       return option?.worktreeReason ?? plan.worktree.reason ?? '当前配置不能创建独立 worktree'
     }
+    case 'worktree-not-allowed':
+      return '子会话沿用主会话的工作区与分支，不能新建 worktree'
     case 'worktree-on-main':
       return '留在主会话的组不能使用独立 worktree'
     case 'unknown-project':

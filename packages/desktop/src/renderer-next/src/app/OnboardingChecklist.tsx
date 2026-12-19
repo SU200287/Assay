@@ -12,6 +12,8 @@ import { Icon } from '../ui/Icon'
 import { isAgentReady } from '../ui/agent-picker'
 import { useAgentCliStatus } from '../ui/use-agent-picker'
 import { readyAgentKinds } from './launch-defaults'
+import { openProjectDialog, projectDialogNote } from './project-dialog'
+import { projectDisplayName } from '../core/project-display'
 import { PERMISSION_LABEL } from './permission-mode'
 import {
   ONBOARDING_STEPS,
@@ -182,8 +184,10 @@ export function OnboardingChecklist({
     try {
       const path = await pickProjectFolder()
       if (!path) return
-      rememberProject(path)
-      notify(`已添加项目：${path.split(/[\\/]/).filter(Boolean).at(-1) ?? path}`)
+      const result = await openProjectDialog({ path })
+      if (!result) return
+      rememberProject(result.path)
+      notify(`已添加项目：${projectDisplayName(result.path)}${projectDialogNote(result)}`)
     } catch (reason) {
       notify(`选择项目失败：${errorText(reason)}`)
     } finally {

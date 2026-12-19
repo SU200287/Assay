@@ -390,10 +390,8 @@ describe('squad execution', () => {
     return investigation
   }
 
-  it.each([true, false])('counts the adopted investigation towards capacity (plan first: %s)', async (planFirst) => {
+  it.each([true, false])('reuses the adopted investigation conversation (plan first: %s)', async (planFirst) => {
     const investigation = await investigationTask()
-    chats.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: {} }, () => squads.tick())
-    expect(chats.capacityAvailable('claude')).toBe(false)
     expect(service.get(taskId).conversationId).toBeNull()
 
     await expect(squads.start(taskId, false, {}, squad.id, undefined, planFirst)).resolves.toMatchObject({ conversationId: investigation.id })

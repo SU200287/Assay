@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import type { UpdateState } from '../../../shared/app-update'
+import { CARD_UPDATE, rankSettingsSearch, resolveSettingsSearchTarget } from './settings-search'
+import { updateErrorText, updateOffered } from './update-state'
+
+function state(change: Partial<UpdateState> = {}): UpdateState {
+  return {
+    current: '0.22.4',
+    status: 'available',
+    latest: { version: '0.23.0', notes: '', page: 'https://example.com', download: null },
+    canInstall: true,
+    progress: null,
+    error: null,
+    blockers: [],
+    checkedAt: null,
+    automatic: true,
+    prerelease: false,
+    skipped: null,
+    ...change
+  }
+}
+
+describe('updateOffered', () => {
+  it('offers a newer version unless it was skipped, and always shows work under way', () => {
+    expect(updateOffered(null)).toBe(false)
+    expect(updateOffered(state())).toBe(true)
+    expect(updateOffered(state({ status: 'none', latest: null }))).toBe(false)
+    expect(updateOffered(state({ skipped: '0.23.0' }))).toBe(false)
+    expect(updateOffered(state({ status: 'downloading', skipped: '0.23.0', progress: 0.4 }))).toBe(true)
+    expect(updateOffered(state({ status: 'installing', skipped: '0.23.0' }))).toBe(true)
+  })
+})
+
+describe('updateErrorText', () => {
+  it('explains network, digest and install failures in Chinese', () => {
+    expect(updateErrorText('net::ERR_CONNECTION_TIMED_OUT')).toContain('连不上更新服务器')
+    expect(updateErrorText('This operation was aborted')).toContain('超时')
+    expect(updateErrorText('GitHub 403')).toContain('限流')
+    expect(updateErrorText('digest-mismatch')).toContain('校验失败')
+    expect(updateErrorText('agents-running')).toContain('会话正在运行')
+    expect(updateErrorText('not-installed')).toContain('手动安装')
+    expect(updateErrorText('custom-error')).toBe('custom-error')
+  })
+})
+
+describe('update settings search', () => {
+  it('finds the update card and its rows in the general category', () => {
+    expect(rankSettingsSearch('检查更新')[0]?.doc.id).toBe('row-update-check')
+    const card = rankSettingsSearch('软件更新').find((hit) => hit.doc.id === `card-${CARD_UPDATE.id}`)
+    expect(card).toBeDefined()
+    if (!card) return
+    expect(resolveSettingsSearchTarget(card.doc)).toEqual({
+      sectionId: 'general',
+      anchorId: `settings-${CARD_UPDATE.id}`
+    })
+  })
+})

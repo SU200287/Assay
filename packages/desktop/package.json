@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@fontsource-variable/geist-mono": "5.3.0",
+    "@fontsource-variable/noto-sans-sc": "5.3.2",
     "playwright-core": "catalog:",
     "qrcode": "1.5.4"
   },

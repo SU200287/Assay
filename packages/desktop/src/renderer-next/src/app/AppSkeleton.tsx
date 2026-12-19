@@ -1,5 +1,3 @@
-import { StatusBar } from './StatusBar'
-
 // 连接 core 期间的占位：保留侧栏、会话和右栏的轮廓，让用户知道界面正在成形，
 // 而不是只看到一行“正在连接”。所有色块都走语义 token，深浅主题自动跟随。
 const lineWidths = [64, 42, 78, 56]
@@ -82,7 +80,6 @@ export function AppSkeleton() {
         </div>
       </aside>
 
-      <StatusBar />
     </div>
   )
 }

@@ -56,10 +56,11 @@ async function loadAttachmentBlob(id: string): Promise<Blob> {
 }
 
 // Shared by message thumbnails, the image viewer and browser screenshots. Both caps apply to
-// entries nobody holds; a URL still on screen is never revoked under it.
+// entries nobody holds; a URL still on screen is never revoked under it. 32 MiB is enough for a
+// screenful of screenshots while keeping a long session from holding tens of MiB of blobs.
 const imageCache = new ImageCache(loadAttachmentBlob, {
-  maxEntries: 40,
-  maxBytes: 64 * 1024 * 1024
+  maxEntries: 32,
+  maxBytes: 32 * 1024 * 1024
 })
 
 export type AttachmentImageState = {

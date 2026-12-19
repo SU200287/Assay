@@ -423,7 +423,7 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
   // a failure part-way leaves the requests already accepted on GitLab, which the client says.
   async submitReview(repo: PullRequestRepo, number: number, review: HostReviewSubmission): Promise<void> {
     if (review.verdict === 'request-changes') {
-      throw new HostError('request-failed', 'GitLab 不能在 Antumi 里请求修改，请到 GitLab 的合并请求页面操作。')
+      throw new HostError('request-failed', 'GitLab 不能在 Assay 里请求修改，请到 GitLab 的合并请求页面操作。')
     }
     const mergeRequest = `/projects/${projectId(repo)}/merge_requests/${number}`
     const data = MergeRequest.parse(await this.call(repo, 'GET', mergeRequest))
@@ -467,7 +467,7 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
     if (this.now() < (this.limitedUntil.get(credential.token) ?? 0)) return null
     try {
       const response = await this.fetch(`${credential.origin}/api/v4/projects/${projectId(repo)}/jobs/${jobId}/trace`, {
-        method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { authorization: `Bearer ${credential.token}`, 'user-agent': 'Antumi' }
+        method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { authorization: `Bearer ${credential.token}`, 'user-agent': 'Assay' }
       })
       this.noteRateLimit(credential, response)
       let log: Response = response
@@ -475,7 +475,7 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
         await response.body?.cancel()
         const location = archivedLog(response, credential.origin)
         if (!location) return null
-        log = await this.fetch(location, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Antumi' } })
+        log = await this.fetch(location, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Assay' } })
       }
       if (!log.ok || !log.body) { await log.body?.cancel(); return null }
       return gitlabLogTail(await readTail(log.body, MAX_LOG_BYTES), lines) || null
@@ -618,7 +618,7 @@ export class GitLabClient implements PullRequestHost, GitLabRemotes {
     try {
       response = await this.fetch(`${credential.origin}/api/v4${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: 'application/json', authorization: `Bearer ${credential.token}`, 'user-agent': 'Antumi', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: { accept: 'application/json', authorization: `Bearer ${credential.token}`, 'user-agent': 'Assay', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
     } catch (error) {

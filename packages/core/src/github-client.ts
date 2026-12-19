@@ -432,7 +432,7 @@ export class GitHubClient implements PullRequestHost {
     try {
       response = await this.fetch(`${API}/repos/${repo.owner}/${repo.name}/actions/jobs/${jobId}/logs`, {
         method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Antumi' }
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Assay' }
       })
     } catch {
       return null
@@ -442,7 +442,7 @@ export class GitHubClient implements PullRequestHost {
     const location = logLocation(response)
     if (!location) return null
     try {
-      const log = await this.fetch(location, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Antumi' } })
+      const log = await this.fetch(location, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'Assay' } })
       if (!log.ok || !log.body) { await log.body?.cancel(); return null }
       return logTail(await readTail(log.body, MAX_LOG_BYTES), lines)
     } catch {
@@ -550,7 +550,7 @@ export class GitHubClient implements PullRequestHost {
     try {
       response = await this.fetch(GRAPHQL, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Antumi', 'content-type': 'application/json' },
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Assay', 'content-type': 'application/json' },
         body: JSON.stringify({ query, variables })
       })
     } catch (error) {
@@ -577,7 +577,7 @@ export class GitHubClient implements PullRequestHost {
     try {
       response = await this.fetch(`${API}${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Antumi', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: { accept: 'application/vnd.github+json', authorization: `Bearer ${credential.token}`, 'x-github-api-version': '2022-11-28', 'user-agent': 'Assay', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
     } catch (error) {

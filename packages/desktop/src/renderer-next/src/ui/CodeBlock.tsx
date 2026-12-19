@@ -35,6 +35,8 @@ export function CodeBlock({
   const [copied, setCopied] = useState<CopyState>('idle')
   const [showLines, setShowLines] = useState(false)
   const [wrap, setWrap] = useCodeWrap()
+  // 长代码块默认折叠到可读高度，复制仍然复制完整内容。
+  const [expanded, setExpanded] = useState(false)
   const timer = useRef<number | undefined>(undefined)
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -42,6 +44,8 @@ export function CodeBlock({
   // 去掉末尾换行：复制时不带多余空行，行号也不把最后那个空行算进去。
   const body = text.replace(/\n$/, '')
   const lineCount = body.split('\n').length
+  const collapsible = lineCount > 24
+  const collapsed = collapsible && !expanded
   const label = language || '纯文本'
 
   const copy = async () => {
@@ -57,7 +61,7 @@ export function CodeBlock({
   }
 
   return (
-    <div className="md-code" data-wrap={wrap || undefined}>
+    <div className="md-code" data-wrap={wrap || undefined} data-collapsed={collapsed || undefined}>
       <div className="md-code-head">
         <span className="md-code-lang" title={label}>
           {label}
@@ -76,6 +80,17 @@ export function CodeBlock({
               onClick={onPaste}
             >
               粘贴
+            </button>
+          ) : null}
+          {collapsible ? (
+            <button
+              type="button"
+              className="md-code-action md-code-expand"
+              aria-expanded={expanded}
+              title={expanded ? '收起代码' : `展开全部 ${lineCount} 行`}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? '收起' : `展开 ${lineCount} 行`}
             </button>
           ) : null}
           <button

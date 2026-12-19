@@ -31,17 +31,17 @@ export function operationPolicy(policy: SandboxExecutionPolicy, target: string, 
   const file = canonical(target)
   const mode = DshMode.safeParse(process.env[DSH_MODE_ENV]).data ?? config.mode
   if (config.lock || mode === 'plan' || mode === 'readOnly' || policy.mode === 'read-only') return { ...policy, mode: 'read-only' }
-  if (mode === 'acceptEdits' && policy.mode === 'danger-full-access') throw new Error('Antumi: automatic mode cannot widen permissions')
+  if (mode === 'acceptEdits' && policy.mode === 'danger-full-access') throw new Error('Assay: automatic mode cannot widen permissions')
   const protectedRoots = config.noEdit.map(canonical)
-  if (protectedRoots.some((root) => inside(file, root))) throw new Error(`Antumi: read-only folder: ${target}`)
+  if (protectedRoots.some((root) => inside(file, root))) throw new Error(`Assay: read-only folder: ${target}`)
   if (policy.mode === 'danger-full-access') {
-    if (shell && protectedRoots.length) throw new Error('Antumi: unrestricted commands cannot protect read-only folders')
+    if (shell && protectedRoots.length) throw new Error('Assay: unrestricted commands cannot protect read-only folders')
     return policy
   }
   const roots = [process.cwd(), ...config.workDirs].map(canonical).sort((a, b) => b.length - a.length)
   const root = roots.find((entry) => inside(file, entry))
-  if (!root) throw new Error(`Antumi: path is outside this conversation's projects: ${target}`)
-  if (shell && protectedRoots.some((entry) => inside(entry, root))) throw new Error('Antumi: this command workspace contains a read-only folder')
+  if (!root) throw new Error(`Assay: path is outside this conversation's projects: ${target}`)
+  if (shell && protectedRoots.some((entry) => inside(entry, root))) throw new Error('Assay: this command workspace contains a read-only folder')
   return { ...policy, workspaceRoot: root }
 }
 
@@ -51,14 +51,14 @@ const GIT_READS = new Set(['log', 'diff', 'show', 'status', 'blame', 'rev-parse'
 
 export function toolRefusal(mode: DshMode, name: string, args: unknown, config: DshRuntimeConfig): string | undefined {
   const input = typeof args === 'object' && args !== null ? args : {}
-  if ((config.lock || mode === 'plan' || mode === 'readOnly') && 'sandbox_permissions' in input && input.sandbox_permissions !== undefined && input.sandbox_permissions !== 'read-only') return 'Antumi: this stage cannot widen its read-only policy'
+  if ((config.lock || mode === 'plan' || mode === 'readOnly') && 'sandbox_permissions' in input && input.sandbox_permissions !== undefined && input.sandbox_permissions !== 'read-only') return 'Assay: this stage cannot widen its read-only policy'
   if (mode !== 'plan' && mode !== 'readOnly') return undefined
   if (READ_TOOLS.has(name) || config.readTools.includes(name)) return undefined
   if (name === 'bash' || name === 'pwsh') {
     const command = 'command' in input && typeof input.command === 'string' ? input.command : ''
-    if (/[;&|<>`$\n\\]/.test(command)) return 'Antumi: read-only commands cannot chain, redirect, or substitute commands'
+    if (/[;&|<>`$\n\\]/.test(command)) return 'Assay: read-only commands cannot chain, redirect, or substitute commands'
     const words = command.trim().split(/\s+/)
     if (words[0] && (READ_COMMANDS.has(words[0]) || (words[0] === 'git' && words[1] && GIT_READS.has(words[1])))) return undefined
   }
-  return `Antumi: ${name} is unavailable in ${mode} mode`
+  return `Assay: ${name} is unavailable in ${mode} mode`
 }

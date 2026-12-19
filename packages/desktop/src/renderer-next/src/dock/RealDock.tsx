@@ -63,11 +63,11 @@ import {
   type ClosedViewEntry
 } from './closed-views'
 import { toolLabel, toolStatusLabel } from '../ui/tool-label'
-import { ExplorerPanel } from './ExplorerPanel'
+import { ExplorerPanel, pruneExplorerNav } from './ExplorerPanel'
 import { ExplorerFilePanel } from './ExplorerFilePanel'
 import { ExplorerFileTabs } from './ExplorerFileTabs'
 import { openExplorerFile } from './explorer-files'
-import { EMPTY_EXPLORER_TABS, filePathFromTabKey, fileTabKey, updateExplorerTabs, useExplorerTabs } from './file-tabs'
+import { EMPTY_EXPLORER_TABS, filePathFromTabKey, fileTabKey, pruneExplorerTabs, updateExplorerTabs, useExplorerTabs } from './file-tabs'
 import { parseFileTarget } from './file-target'
 import { useTerminalAttention } from './terminal-attention'
 import { TfsPanel } from './TfsPanel'
@@ -592,6 +592,8 @@ export function RealDock() {
   // 多仓库时提交信息按仓库保存：切换或刷新都不会把 A 仓库的信息带到 B 仓库。
   const [commitMessages, setCommitMessages] = useState<Record<string, string>>({})
   const [gitBusy, setGitBusy] = useState(false)
+  // 当前正在执行的 Git 动作与仓库；用于只给被点击的按钮显示转圈与进行中文案。
+  const [gitPending, setGitPending] = useState<{ kind: string; repo: string } | null>(null)
   const [generatingRepo, setGeneratingRepo] = useState<string | null>(null)
   const [amendByRepo, setAmendByRepo] = useState<Record<string, boolean>>({})
   const [gitError, setGitError] = useState<string | null>(null)
@@ -720,10 +722,14 @@ export function RealDock() {
     setPortsOpen(false)
   }, [tab])
 
-  // core 连上并给出会话列表后，清掉已删除会话的关闭历史；连接前列表为空，不能据此删除。
+  // core 连上并给出会话列表后，清掉已删除会话的关闭历史、文件标签与目录缓存；
+  // 连接前列表为空，不能据此删除。
   useEffect(() => {
     if (status !== 'connected') return
-    pruneClosedViews(new Set(conversations.map((each) => each.id)))
+    const existing = new Set(conversations.map((each) => each.id))
+    pruneClosedViews(existing)
+    pruneExplorerTabs(existing)
+    pruneExplorerNav(existing)
   }, [status, conversations])
 
   const enterFocus = useCallback(() => {
@@ -1111,6 +1117,7 @@ export function RealDock() {
     // 任务 worktree 的分支由任务绑定，core 不接受切换；这里也不拿 worktree 路径去试探。
     if (!rpc || !activeId || !project || !branchChoice || conversation?.taskId) return
     setGitBusy(true)
+    setGitPending({ kind: 'branch', repo: project.path })
     setGitError(null)
     const nextName = branchChoice.replace(/^refs\/(heads|remotes)\//, '')
     setBranches((current) => current?.map((head) => (head.path === project.path ? { ...head, branch: nextName } : head)) ?? null)
@@ -1119,7 +1126,10 @@ export function RealDock() {
     void rpc
       .call('conversations.switchBranch', { id: activeId, project: project.path, ref: branchChoice })
       .catch((error) => setGitError(error instanceof Error ? error.message : String(error)))
-      .finally(() => setGitBusy(false))
+      .finally(() => {
+        setGitBusy(false)
+        setGitPending(null)
+      })
     // The checkout has moved even if a slow reply is still in flight; refresh independently.
     setTimeout(() => void reload(), 700)
   }
@@ -1207,6 +1217,7 @@ export function RealDock() {
       return
     }
     setGitBusy(true)
+    setGitPending({ kind: 'commit', repo: project })
     setRepoError(project, null)
     try {
       await rpc.call('git.execute', {
@@ -1220,6 +1231,7 @@ export function RealDock() {
       setRepoError(project, error instanceof Error ? error.message : String(error))
     } finally {
       setGitBusy(false)
+      setGitPending(null)
     }
   }
 
@@ -1255,6 +1267,7 @@ export function RealDock() {
       return
     }
     setGitBusy(true)
+    setGitPending({ kind: action.kind, repo: project })
     setRepoError(project, null)
     try {
       await rpc.call('git.execute', { ...targetFor(project), action })
@@ -1263,6 +1276,7 @@ export function RealDock() {
       setRepoError(project, error instanceof Error ? error.message : String(error))
     } finally {
       setGitBusy(false)
+      setGitPending(null)
     }
   }
 
@@ -1945,8 +1959,9 @@ export function RealDock() {
                       setDiffFocus(null)
                     }}
                     aria-label="返回改动列表"
+                    title="返回改动列表"
                   >
-                    <Icon name="chevron" size={12} />
+                    <Icon name="back" size={14} />
                   </button>
                 </div>
                 {rpc && activeId ? (
@@ -2016,6 +2031,8 @@ export function RealDock() {
                           const pushBlocker = repoActionBlocker(group, 'push', { busy: gitBusy })
                           const fetchBlocker = repoActionBlocker(group, 'fetch', { busy: gitBusy })
                           const pullBlocker = repoActionBlocker(group, 'pull', { busy: gitBusy })
+                          const pendingKind = gitPending?.repo === group.path ? gitPending.kind : null
+                          const pendingBusy = (kind: string) => pendingKind === kind
                           return (
                             <section className="repo-group" key={group.path} aria-label={`仓库 ${group.name}`}>
                               <header className="repo-group-head">
@@ -2065,47 +2082,87 @@ export function RealDock() {
                                     <button
                                       type="button"
                                       className="btn small"
+                                      aria-busy={generatingRepo === group.path || undefined}
                                       disabled={Boolean(generateBlocker)}
                                       title={generateBlocker ?? `为「${group.name}」生成提交信息`}
                                       onClick={() => void generateCommitMessage(group.path)}
                                     >
-                                      {generatingRepo === group.path ? '生成中…' : '生成信息'}
+                                      {generatingRepo === group.path ? (
+                                        <>
+                                          <span className="btn-spinner" aria-hidden="true" />
+                                          生成中…
+                                        </>
+                                      ) : (
+                                        '生成信息'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
                                       className="btn small primary"
+                                      aria-busy={pendingBusy('commit') || undefined}
                                       disabled={Boolean(commitBlocker)}
                                       title={commitBlocker ?? `提交到「${group.name}」`}
                                       onClick={() => void commitChanges(group.path)}
                                     >
-                                      提交
+                                      {pendingBusy('commit') ? (
+                                        <>
+                                          <span className="btn-spinner" aria-hidden="true" />
+                                          提交中…
+                                        </>
+                                      ) : (
+                                        '提交'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
                                       className="btn small"
+                                      aria-busy={pendingBusy('push') || undefined}
                                       disabled={Boolean(pushBlocker)}
                                       title={pushBlocker ?? `推送「${group.name}」`}
                                       onClick={() => void runGit({ kind: 'push' }, group.path)}
                                     >
-                                      推送
+                                      {pendingBusy('push') ? (
+                                        <>
+                                          <span className="btn-spinner" aria-hidden="true" />
+                                          推送中…
+                                        </>
+                                      ) : (
+                                        '推送'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
                                       className="btn small ghost"
+                                      aria-busy={pendingBusy('fetch') || undefined}
                                       disabled={Boolean(fetchBlocker)}
                                       title={fetchBlocker ?? `抓取「${group.name}」`}
                                       onClick={() => void runGit({ kind: 'fetch' }, group.path)}
                                     >
-                                      抓取
+                                      {pendingBusy('fetch') ? (
+                                        <>
+                                          <span className="btn-spinner" aria-hidden="true" />
+                                          抓取中…
+                                        </>
+                                      ) : (
+                                        '抓取'
+                                      )}
                                     </button>
                                     <button
                                       type="button"
                                       className="btn small ghost"
+                                      aria-busy={pendingBusy('pull') || undefined}
                                       disabled={Boolean(pullBlocker)}
                                       title={pullBlocker ?? `拉取「${group.name}」`}
                                       onClick={() => void runGit({ kind: 'pull' }, group.path)}
                                     >
-                                      拉取
+                                      {pendingBusy('pull') ? (
+                                        <>
+                                          <span className="btn-spinner" aria-hidden="true" />
+                                          拉取中…
+                                        </>
+                                      ) : (
+                                        '拉取'
+                                      )}
                                     </button>
                                   </div>
                                   {!group.branch ? <div className="repo-action-note">这个仓库还没有可用分支；抓取仍可用。</div> : null}

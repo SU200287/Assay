@@ -18,6 +18,7 @@ import {
   type PendingReviewDraft
 } from './pr-review-drafts'
 import './pr-review.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 const verdictLabel: Record<PullRequestReviewVerdict, string> = {
   comment: '评论',
@@ -415,7 +416,7 @@ export function PrReview({
                   {capabilities.reply ? (
                     replying === thread.id ? (
                       <div className="pr-review-reply">
-                        <textarea
+                        <AutoGrowTextarea
                           className="real-input"
                           rows={3}
                           value={replyText}
@@ -506,7 +507,7 @@ export function PrReview({
                     <span className="mono">{commentLine.path}:{commentLine.line}</span>
                     <span className="pr-review-count">{commentLine.side === 'old' ? '旧行' : '新行'} · 待提交</span>
                   </div>
-                  <textarea
+                  <AutoGrowTextarea
                     className="real-input"
                     rows={3}
                     value={commentText}
@@ -623,7 +624,7 @@ export function PrReview({
             {offeredVerdicts.length <= 1 ? (
               <div className="note">{hostName(link)} 在这个 core 里只支持{offeredVerdicts.map((entry) => verdictLabel[entry]).join('、')}；其他结论请到 PR 页面提交。</div>
             ) : null}
-            <textarea
+            <AutoGrowTextarea
               className="real-input"
               rows={4}
               value={summary}

@@ -22,7 +22,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false): 
   const store = new McpServerStore(paths.mcpServers, credentials)
   await store.load()
   const server = store.resolve(name)
-  if (!server) throw new Error(`Antumi 里没有名为 ${name} 的 MCP 服务器`)
+  if (!server) throw new Error(`Assay 里没有名为 ${name} 的 MCP 服务器`)
   const filter = readOnly ? new ReadOnlyToolFilter() : null
   if (server.transport.type === 'stdio') await runCommand(server.transport, filter)
   else await bridge(server.transport, filter)

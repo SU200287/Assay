@@ -1012,7 +1012,7 @@ pnpm dist:win     # 产物在 packages/desktop/dist/Antumi-<版本>-windows-x64.
 
 core 是 Node 进程，Node 的 `fetch` 不读系统代理：VPN 以系统代理方式工作时，浏览器和 App 更新（Chromium 网络栈）能连上 GitHub，core 直连却超时。所以 core 启动时装一个全局 undici dispatcher（`system-proxy.ts`）：有 `HTTPS_PROXY`/`HTTP_PROXY`（含 `NO_PROXY`）就用它们，否则 Windows 读注册表里的 Internet Settings（`ProxyEnable`、`ProxyServer`、`ProxyOverride`），macOS 读 `scutil --proxy`；每 30 秒重读一次，开关 VPN 不用重启。回环地址和系统列出的例外直连，只有 SOCKS 或 PAC 脚本的设置不支持，按直连处理。这只影响 core 自己的请求（插件、宠物、版本查询、服务商、MCP over HTTP 等），不改 Agent 的环境变量。请求失败时（`network-failure.ts`）不再只报 Node 的「fetch failed」，而是说出地址、是否经代理、原因（超时、被中断、证书校验失败等）和可以试什么；宠物下载失败时设置页把这句原样显示出来。插件和宠物解压到临时目录后改名到位，Windows 上杀毒软件扫描刚写入的文件时会让改名短暂报 EPERM/EBUSY，所以那里最多重试 10 秒（`patient-rename.ts`），别的平台不重试。
 
-主进程的 `AppUpdater`（`desktop/src/main/app-update.ts`）在启动 10 秒后、之后每 6 小时，向 GitHub 的 Releases 接口要最近 20 个版本，挑出比当前高的最新正式版（用户在 设置 → 更新 打开「接收测试版」时也算预发布），把结果推给窗口：状态栏出现「新版本」，设置里显示状态、手动检查和跳过。跳过的版本和测试版开关存在 userData 的 `update.json`。只有打包的 App 会去查；`ANTUMI_UPDATE_API` 可以把它指向一个模仿 GitHub 接口的本地服务，用来手动试一次更新。不登录的接口每个出口 IP 每小时只有 60 次，多人共用的 VPN 很快用完，返回 403 或 429；这时改读 `github.com/<仓库>/releases.atom`（不计入这个额度），按标签挑版本（带 `-` 的算预发布），再从该版本的 `SHA256SUMS` 得到安装包和摘要，照常校验。早于这个文件的版本，或拿不到它时，只给发布页，不运行没校验过的安装包。走订阅时没有更新说明。Chromium 的网络错误（`net::ERR_…`）在界面上统一说成连不上 GitHub。
+主进程的 `AppUpdater`（`desktop/src/main/app-update.ts`）在启动 10 秒后、之后每 6 小时，向 GitHub 的 Releases 接口要最近 20 个版本，挑出比当前高的最新正式版（用户在 设置 → 通用 → 软件更新 打开「接收测试版」时也算预发布），把结果推给窗口：状态栏左侧出现「新版本」，并弹出一条可点开设置的通知；设置里显示状态、手动检查、安装、跳过、自动更新与测试版开关。跳过的版本和测试版开关存在 userData 的 `update.json`。只有打包的 App 会去查；`ANTUMI_UPDATE_API` 可以把它指向一个模仿 GitHub 接口的本地服务，用来手动试一次更新。更新检查、定时检查和安装包下载都先走内置的多条 GitHub 镜像（`DEFAULT_MIRRORS`，前缀代理格式 `https://gh-proxy.com/https://github.com/...`）：检查时并发请求各镜像的订阅源，取最先应答的一条；下载时先并发探测各镜像的前几 KB，选最先返回数据的镜像再下载完整安装包，失败或摘要不符时按顺序回退其余镜像，全部不可用再回退 GitHub 直连。安装包仍按发布校验信息做 SHA-256 校验；使用第三方镜像意味着同时信任它提供的校验信息。不登录的接口每个出口 IP 每小时只有 60 次，多人共用的 VPN 很快用完，返回 403 或 429；这时改读 `github.com/<仓库>/releases.atom`（不计入这个额度），按标签挑版本（带 `-` 的算预发布），再从该版本的 `SHA256SUMS` 得到安装包和摘要，照常校验。早于这个文件的版本，或拿不到它时，只给发布页，不运行没校验过的安装包。走订阅时没有更新说明。Chromium 的网络错误（`net::ERR_…`）在界面上统一说成连不上 GitHub。
 
 macOS 上没有 Developer ID，Squirrel 式的自动更新用不了（它要求新旧版本同一张证书），所以 App 自己换自己（`app-bundle-swap.ts`）：用 Chromium 的网络栈（走系统代理）下载 dmg，按 Release 资产的大小和 `sha256` digest 校验，挂载后确认 `CFBundleIdentifier` 和版本号对得上，`ditto` 到 App 旁边的 `.Antumi-update.app`，去掉隔离属性并 `codesign --verify`，再两次 `rename` 把旧版挪成 `.Antumi-previous-<时间>.app`、新版放到原位（第二步失败会把旧版挪回去），然后重启。新版本启动后把这些留下的副本移到废纸篓。下载由 App 自己写入，不带隔离属性，所以新版本和旧版本一样直接打开。daemon 和 core 不随 App 退出，正在跑的 Agent 不受影响，新版启动时按 `backend.ts` 的规则接管 core。旧 daemon 还从改了名、进了废纸篓的旧版里跑，macOS 会以「.Antumi-previous-…」的名义再要文件夹权限；它启动时若还有 Agent 或终端在跑，App 开着期间每 5 分钟再请它 `retire` 一次，等它什么都不跑时退出，由新版重新拉起，core 自己重连。从 dmg 里直接运行、被 Gatekeeper 搬到 AppTranslocation、或所在文件夹不可写时不能换，界面改为给出安装包下载链接和手动步骤。
 
@@ -1020,18 +1020,18 @@ Windows 不让覆盖正在运行的 exe，而 daemon 和 core 就是安装目录
 
 Linux 上只有 AppImage 换自己（`app-image-swap.ts`）：运行中的 AppImage 由环境变量 `APPIMAGE` 指出位置，下载并校验后复制到它旁边的 `.<文件名>.update`，`chmod 755` 后 `rename` 到原文件名上，桌面快捷方式和启动器照样指向它；正在运行的版本还开着旧文件，不受影响。App 本身的可执行文件在 AppImage 的挂载目录里，退出后就没了，所以经 AppImage 重启（`app.relaunch({ execPath: APPIMAGE })`）。所在文件夹不可写时不能换。从 deb 装的没有 `APPIMAGE`，归包管理器管：只提示新版本，下载链接给 deb。
 
-「后台自动更新」默认开启，保留用户明确关闭的选择；开关和跳过、测试版设置一起原子写入 `update.json`。沿用启动 10 秒、每 6 小时的版本检查，只在后台下载和校验，不在用户使用期间主动重启。下载完左下角直接显示「安装并重启」，点击即安装，旁边的展开按钮查看详情、发布页或跳过该版本。不点击就等下次启动：完整且有 SHA-256 摘要的安装包存在 userData 的 `updates/`，校验完成才原子写入 `pending.json`。主进程在创建窗口、启动 backend 之前读这份记录，重新校验版本、架构、大小和摘要，再应用并重启进入新版；这个过程不依赖网络。关闭开关、跳过版本、关闭测试版选项都会阻止相应下载的自动安装，已完成的下载仍可手动安装。新版本运行后清除已应用的待安装记录，避免循环安装。损坏、缺失、未下载完的包不运行；后台下载失败间隔 10 分钟重试。Windows 继续通过 daemon 的原子 `retire` 保护后台 Agent 和终端，有进程运行或无法确认后台退出时保留安装包、进入原版本并显示原因，自动安装不会强制停止工作。macOS 使用原有的 bundle 校验和交换流程，后台 Agent 与终端继续运行。
+「后台自动更新」默认开启，保留用户明确关闭的选择；开关和跳过、测试版设置一起原子写入 `update.json`。沿用启动 10 秒、每 6 小时的版本检查，只在后台下载和校验，不在用户使用期间主动重启。下载完状态栏左侧提示新版本，点开 设置 → 通用 → 软件更新 后可以「安装并重启」、查看更新说明、打开发布页或跳过该版本。不点击就等下次启动：完整且有 SHA-256 摘要的安装包存在 userData 的 `updates/`，校验完成才原子写入 `pending.json`。主进程在创建窗口、启动 backend 之前读这份记录，重新校验版本、架构、大小和摘要，再应用并重启进入新版；这个过程不依赖网络。关闭开关、跳过版本、关闭测试版选项都会阻止相应下载的自动安装，已完成的下载仍可手动安装。新版本运行后清除已应用的待安装记录，避免循环安装。损坏、缺失、未下载完的包不运行；后台下载失败间隔 10 分钟重试。Windows 继续通过 daemon 的原子 `retire` 保护后台 Agent 和终端，有进程运行或无法确认后台退出时保留安装包、进入原版本并显示原因，自动安装不会强制停止工作。macOS 使用原有的 bundle 校验和交换流程，后台 Agent 与终端继续运行。
 
 
 ### 自动发布
 
 发版要改的文件和逐步操作见 [RELEASING.md](RELEASING.md)。
 
-[Release 工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时运行：校验五个应用包的版本号与标签一致、运行类型检查和测试，分别在 macOS 和 Windows 上打包，再创建 GitHub Release 并上传 DMG 和 EXE。发布说明取自 `CHANGELOG.md` 对应版本；带 `-alpha`、`-beta` 等后缀的版本标为预发布。
+[Release 工作流](../.github/workflows/release.yml) 在推送 `v*` 标签时运行：校验五个应用包的版本号与标签一致、运行类型检查和桌面端更新/渲染测试，分别在 macOS、Windows 和 Linux 上打包，再创建 GitHub Release 并上传 DMG、EXE、AppImage、deb 和 `SHA256SUMS`。发布说明取自 `CHANGELOG.md` 对应版本；带 `-alpha`、`-beta` 等后缀的版本标为预发布。
 
 发布前先更新并提交版本号和更新日志，再创建、推送标签，例如 `v0.19.2`。工作流使用内置 `GITHUB_TOKEN`，仅发布阶段有 `contents: write` 权限，无需额外配置个人令牌或签名证书。macOS 继续使用 ad-hoc 签名，Windows 安装包不签名。
 
-也可以在 Actions → Release → Run workflow 中选择 `main`，输入已推送的标签手动运行。两个平台都构建成功后才发布；中途失败留下的草稿可重跑，已发布的 Release 不会被覆盖。工作流须先提交、推送到默认分支，首次 GitHub 运行才能验证云端构建环境。
+也可以在 Actions → Release → Run workflow 中选择 `main`，输入已推送的标签手动运行。三个平台都构建成功后才发布；中途失败不会创建 Release，已发布的 Release 不会被覆盖。工作流须先提交、推送到默认分支，首次 GitHub 运行才能验证云端构建环境。
 
 ## 9. 开发与验证
 

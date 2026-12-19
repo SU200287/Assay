@@ -34,7 +34,7 @@ const MAX_PATCH = 50_000
 // The API's limit for one image; the store takes twice that.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 // Sent with each normal user turn, not shown in the chat: one step at a time, never a full plan.
-const STEP_NOTE = '［Antumi 执行提示］这个任务如果需要两次以上工具调用，必须用 TaskCreate 记录步骤：开始第一步前先创建第一个步骤并标为 in_progress；完成它之后再创建下一个步骤并标为 in_progress。不要提前一次列完所有步骤；简单问答或只需一次工具调用时可以跳过。'
+const STEP_NOTE = '［Assay 执行提示］这个任务如果需要两次以上工具调用，必须用 TaskCreate 记录步骤：开始第一步前先创建第一个步骤并标为 in_progress；完成它之后再创建下一个步骤并标为 in_progress。不要提前一次列完所有步骤；简单问答或只需一次工具调用时可以跳过。'
 // Calls that are Claude Code's own machinery, or that another item already shows: no tool card.
 // A plan kept for later: the tasks it builds on are unfinished, so it is not to be carried out now.
 const PLAN_SAVED = 'The plan is saved to the task for later: the tasks it builds on are not done yet. Do not implement it or revise it now. Reply with one short line and end your turn.'
@@ -534,7 +534,7 @@ export class ClaudeStream implements ChatDriver {
       frames.push({ type: 'control_request', request_id: INIT_ID, request: { subtype: 'initialize', perTaskStopAffordance: true, ...suggestions } })
     }
     for (const requestId of this.unanswered) {
-      frames.push({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'Antumi does not handle this request' } })
+      frames.push({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: 'Assay does not handle this request' } })
     }
     // The effort is the one setting nothing else reports.
     if (this.initialized && !this.settingsSent) {

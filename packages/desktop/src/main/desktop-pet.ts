@@ -261,7 +261,7 @@ export function desktopPetWindowOptions(preload: string): BrowserWindowConstruct
   return {
     width: 140, height: 140, show: false, frame: false, transparent: true, backgroundColor: TRANSPARENT_WINDOW_BG,
     hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
-    skipTaskbar: true, title: 'Antumi', ...(process.platform === 'darwin' ? { type: 'panel', roundedCorners: false } : {}),
+    skipTaskbar: true, title: 'Assay', ...(process.platform === 'darwin' ? { type: 'panel', roundedCorners: false } : {}),
     webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false }
   }
 }

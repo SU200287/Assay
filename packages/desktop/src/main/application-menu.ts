@@ -7,11 +7,11 @@ export function applicationMenu(locale: UiLocale, platform: string): MenuItemCon
   const role = (role: NonNullable<MenuItemConstructorOptions['role']>, en: string, zh: string): MenuItemConstructorOptions => ({ role, label: label(en, zh) })
   const separator: MenuItemConstructorOptions = { type: 'separator' }
   return [
-    ...(platform === 'darwin' ? [{ label: 'Antumi', submenu: [
-      role('about', 'About Antumi', '关于 Antumi'), separator,
+    ...(platform === 'darwin' ? [{ label: 'Assay', submenu: [
+      role('about', 'About Assay', '关于 Assay'), separator,
       role('services', 'Services', '服务'), separator,
-      role('hide', 'Hide Antumi', '隐藏 Antumi'), role('hideOthers', 'Hide Others', '隐藏其他'), role('unhide', 'Show All', '显示全部'), separator,
-      role('quit', 'Quit Antumi', '退出 Antumi')
+      role('hide', 'Hide Assay', '隐藏 Assay'), role('hideOthers', 'Hide Others', '隐藏其他'), role('unhide', 'Show All', '显示全部'), separator,
+      role('quit', 'Quit Assay', '退出 Assay')
     ] }] : []),
     { label: label('File', '文件'), submenu: [role('close', 'Close Window', '关闭窗口'), ...(platform === 'darwin' ? [] : [role('quit', 'Quit', '退出')])] },
     { label: label('Edit', '编辑'), submenu: [

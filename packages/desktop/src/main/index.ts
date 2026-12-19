@@ -6,7 +6,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, Tray, type OpenDialogOptions, type WebContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, screen, session, shell, Tray, type NotificationCloseEventParams, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
 import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, resolveUiLocale, UiLocale } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
@@ -30,7 +30,7 @@ import { WindowSlot } from './browser/window-slot'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
-import { AppUpdater, InstallBlocked } from './app-update'
+import { AppUpdater, DEFAULT_MIRRORS, InstallBlocked } from './app-update'
 import { APP_ID } from './app-identity'
 import { bundleOf, leftovers, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
@@ -349,15 +349,45 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
   else void win.loadFile(entry, hash ? { hash } : {})
 }
 
+// Windows 不总把前台焦点交给后台进程：置顶片刻并延时补一次聚焦，点击通知或托盘能稳定回到窗口。
+function focusRevealedWindow(win: BrowserWindow): void {
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  if (process.platform !== 'win32' || win.isDestroyed()) return
+  try {
+    win.moveTop()
+  } catch {
+    // 刚创建或已销毁的窗口可能拒绝；后面的 focus 仍会生效。
+  }
+  if (!win.isAlwaysOnTop()) {
+    try {
+      win.setAlwaysOnTop(true)
+    } catch {
+      // 置顶不可用时只依赖 moveTop 和 focus。
+    }
+    if (win.isAlwaysOnTop()) {
+      const clear = setTimeout(() => {
+        if (!win.isDestroyed()) win.setAlwaysOnTop(false)
+      }, 250)
+      clear.unref?.()
+    }
+  }
+  const retry = setTimeout(() => {
+    if (appQuitting || win.isDestroyed()) return
+    win.show()
+    win.focus()
+  }, 100)
+  retry.unref?.()
+}
+
 // Brings the main window up, on a page the renderer is told of when there is one.
 function revealMainWindow(target?: unknown): void {
   if (appQuitting) return
   if (!mainWindow || mainWindow.isDestroyed()) createWindow()
   const win = mainWindow
   if (!win) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
+  focusRevealedWindow(win)
   if (target !== undefined) {
     if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => win.webContents.send('antumi:notification-click', target))
     else win.webContents.send('antumi:notification-click', target)
@@ -830,6 +860,11 @@ ipcMain.handle('antumi:open-with', async (_event, named: unknown, id: unknown) =
 // What the renderer says and where a click leads; the target is handed back as it came.
 const Notice = z.object({ title: z.string().max(200), body: z.string().max(1000), target: z.unknown() })
 
+// 通知对象必须保持强引用，否则被回收后点击回调也会丢失；Windows 横幅收起（timedOut）
+// 后通知仍在操作中心里，要等真正关闭或点击后才释放。数量设上限，避免常驻进程无限积累。
+const retainedNotifications = new Map<Notification, () => void>()
+const NOTIFICATION_RETENTION_LIMIT = 256
+
 // A system notification from the renderer, which decides what is worth one; clicking it brings
 // the window up and tells the renderer where to go. Main only relays: what is said is the
 // renderer's, so an older or newer renderer changes nothing here.
@@ -838,7 +873,27 @@ ipcMain.handle('antumi:notify', (_event, notice: unknown) => {
   if (!Notification.isSupported() || !parsed.success) return false
   const { title, body, target } = parsed.data
   const notification = new Notification({ title, body })
-  notification.on('click', () => revealMainWindow(target))
+  const release = (): void => {
+    retainedNotifications.delete(notification)
+    notification.removeListener('close', onClose)
+  }
+  const onClose = (details?: NotificationCloseEventParams): void => {
+    if (process.platform === 'win32' && details?.reason === 'timedOut') return
+    release()
+  }
+  notification.on('close', onClose)
+  notification.on('click', () => {
+    release()
+    revealMainWindow(target)
+  })
+  retainedNotifications.set(notification, release)
+  if (retainedNotifications.size > NOTIFICATION_RETENTION_LIMIT) {
+    const oldest = retainedNotifications.entries().next().value
+    if (oldest) {
+      oldest[1]()
+      oldest[0].close()
+    }
+  }
   notification.show()
   return true
 })
@@ -952,15 +1007,16 @@ ipcMain.handle('antumi:desktop-pet-action', (event, action: unknown) => {
   else deliver()
 })
 
-// Releases live in SU200287/Assay, but none have been published yet, so a packaged app does not
-// check GitHub: an explicit ANTUMI_UPDATE_API (a stand-in for trying an update) turns it on.
+// Releases live in SU200287/Assay. A packaged app checks GitHub by default; from source an explicit
+// ANTUMI_UPDATE_API (a stand-in serving the same shape) turns it on for trying an update.
 const updateApi = process.env.ANTUMI_UPDATE_API
-const updater = updateApi ? new AppUpdater({
+const updater = app.isPackaged || updateApi ? new AppUpdater({
   current: app.getVersion(),
   platform: process.platform,
   arch: process.arch,
   linuxPackage: process.env.APPIMAGE ? 'AppImage' : 'deb',
   api: updateApi ?? 'https://api.github.com',
+  mirrors: DEFAULT_MIRRORS,
   preferencesFile: join(app.getPath('userData'), 'update.json'),
   downloads: join(app.getPath('userData'), 'updates'),
   // Chromium's network stack, so the system proxy applies as in the browser.

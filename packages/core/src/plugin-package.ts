@@ -28,9 +28,9 @@ export async function readManifest(root: string, antumiVersion: string): Promise
   const raw: unknown = JSON.parse(await readFile(file, 'utf8'))
   const engines = z.object({ engines: z.object({ antumi: z.string() }) }).parse(raw).engines
   // Beta hosts share the contract with stable releases.
-  if (!validRange(engines.antumi) || !satisfies(antumiVersion, engines.antumi, { includePrerelease: true })) throw new Error('插件版本无效或不兼容当前 Antumi')
+  if (!validRange(engines.antumi) || !satisfies(antumiVersion, engines.antumi, { includePrerelease: true })) throw new Error('插件版本无效或不兼容当前 Assay')
   const manifest = PluginManifest.parse(raw)
-  if (!valid(manifest.version)) throw new Error('插件版本无效或不兼容当前 Antumi')
+  if (!valid(manifest.version)) throw new Error('插件版本无效或不兼容当前 Assay')
   if (new Set(manifest.contributes.sources.map((source) => source.id)).size !== manifest.contributes.sources.length) throw new Error('插件重复声明了来源')
   for (const source of manifest.contributes.sources) {
     if (new Set(source.settings.map((field) => field.key)).size !== source.settings.length) throw new Error('插件重复声明了设置字段')
@@ -194,7 +194,7 @@ async function prefixedReleaseFromSite(source: GitHubSource, prefix: string): Pr
 
 async function request(url: string, init: RequestInit = {}): Promise<Response> {
   try {
-    return await fetch(url, { ...init, headers: { 'User-Agent': 'Antumi', ...init.headers }, signal: AbortSignal.timeout(60_000) })
+    return await fetch(url, { ...init, headers: { 'User-Agent': 'Assay', ...init.headers }, signal: AbortSignal.timeout(60_000) })
   } catch (error) {
     throw networkFailure(url, error)
   }

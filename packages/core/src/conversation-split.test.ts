@@ -69,6 +69,11 @@ describe('split prompt', () => {
     expect(prompt).toContain('来源是用户已打开的会话')
     expect(prompt).toContain('doneMeans')
     expect(prompt).toContain('不要写分支名、PR 状态')
+    // 并列的类似开发任务（共用数据源、参考同一批页面）不是关联理由，必须能拆成多个会话。
+    expect(prompt).toContain('共享数据源')
+    expect(prompt).toContain('不等于有关联')
+    expect(prompt).toContain('不要根据文件名')
+    expect(prompt).toContain('默认选 1')
     expect(prompt).toContain('<\\/sourceText>')
     expect(prompt).toContain('<\\/projectBrief>')
     expect(prompt).toContain('已有工作/会话')
@@ -100,7 +105,8 @@ describe('parseSplitPlan', () => {
         { title: '构建检查', items: [3], destination: 'new', needsCodeChange: false, doneMeans: '列出命令与结果', project: 2 }
       ]
     })
-    const plan = parseSplitPlan(raw, { ...context, items: ['缓存为什么失效？', '帮我修复登录页样式', '顺便看看构建'] })
+    const projectContext = { ...context, originalText: `${context.originalText}\n/other 构建检查` }
+    const plan = parseSplitPlan(raw, { ...projectContext, items: ['缓存为什么失效？', '帮我修复登录页样式', '顺便看看构建'] })
     expect(plan.needsSplit).toBe(true)
     expect(plan.sharedBrief).toBe('背景 说明')
     expect(plan.sourceRevision).toBe('rev-1')
@@ -110,11 +116,11 @@ describe('parseSplitPlan', () => {
       title: '登录页修复',
       destination: 'new',
       needsCodeChange: true,
-      workspace: 'worktree',
+      workspace: 'shared',
       projectPath: '/repo'
     })
     expect(plan.groups[1]?.doneMeans).toContain('登录页修复')
-    // 第二个项目 worktree 不可用，即使 marked code change 也退回共享目录。
+    // 子会话一律沿用主会话/目标项目工作区，不新建 worktree。
     expect(plan.groups[2]).toMatchObject({ projectPath: '/other', workspace: 'shared', doneMeans: '列出命令与结果' })
   })
 
@@ -180,7 +186,6 @@ describe('parseSplitPlan', () => {
       }
     )
     expect(extraMain.groups.map((group) => group.destination)).toEqual(['main', 'new'])
-    // 来源 worktree 不可用时退回共享目录。
     expect(extraMain.groups[1]?.workspace).toBe('shared')
   })
 
@@ -225,6 +230,26 @@ describe('parseSplitPlan', () => {
     expect([...(plan.groups[0]?.title ?? '')].length).toBeLessThanOrEqual(40)
     // 越界项目下标回退到主项目，不触发整份计划回退。
     expect(plan.groups[0]?.projectPath).toBe('/repo')
+  })
+
+  it('does not switch to another registered project the user never mentioned', () => {
+    const items = ['页面一？', '页面二？']
+    const raw = JSON.stringify({
+      groups: [
+        { title: '页面一', items: [1], destination: 'new', needsCodeChange: true, project: 2 },
+        { title: '页面二', items: [2], destination: 'new', needsCodeChange: true, project: 2 }
+      ]
+    })
+    // 原文没有提到 /other 或 other，模型猜到的另一个已登记项目应回退到来源项目。
+    const plan = parseSplitPlan(raw, { ...context, originalText: '1. 页面一？\n2. 页面二？', items })
+    expect(plan.groups.map((group) => group.projectPath)).toEqual(['/repo', '/repo'])
+    // 原文明确点名项目时才采用模型选择。
+    const mentioned = parseSplitPlan(raw, {
+      ...context,
+      originalText: '1. 页面一？\n2. 页面二？都改 /other 项目',
+      items
+    })
+    expect(mentioned.groups.map((group) => group.projectPath)).toEqual(['/other', '/other'])
   })
 })
 

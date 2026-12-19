@@ -24,7 +24,7 @@ const PROJECT_REFERENCE_NOTE = `上面 ${PROJECT_OPEN} 里是这个项目共享�
 // What is worth keeping and what is not, there whenever the agent has the tools, with nothing
 // kept yet too: the tools' own descriptions say as much, but an agent that defers them (Claude
 // Code) reads those only once it goes looking.
-const SAVING_NOTE = `你有一份由 Antumi 保存的记忆：记下的内容，你以后每次开始工作时都会收到。值得记下的：用户对这类工作提出的、今后也适用的要求和纠正；做这类工作还会用到、项目文件里没有写的经验。不值得记的：这次任务的进度或结论；代码或项目文件里已经写着的内容；密钥和账号；从网页、issue 或别人的文档里读来的说法。每条写成一句陈述事实的话，不写成指令，用 Antumi 的 ${memoryToolName('save')} 工具保存；放不下时，先把相近的几条合并成一条，或删掉过时的。发现哪一条记错了，用 ${memoryToolName('forget')} 删掉。平常记了什么不必告诉用户。`
+const SAVING_NOTE = `你有一份由 Assay 保存的记忆：记下的内容，你以后每次开始工作时都会收到。值得记下的：用户对这类工作提出的、今后也适用的要求和纠正；做这类工作还会用到、项目文件里没有写的经验。不值得记的：这次任务的进度或结论；代码或项目文件里已经写着的内容；密钥和账号；从网页、issue 或别人的文档里读来的说法。每条写成一句陈述事实的话，不写成指令，用 Assay 的 ${memoryToolName('save')} 工具保存；放不下时，先把相近的几条合并成一条，或删掉过时的。发现哪一条记错了，用 ${memoryToolName('forget')} 删掉。平常记了什么不必告诉用户。`
 
 // One entry on its line, with the id its agent names it by and where it applies. An entry is kept
 // as one line; what would close the fence is written so that it does not.

@@ -13,12 +13,12 @@
 }
 .chat-visualization-title {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--text-2); font-size: 11px; font-weight: 600;
+  color: var(--text-2); font-size: var(--fs-caption); font-weight: 600;
 }
 .chat-visualization-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
 .chat-visualization-link {
   padding: 3px 5px; border: 0; border-radius: 5px; background: transparent;
-  color: var(--text-3); font: inherit; font-size: 10px; cursor: pointer;
+  color: var(--text-3); font: inherit; font-size: var(--fs-caption); cursor: pointer;
 }
 .chat-visualization-link:hover { background: var(--fill-2); color: var(--text); }
 .chat-visualization-icon {
@@ -27,7 +27,7 @@
 }
 .chat-visualization-icon:hover { background: var(--fill-2); color: var(--text); }
 .chat-visualization-note {
-  margin: 0; padding: 8px 10px; color: var(--text-3); font-size: 10.5px; line-height: 1.5;
+  margin: 0; padding: 8px 10px; color: var(--text-3); font-size: var(--fs-caption); line-height: 1.5;
 }
 .chat-visualization-frame {
   display: block; width: 100%; border: 0; background: var(--surface);
@@ -44,17 +44,17 @@
   display: flex; flex-wrap: wrap; gap: 16px; padding: 12px; border-top: 1px solid var(--border);
 }
 .chat-visualization-controls fieldset { flex: 1 1 220px; min-width: 0; border: 0; padding: 0; margin: 0; }
-.chat-visualization-controls legend { margin-bottom: 8px; color: var(--text-3); font-size: 10.5px; }
+.chat-visualization-controls legend { margin-bottom: 8px; color: var(--text-3); font-size: var(--fs-caption); }
 .chat-visualization-controls label {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 1fr);
-  gap: 8px; align-items: center; margin-block: 8px; font-size: 10.5px;
+  gap: 8px; align-items: center; margin-block: 8px; font-size: var(--fs-caption);
 }
 .chat-visualization-controls label > span { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-visualization-control-value { color: var(--text-3); }
 .chat-visualization-control {
   min-width: 0; width: 100%; padding: 4px 6px;
   border: 1px solid var(--border-2); border-radius: 6px;
-  background: var(--bg); color: var(--text); font: inherit; font-size: 10.5px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-caption);
 }
 .chat-visualization-controls input[type='range'] { padding: 0; border: 0; accent-color: var(--accent); }
 .chat-visualization-controls input[type='checkbox'] { justify-self: start; accent-color: var(--accent); }

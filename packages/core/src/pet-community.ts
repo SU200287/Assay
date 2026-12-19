@@ -57,7 +57,7 @@ export class PetCommunity {
     const wait = () => { clearTimeout(timer); timer = setTimeout(() => stalled.abort(new Error('Petdex stopped sending data')), this.stallMs) }
     try {
       wait()
-      const response = await this.fetcher(url, { signal: live, redirect: 'error', headers: { 'User-Agent': 'Antumi' } })
+      const response = await this.fetcher(url, { signal: live, redirect: 'error', headers: { 'User-Agent': 'Assay' } })
       if (!response.ok || !response.body) throw new Error(`Petdex HTTP ${response.status}`)
       const total = Number(response.headers.get('content-length')) || 0
       if (total > limit) { await response.body.cancel(); throw new Rejection('pet-too-large') }

@@ -180,7 +180,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const registry = new TabRegistry(() => server?.emit({ event: 'tabs', tabs: registry.list() }))
   // OS-level control of other applications. The provider starts its sidecar only on first use.
   const computer = createComputerProvider()
-  const downloads = new BrowserDownloads(path.join(app.getPath('downloads'), 'Antumi'), (downloads) => server?.emit({ event: 'downloads', downloads }), remote?.mirror ?? null)
+  const downloads = new BrowserDownloads(path.join(app.getPath('downloads'), 'Assay'), (downloads) => server?.emit({ event: 'downloads', downloads }), remote?.mirror ?? null)
   const tabOf = (webContentsId: number) => registry.all().find((tab) => views.get(tab.id)?.webContents.id === webContentsId) ?? null
   // ---- 调试用网络 mock
   // 规则只保存在宿主内存、按标签页隔离；命中时由 Playwright 的 route.fulfill 直接返回响应，
@@ -427,13 +427,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // user has; with it closed, or still loading, there is nothing yet for it to drive.
   const appWindow = (): BrowserWindow => {
     const win = mainWindow()
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) throw new HostError('app-window-closed', 'Antumi 主窗口已关闭，请先打开应用窗口')
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) throw new HostError('app-window-closed', 'Assay 主窗口已关闭，请先打开应用窗口')
     return win
   }
   const appContents = (): { win: BrowserWindow; contents: WebContents } => {
     const win = appWindow()
     // 加载中直接返回可读错误，避免 executeJavaScript 长时间无响应或作用在旧页面上。
-    if (win.webContents.isLoadingMainFrame()) throw new HostError('app-window-loading', 'Antumi 主窗口正在加载，请稍后再试')
+    if (win.webContents.isLoadingMainFrame()) throw new HostError('app-window-loading', 'Assay 主窗口正在加载，请稍后再试')
     return { win, contents: win.webContents }
   }
   // A click or a key reaches the page only while its window has focus, as a real one would.
@@ -468,18 +468,18 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       try {
         return AppSnapshot.parse(await contents.executeJavaScript(APP_SNAPSHOT_SCRIPT, true))
       } catch (error) {
-        throw new HostError('app-unavailable', `无法读取 Antumi 窗口：${error instanceof Error ? error.message : String(error)}`)
+        throw new HostError('app-unavailable', `无法读取 Assay 窗口：${error instanceof Error ? error.message : String(error)}`)
       }
     },
     'app.screenshot': async () => {
       const { contents } = appContents()
       try {
         const image = await contents.capturePage()
-        if (image.isEmpty()) throw new HostError('app-unavailable', '无法截取 Antumi 窗口')
+        if (image.isEmpty()) throw new HostError('app-unavailable', '无法截取 Assay 窗口')
         return { jpeg: image.toJPEG(80).toString('base64') }
       } catch (error) {
         if (error instanceof HostError) throw error
-        throw new HostError('app-unavailable', `无法截取 Antumi 窗口：${error instanceof Error ? error.message : String(error)}`)
+        throw new HostError('app-unavailable', `无法截取 Assay 窗口：${error instanceof Error ? error.message : String(error)}`)
       }
     },
     'app.click': ({ x, y, button }) => {

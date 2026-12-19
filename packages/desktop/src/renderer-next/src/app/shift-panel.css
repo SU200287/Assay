@@ -5,7 +5,7 @@
   color: var(--text-2);
   padding: 1px 7px;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -52,7 +52,7 @@
   flex-wrap: wrap;
   gap: 12px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .shift-controls label {
@@ -81,7 +81,7 @@
   background: var(--bg);
   color: var(--text-1);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.55;
   white-space: pre-wrap;
 }
@@ -98,5 +98,5 @@
 
 .shift-recommend {
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }

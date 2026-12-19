@@ -6,6 +6,7 @@ describe('isMissingWorkspaceError', () => {
     expect(isMissingWorkspaceError('missing-repo')).toBe(true)
     expect(isMissingWorkspaceError('invalid-workspace: project must be an existing directory')).toBe(true)
     expect(isMissingWorkspaceError('项目不存在：E:\\repo\\app')).toBe(true)
+    expect(isMissingWorkspaceError('工作目录不存在：E:\\repo\\app')).toBe(true)
     expect(isMissingWorkspaceError('工作区不存在，请重新选择文件夹')).toBe(true)
     expect(isMissingWorkspaceError('这个目录不是 Git 工作区。')).toBe(true)
     expect(isMissingWorkspaceError("fatal: not a git repository (or any of the parent directories)")).toBe(true)

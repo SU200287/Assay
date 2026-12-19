@@ -164,7 +164,7 @@ describe('TerminalService', () => {
     service = new TerminalService(database, daemon, () => {}, Date.now, prompt)
     await service.open(root)
     await service.open(root, true)
-    expect(daemon.spawns[0]?.env).toMatchObject({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Antumi' })
+    expect(daemon.spawns[0]?.env).toMatchObject({ COLORTERM: 'truecolor', TERM_PROGRAM: 'Assay' })
     expect(daemon.spawns[0]?.env).not.toHaveProperty('ZDOTDIR')
     expect(daemon.spawns[1]?.env).toMatchObject({ COLORTERM: 'truecolor', ZDOTDIR: '/antumi/shell/zsh' })
   })

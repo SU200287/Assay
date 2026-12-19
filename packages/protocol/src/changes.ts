@@ -41,7 +41,12 @@ export const FolderChanges = z.object({
 })
 export type FolderChanges = z.infer<typeof FolderChanges>
 
-export const FileDiff = z.object({ diff: z.string(), truncated: z.boolean() })
+export const FileDiff = z.object({
+  diff: z.string(),
+  truncated: z.boolean(),
+  // diff 为空时说明原因：identical 表示本地与服务器内容一致（如仅签出未修改），binary 表示二进制文件。
+  emptyReason: z.enum(['identical', 'binary']).optional()
+})
 export type FileDiff = z.infer<typeof FileDiff>
 
 // 本轮开始到结束时工作区实际变化的文件（对比 Git 工作区改动或 TFVC 挂起更改）。

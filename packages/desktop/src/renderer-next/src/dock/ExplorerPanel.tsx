@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { ChangedFile, DirectoryEntry, DirectoryListing, ProjectContentSearchResult, ProjectFileMatch } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
@@ -107,6 +108,22 @@ const EMPTY_EXPLORER_NAV: ExplorerNav = { root: '', expanded: {}, listings: {} }
 const EMPTY_EXPANDED: Record<string, boolean> = {}
 const EMPTY_LISTINGS: Record<string, Listing> = {}
 const useExplorerNav = create<Record<string, ExplorerNav>>()(() => ({}))
+
+// 会话被删除后释放它缓存过的目录树和滚动位置；目录列表也会随长会话积累。
+export function pruneExplorerNav(conversationIds: ReadonlySet<string>): void {
+  useExplorerNav.setState((all) => {
+    let changed = false
+    const next: Record<string, ExplorerNav> = {}
+    for (const [id, state] of Object.entries(all)) {
+      if (conversationIds.has(id)) next[id] = state
+      else changed = true
+    }
+    return changed ? next : all
+  })
+  for (const id of treeScroll.keys()) {
+    if (!conversationIds.has(id)) treeScroll.delete(id)
+  }
+}
 
 // 只替换目标会话，未变化的会话保持原引用，其他订阅者不会跟着重渲染。
 function updateExplorerNav(id: string, change: (state: ExplorerNav) => ExplorerNav): void {
@@ -908,7 +925,8 @@ export function ExplorerPanel({
             const relative = relativePathOf(root, menu.path)
             const reveal = window.antumi?.revealFile
             const open = menu.kind === 'file' ? window.antumi?.openFile : undefined
-            return (
+            // 右栏 .dock 的 backdrop-filter 会成为 fixed 定位的包含块并裁剪溢出，菜单挂到 body 才能按视口坐标显示。
+            return createPortal(
               <div
                 className="explorer-context-menu"
                 role="menu"
@@ -1037,7 +1055,8 @@ export function ExplorerPanel({
                     用系统默认应用打开
                   </button>
                 ) : null}
-              </div>
+              </div>,
+              document.body
             )
           })()
         : null}

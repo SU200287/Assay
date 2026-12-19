@@ -18,9 +18,9 @@ export const codearts: AgentDescriptor = {
       bypass: { label: 'Allow everything', description: 'No approval prompts; commands still run as CodeArts’s run mode says' }
     },
     environment: {
-      role: 'Runs its local server (`codearts serve`) through Antumi’s bridge in chat. Other Agents can be used without it.',
+      role: 'Runs its local server (`codearts serve`) through Assay’s bridge in chat. Other Agents can be used without it.',
       install: INSTALL,
-      signIn: 'Create an access key (AK/SK) in Huawei Cloud and set CODEARTS_CLI_AK and CODEARTS_CLI_SK where Antumi sees them (on macOS with launchctl setenv), then restart Antumi'
+      signIn: 'Create an access key (AK/SK) in Huawei Cloud and set CODEARTS_CLI_AK and CODEARTS_CLI_SK where Assay sees them (on macOS with launchctl setenv), then restart Assay'
     },
     usageWhere: 'Check your plan in the CodeArts console on Huawei Cloud'
   } },
@@ -42,9 +42,9 @@ export const codearts: AgentDescriptor = {
   readOnlyMode: 'readOnly',
   capabilities: { unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: [], accounts: false, managedSteer: true },
   environment: {
-    role: '聊天界面经 Antumi 的桥运行它的本地服务（`codearts serve`）；没装也可以使用其他 Agent。',
+    role: '聊天界面经 Assay 的桥运行它的本地服务（`codearts serve`）；没装也可以使用其他 Agent。',
     install: INSTALL,
-    signIn: '在华为云创建访问密钥（AK/SK），把 CODEARTS_CLI_AK 和 CODEARTS_CLI_SK 设为 Antumi 能读到的环境变量（macOS 用 launchctl setenv），然后重启 Antumi'
+    signIn: '在华为云创建访问密钥（AK/SK），把 CODEARTS_CLI_AK 和 CODEARTS_CLI_SK 设为 Assay 能读到的环境变量（macOS 用 launchctl setenv），然后重启 Assay'
   },
   usageWhere: '在华为云码道控制台查看套餐用量'
 }

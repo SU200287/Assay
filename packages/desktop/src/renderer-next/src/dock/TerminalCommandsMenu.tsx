@@ -9,6 +9,7 @@ import {
   terminalProject
 } from './terminal-commands'
 import { terminalSelection, typeIntoTerminal } from './terminal-registry'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 type Draft = {
   id?: string
@@ -251,7 +252,7 @@ export function TerminalCommandsMenu({
         >
           <label>
             <span>命令</span>
-            <textarea
+            <AutoGrowTextarea
               value={draft.command}
               onChange={(event) => setDraft({ ...draft, command: event.target.value })}
               rows={3}

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Squad } from '@antumi/protocol'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -135,21 +135,23 @@ describe('a chat invoking a team', () => {
     expect(repos.find((entry) => entry.path === reference)).toMatchObject({ reference: true, worktreePath: null, branch: null })
   })
   it('does not silently change a queued call to a newer source commit', async () => {
-    chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockReturnValue(false)
     const call = await dispatch()
     expect(store.get(call.id).state).toBe('queued')
     writeFileSync(path.join(repo, 'later.txt'), 'later'); commit(repo)
-    chats.setCapacity({ maxConcurrentAgents: 20 }, () => calls.tick())
+    capacity.mockRestore()
+    squads.tick(); calls.tick()
     await waitFor(() => store.get(call.id).state === 'failed')
     expect(store.get(call.id).error).toContain('提交已改变')
     expect(tasks.list()).toHaveLength(1)
     expect(taskService.get(call.taskId).repos[0]?.worktreePath).toBeNull()
   })
   it('downgrades queued permissions when the parent becomes more restrictive', async () => {
-    chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockReturnValue(false)
     const call = await dispatch()
     await chats.setOption(parentId, 'permissionMode', 'ask')
-    chats.setCapacity({ maxConcurrentAgents: 20 }, () => calls.tick())
+    capacity.mockRestore()
+    squads.tick(); calls.tick()
     await waitFor(() => store.get(call.id).state === 'running')
     expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('ask')
     expect(store.get(call.id).permissionMode).toBe('ask')
@@ -230,21 +232,23 @@ describe('a chat invoking a team', () => {
   })
   it('inherits a newly selected bypass mode when a queued team starts', async () => {
     const parent = await chats.create('claude', [repo], true, { permissionMode: 'ask' })
-    chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockReturnValue(false)
     const call = await calls.dispatch(parent.id, squad.id, 'Implement feature', 'queued-bypass')
     expect(store.get(call.id).state).toBe('queued')
     await chats.setOption(parent.id, 'permissionMode', 'bypass')
-    chats.setCapacity({ maxConcurrentAgents: 20 }, () => calls.tick())
+    capacity.mockRestore()
+    squads.tick(); calls.tick()
     await waitFor(() => store.get(call.id).state === 'running')
     expect(store.get(call.id)).toMatchObject({ permissionMode: 'bypass', allowBypass: true })
     expect(squads.runs(call.taskId)[0]).toMatchObject({ permissionMode: 'bypass', allowBypass: true })
   })
   it('does not keep bypass permission after the parent allowance is revoked', async () => {
     const parent = await chats.create('claude', [repo], true, { permissionMode: 'bypass' })
-    chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
+    const capacity = vi.spyOn(chats, 'capacityAvailable').mockReturnValue(false)
     const call = await calls.dispatch(parent.id, squad.id, 'Implement feature', 'revoke-bypass')
     conversationStore.setChatOptions(parent.id, { allowBypass: false })
-    chats.setCapacity({ maxConcurrentAgents: 20 }, () => calls.tick())
+    capacity.mockRestore()
+    squads.tick(); calls.tick()
     await waitFor(() => store.get(call.id).state === 'running')
     expect(store.get(call.id)).toMatchObject({ permissionMode: 'acceptEdits', allowBypass: false })
     expect(squads.runs(call.taskId)[0]).toMatchObject({ permissionMode: 'acceptEdits', allowBypass: false })

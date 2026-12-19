@@ -110,6 +110,7 @@ describe('TfsService', () => {
   let runner: (file: string, args: readonly string[], timeout: number) => Promise<{ stdout: Buffer; stderr: Buffer; code: number }>
   let xml: string
   let previewConflict: string | null
+  let diffOutput: string | null
 
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-tfs-'))
@@ -119,6 +120,7 @@ describe('TfsService', () => {
     settings = new TfsSettingsStore(path.join(root, 'antumi.db'))
     calls = []
     previewConflict = null
+    diffOutput = null
     xml = [
       '<Status>',
       '  <PendingSet computer="PC" name="WS" owner="DOMAIN\\user">',
@@ -175,19 +177,16 @@ describe('TfsService', () => {
         return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), code: 0 }
       }
       if (command === 'diff') {
-        return {
-          stdout: Buffer.from([
-            '编辑: E:\\代码\\project\\src\\New.cs',
-            '===================================================================',
-            '--- 服务器: $/Project/src/New.cs;C1',
-            '+++ 本地: E:\\代码\\project\\src\\New.cs',
-            '@@ -1 +1 @@',
-            '-old',
-            '+new'
-          ].join('\r\n')),
-          stderr: Buffer.alloc(0),
-          code: 0
-        }
+        const output = diffOutput ?? [
+          '编辑: E:\\代码\\project\\src\\New.cs',
+          '===================================================================',
+          '--- 服务器: $/Project/src/New.cs;C1',
+          '+++ 本地: E:\\代码\\project\\src\\New.cs',
+          '@@ -1 +1 @@',
+          '-old',
+          '+new'
+        ].join('\r\n')
+        return { stdout: Buffer.from(output), stderr: Buffer.alloc(0), code: 0 }
       }
       if (command === 'add' || command === 'checkin') {
         return { stdout: Buffer.from('已签入变更集 12345'), stderr: Buffer.alloc(0), code: 0 }
@@ -351,6 +350,18 @@ describe('TfsService', () => {
     expect(result.diff).toContain('@@ -1 +1 @@')
     const diff = calls.find((call) => call.args[1] === 'diff')
     expect(diff?.args).toEqual(['vc', 'diff', path.join(project, 'src', 'New.cs'), '/format:Unified', '/noprompt'])
+  })
+
+  it('explains an empty diff when local content matches the server', async () => {
+    diffOutput = '编辑: E:\\代码\\project\\src\\New.cs\r\n'
+    const result = await service().diff(project, 'src/New.cs')
+    expect(result).toEqual({ diff: '', truncated: false, emptyReason: 'identical' })
+  })
+
+  it('marks a binary file whose diff tf cannot show as text', async () => {
+    diffOutput = '编辑: E:\\代码\\project\\src\\New.cs\r\n文件: New.cs 是二进制文件。\r\n'
+    const result = await service().diff(project, 'src/New.cs')
+    expect(result).toEqual({ diff: '', truncated: false, emptyReason: 'binary' })
   })
 
   it('diffs a folder recursively', async () => {

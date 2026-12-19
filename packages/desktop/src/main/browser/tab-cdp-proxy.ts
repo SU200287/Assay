@@ -65,7 +65,7 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
         send({ id, result: {} })
         return
       default:
-        send({ id, error: { code: -32601, message: `${method} is not available on a Antumi tab` } })
+        send({ id, error: { code: -32601, message: `${method} is not available on an Assay tab` } })
     }
   }
 

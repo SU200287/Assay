@@ -61,7 +61,7 @@ export const omp: AgentAdapter = {
       }
     },
     ready: async (stage) => {
-      if (!await mcpReadyWithin(ompReadyFile(stage), EXTENSION_WAIT_MS)) throw new Rejection('omp-extension-unavailable', 'omp 未能加载 Antumi 的扩展，请检查 omp 版本（需要 18.12.6 以上）后重试')
+      if (!await mcpReadyWithin(ompReadyFile(stage), EXTENSION_WAIT_MS)) throw new Rejection('omp-extension-unavailable', 'omp 未能加载 Assay 的扩展，请检查 omp 版本（需要 18.12.6 以上）后重试')
     }
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

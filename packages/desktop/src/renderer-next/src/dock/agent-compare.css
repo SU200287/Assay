@@ -15,7 +15,7 @@
   color: var(--text-3);
   padding: 4px 12px;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 .agent-view-tab:hover { background: var(--fill); color: var(--text); }
@@ -33,10 +33,10 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   line-height: 1.55;
 }
-.agent-compare-count { margin-left: auto; flex: none; color: var(--text-3); font-size: 10px; }
+.agent-compare-count { margin-left: auto; flex: none; color: var(--text-3); font-size: var(--fs-caption); }
 .agent-compare-grid {
   display: grid;
   grid-auto-flow: column;
@@ -56,9 +56,9 @@
   background: var(--bg);
   padding: 9px 10px;
 }
-.agent-compare-col-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; }
+.agent-compare-col-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-small); }
 .agent-compare-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-compare-agent { flex: none; color: var(--text-3); font-size: 10.5px; }
+.agent-compare-agent { flex: none; color: var(--text-3); font-size: var(--fs-caption); }
 .agent-compare-model {
   margin-left: auto;
   min-width: 0;
@@ -68,10 +68,10 @@
   white-space: nowrap;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
-.agent-compare-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text-3); font-size: 10.5px; }
-.agent-compare-permission { color: var(--text-3); font-size: 9.5px; }
+.agent-compare-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text-3); font-size: var(--fs-caption); }
+.agent-compare-permission { color: var(--text-3); font-size: var(--fs-caption); }
 .agent-compare-duration { margin-left: auto; font-variant-numeric: tabular-nums; }
 .agent-compare-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .agent-compare-result {
@@ -81,11 +81,11 @@
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 6px 8px;
 }
 .agent-compare-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: auto; }
-.agent-compare-adopted { color: var(--ok); font-size: 10px; white-space: nowrap; }
+.agent-compare-adopted { color: var(--ok); font-size: var(--fs-caption); white-space: nowrap; }

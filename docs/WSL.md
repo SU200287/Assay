@@ -29,7 +29,7 @@ Windows                                   WSL 发行版
 
 ### Linux 后端包
 
-发版时多一个任务（`release.yml` 的 `linux-backend`）：在 Linux 上按 Linux 打出 `out/backend`（`bundle-backend.mjs --platform linux --linux-backend`，多出转发程序和 `backend-control` 两个入口，别的安装包里都没有），再由 `pack-linux-backend.mjs` 打成 `backend-linux-x64.tar.gz`，旁边一个写着 sha256 和版本的 json。各平台的打包任务都取来放进安装包的 `resources/linux-backend/`（远程服务器也用它，另有 arm64 的一份，见 [REMOTE.md](REMOTE.md)）。本机 `pnpm dist:win` 打的包里没有它，「运行位置」就不给选发行版。
+发版时多一个任务：在 Linux 上按 Linux 打出 `out/backend`（`bundle-backend.mjs --platform linux --linux-backend`，多出转发程序和 `backend-control` 两个入口，别的安装包里都没有），再由 `pack-linux-backend.mjs` 打成 `backend-linux-x64.tar.gz`，旁边一个写着 sha256 和版本的 json。目前 `release.yml` 只构建桌面安装包，暂未包含这个任务；需要时按本节的命令编好后放进 `packages/desktop/build/linux-backend/`，各平台的打包任务会带进安装包的 `resources/linux-backend/`（远程服务器也用它，另有 arm64 的一份，见 [REMOTE.md](REMOTE.md)）。本机 `pnpm dist:win` 打的包里没有它，「运行位置」就不给选发行版。
 
 - 里面是全部 `.mjs`、`plugins` 和 Linux 上编译的 node-pty，解开就是发行版里的一份后端。
 - WSL 和 SSH 用的后端在 `ubuntu:20.04` 容器里编，x64 和 arm64 都用这套环境；gcc/g++ 10 来自发行版的软件源，支持 Node 24 的原生模块构建；Python 装 3.9，node-gyp 带的 gyp 要 3.9 以上，镜像默认的是 3.8。node-pty 按新系统库编出来的，旧发行版加载不了，所以后端包的兼容基线是 Ubuntu 20.04。

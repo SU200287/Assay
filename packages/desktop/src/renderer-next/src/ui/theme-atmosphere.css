@@ -17,21 +17,37 @@ html body ::selection {
   color: var(--text);
 }
 
-body .frame,
-body .sidebar,
-body .status-bar {
+body .frame {
   background: var(--bg);
 }
 
+/* 侧栏直接落在画布上，不画竖线；顶部带一点取自强调色的暖光。 */
+body .sidebar {
+  border-right-color: transparent;
+  background:
+    radial-gradient(70% 42% at 18% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%),
+    var(--bg);
+}
+
 body .main,
-body .thread-head,
 body .chapter-bar {
   background: var(--surface);
 }
 
-body .dock,
+/* 会话头是浮在内容上的半透明条，滚动时内容从下方经过。 */
+body .thread-head {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+/* 右栏检视器用一层玻璃材质，和主表面分开而不靠粗边线。 */
+body .dock {
+  border-left-color: var(--border);
+  background: var(--surface-glass);
+  backdrop-filter: blur(22px) saturate(1.2);
+}
 body .dock-tabs {
-  background: color-mix(in srgb, var(--bg) 56%, var(--surface));
+  background: transparent;
 }
 
 /* 聊天记录和工具列表只用分隔线，保留各自的运行、警告和失败边线。 */
@@ -229,10 +245,10 @@ body .dock-tab[aria-selected='true'] {
 }
 
 body :is(.chat-menu, .head-menu, .select-menu, .composer-picker, .composer-menu, .project-menu) {
-  background: color-mix(in srgb, var(--surface-raised) 96%, transparent);
+  background: var(--surface-glass);
   border-color: var(--border-2);
-  box-shadow: var(--shadow-float);
-  backdrop-filter: blur(18px) saturate(1.08);
+  box-shadow: var(--shadow-float), var(--inner-hi);
+  backdrop-filter: blur(24px) saturate(1.35);
 }
 
 body :is(.chat-menu, .head-menu, .select-menu, .composer-picker, .composer-menu) button:hover,
@@ -261,6 +277,12 @@ body .draft-composer {
 body .draft-composer:focus-within {
   border-color: var(--border-strong);
   box-shadow: var(--shadow);
+}
+
+body .msg-user {
+  border-radius: 16px 16px 4px 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--user-bubble) 88%, #fff), var(--user-bubble));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%);
 }
 
 body .project-choice {
@@ -502,5 +524,521 @@ body :is(.thread-scroll, .dock-body, .sr-content, .side-scroll)::-webkit-scrollb
   body .composer {
     transition: none;
     transform: none;
+  }
+}
+
+/* ---------- 右栏：分段页签、路径栏与内容节奏 ---------- */
+body .dock .dock-tabs {
+  margin: 10px 10px 0;
+  padding: 3px;
+  min-height: 0;
+  gap: 2px;
+  align-items: center;
+  border-bottom: 0;
+  border-radius: 11px;
+  background: var(--fill);
+}
+
+body .dock .dock-tabs > .dock-tab {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  gap: 5px;
+}
+
+body .dock .dock-tabs > .dock-tab:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+body .dock .dock-tabs > .dock-tab[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+}
+
+body .dock .dock-tab-sep {
+  display: none;
+}
+
+body .dock-polished > .dock-head {
+  padding: 10px 12px 8px;
+  gap: 8px;
+  border-bottom-color: var(--border);
+}
+
+body .dock-polished .dock-path,
+body .dock-polished .dock-follow {
+  font-size: var(--fs-caption);
+}
+
+body .dock-polished > .dock-body {
+  padding: 12px 12px 16px;
+}
+
+/* 右栏内容块共用卡片材质，不再层层叠边框。 */
+body .dock-polished .dock-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  box-shadow: var(--inner-hi);
+  padding: 10px 12px;
+}
+
+body .dock-polished .dock-section > summary {
+  font-size: var(--fs-caption);
+}
+
+body .dock-polished .real-stat-row {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--inner-hi);
+}
+
+/* ---------- 空态：一处柔和光谱光场 + 抬起卡片 ---------- */
+body .thread-empty {
+  border-radius: 24px;
+  background: radial-gradient(65% 55% at 50% 30%, color-mix(in srgb, var(--energy-3) 7%, transparent), transparent 72%);
+}
+
+body .thread-empty-prompt {
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--surface-raised), color-mix(in srgb, var(--surface) 94%, var(--bg)));
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+  transition:
+    border-color var(--motion-base) ease,
+    box-shadow var(--motion-base) ease,
+    background-color var(--motion-base) ease;
+}
+
+body .thread-empty-prompt:hover {
+  box-shadow: var(--shadow), var(--inner-hi);
+}
+
+/* ---------- 页头激活态（专注模式等开关） ---------- */
+body .icon-btn.is-active {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* ---------- 会话流与设置页的深度打磨 ---------- */
+body .column .assistant-head {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  gap: 7px;
+}
+
+body .column .real-tool {
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, var(--surface-raised), var(--surface));
+  box-shadow: var(--inner-hi);
+  transition:
+    border-color var(--motion-micro) ease,
+    background-color var(--motion-micro) ease;
+}
+
+body .column .real-tool:hover {
+  border-color: var(--border-2);
+}
+
+body .column .step-card {
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  box-shadow: var(--inner-hi);
+}
+
+body .column .step-head {
+  padding: 9px 11px;
+}
+
+body .column .step-timeline-head {
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+body .column .activity-group-head {
+  border-radius: 8px;
+  padding: 4px 6px;
+}
+
+body .settings-redesign .sr-card {
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  box-shadow: var(--inner-hi);
+}
+
+body .settings-redesign .sr-card-head {
+  padding: 14px 16px 10px;
+}
+
+body .settings-redesign .sr-card-head h3 {
+  font-size: var(--fs-body);
+}
+
+body .settings-redesign .sr-card-body {
+  padding: 0 16px 14px;
+}
+
+body .settings-redesign .sr-row {
+  padding: 9px 0;
+}
+
+/* ---------- 对照原型：会话头与右栏密度收敛 ---------- */
+body .thread-head-title h1 {
+  font-size: var(--fs-body);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+body .column .assistant-head {
+  gap: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-body-sm);
+}
+
+body .column .assistant-head .message-action {
+  font-size: var(--fs-small);
+}
+
+body .dock-polished .tfs-panel-body,
+body .dock-polished .tfs-panel-body :is(.tfs-summary, .tfs-badge, .tfs-error, .tfs-file-kind, .tfs-conflict-row, .tfs-tag),
+body .dock-polished .tfs-panel-body textarea {
+  font-size: var(--fs-small);
+}
+
+body .dock-polished .tfs-change-tree {
+  padding: 6px 8px;
+  border-color: var(--border);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
+  box-shadow: var(--inner-hi);
+}
+
+body .dock-polished .changed-file {
+  min-height: 28px;
+}
+
+body .dock-polished .changed-file-main {
+  padding: 5px 7px;
+  font-size: var(--fs-small);
+}
+
+body .dock-polished .changed-file-counts {
+  font-size: var(--fs-small);
+}
+
+body .dock .btn.small {
+  padding: 4px 9px;
+  font-size: var(--fs-small);
+}
+
+/* ---------- 会话阅读列：收窄行宽，拉开回合与页脚的层级 ---------- */
+body .main .column {
+  max-width: 720px;
+  gap: 30px;
+}
+
+body .main .thread-scroll {
+  padding: 34px 32px 24px;
+}
+
+body .column .real-turn {
+  width: 100%;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+body .column .real-turn .turn-meta {
+  color: var(--text-3);
+  letter-spacing: 0.01em;
+}
+
+body .column .message-action-bar .message-action {
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: var(--fs-caption);
+}
+
+body .column .message-action-bar .message-action:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+/* 工具行保持紧凑：比正文小一档，活动时间线里的运行命令不抢正文层级。 */
+body .column .activity-content .real-tool {
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: var(--fs-small);
+}
+
+body .column .activity-content .real-tool .tool-name,
+body .column .activity-content .real-tool .tool-summary {
+  font-size: var(--fs-small);
+}
+
+body .column .activity-content .real-tool .tool-meta,
+body .column .activity-content .tool-duration,
+body .column .activity-content .tool-running {
+  font-size: var(--fs-caption);
+}
+
+body .column .activity-group-head,
+body .column .real-reasoning,
+body .column .real-reasoning summary,
+body .column .real-reasoning > div {
+  font-size: var(--fs-caption);
+}
+
+/* ---------- 真实会话密度收敛：活动时间线、TFS 检视器、底栏 ---------- */
+body .column .activity-timeline {
+  gap: 8px;
+  margin-top: 8px;
+}
+
+body .column .activity-earlier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 0 0 2px 2px;
+  padding: 3px 9px 3px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+
+body .column .activity-earlier:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+body .column .activity-earlier svg {
+  transform: rotate(-90deg);
+}
+
+body .column .activity-earlier .mono {
+  color: var(--text-3);
+}
+
+/* TFS：提示条、选中汇总和底部粘性签入条 */
+body .dock-polished .tfs-callout {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+body .dock-polished .tfs-change-tree .changed-tree-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+  padding: 6px 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+body .dock-polished .tfs-change-tree .changed-tree-summary span {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-2);
+}
+
+body .dock-polished .tfs-file-kind {
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--fill);
+  color: var(--text-3);
+}
+
+body .dock-polished .tfs-commit-bar {
+  position: sticky;
+  bottom: -16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px -12px -16px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 -10px 24px rgb(0 0 0 / 5%);
+}
+
+body .dock-polished .tfs-commit-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+body .dock-polished .tfs-comment-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+}
+
+body .dock-polished .tfs-comment-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+body .dock-polished .tfs-commit-btn {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
+
+body .dock-polished .tfs-commit-hint {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+/* 底栏：刷新按钮悬停才出现，减少常驻噪声。 */
+body .status-deepseek-refresh {
+  opacity: 0;
+  transition: opacity var(--motion-micro) ease, background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+
+body .status-deepseek:hover .status-deepseek-refresh,
+body .status-deepseek-refresh:focus-visible,
+body .status-deepseek-refresh.is-loading {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  body .status-deepseek-refresh { opacity: 1; }
+}
+
+/* 运行流光再收一点，避免输入框边缘像粗外框。 */
+body .main .composer.is-running::before {
+  opacity: 0.8;
+}
+
+/* ---------- 会话头精简：单行 项目 / 标题，Agent 名称保持中性，只让状态胶囊带色 ---------- */
+body .thread-head {
+  min-height: 50px;
+  padding: 8px 18px;
+  gap: 10px;
+}
+
+body .thread-head-title {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+body .thread-head-project {
+  flex: none;
+  max-width: 38%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body .thread-head-project::after {
+  content: '/';
+  margin-left: 6px;
+  color: var(--border-strong);
+}
+
+body .thread-head-title h1 {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-body);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+body .thread-head-agent,
+body .thread-head-agent[data-agent] {
+  color: var(--text-2);
+  font-weight: 500;
+  gap: 6px;
+}
+
+body .thread-head .head-right {
+  gap: 4px;
+}
+
+body .thread-head .status-pill {
+  height: 22px;
+  padding: 0 8px;
+}
+
+
+/* 会话正文整体比输入框小一档：14px 正文与相应比例标题，长回答不再显得大字拥挤。 */
+body .column .msg-user {
+  font-size: var(--fs-ui);
+  line-height: 1.7;
+}
+
+body .column .msg-user .msg-user-text {
+  font-size: inherit;
+}
+
+/* ---------- 按钮执行中：轻量转圈，禁用时仍保持可读 ---------- */
+.btn-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.85;
+  animation: btn-spin 0.7s linear infinite;
+}
+
+.btn[aria-busy='true'] {
+  cursor: progress;
+}
+
+.btn[aria-busy='true']:disabled {
+  opacity: 0.85;
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation: none;
+    border-style: dotted;
+    border-right-color: currentColor;
   }
 }

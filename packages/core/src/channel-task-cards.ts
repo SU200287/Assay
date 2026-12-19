@@ -61,7 +61,7 @@ const BLOCKED: Record<string, string> = {
   'run-in-progress': '任务正在启动',
   'invalid-transition': '任务的状态已经变了'
 }
-const blocked = (error: unknown) => (error instanceof Rejection && BLOCKED[error.reason]) || '请在 Antumi 里查看原因'
+const blocked = (error: unknown) => (error instanceof Rejection && BLOCKED[error.reason]) || '请在 Assay 里查看原因'
 
 const toast = (kind: CardToast['kind'], text: string): CardToast => ({ kind, text })
 
@@ -102,13 +102,13 @@ export class ChannelTaskCards {
   // A click on a card, answered with a few words for whoever clicked. Every check is core's.
   async click(event: CardClick): Promise<CardToast> {
     const channel = this.store.channel(event.channelId)
-    if (!channel?.enabled) return toast('error', '这个机器人已停用，请在 Antumi 里处理。')
+    if (!channel?.enabled) return toast('error', '这个机器人已停用，请在 Assay 里处理。')
     if (channel.tenant && event.tenant !== channel.tenant) return toast('error', '不能处理其他组织的操作。')
     const action = this.store.action(event.token)
     if (!action || action.channelId !== channel.id) return toast('error', '这个按钮已失效。')
     if (action.usedAt !== null) return toast('info', '已经处理过了。')
-    if (action.expiresAt <= this.now()) return toast('error', '按钮已过期，请在 Antumi 里处理。')
-    if (!this.active(channel)) return toast('error', '主人已关闭卡片操作，请在 Antumi 里处理。')
+    if (action.expiresAt <= this.now()) return toast('error', '按钮已过期，请在 Assay 里处理。')
+    if (!this.active(channel)) return toast('error', '主人已关闭卡片操作，请在 Assay 里处理。')
     const task = this.hooks.task(action.taskId)
     const source = task?.channelSource
     if (!task || !source) return toast('error', '任务已经不在了。')
@@ -119,7 +119,7 @@ export class ChannelTaskCards {
     switch (action.action) {
       case 'start': {
         if (!owner) return toast('warning', '只有主人能开始执行。')
-        if (!channel.taskCards?.start) return toast('info', '请主人在 Antumi 里开始。')
+        if (!channel.taskCards?.start) return toast('info', '请主人在 Assay 里开始。')
         if (task.status !== 'pending') return this.stale(task, channel)
         if (!this.store.useAction(action.token, event.user, this.now())) return toast('info', '已经处理过了。')
         return this.start(task, channel, action.token, card)
@@ -301,7 +301,7 @@ export class ChannelTaskCards {
   private async draw(card: StoredCard, task: Task, channel: StoredChannel): Promise<ChannelCard> {
     const source = task.channelSource
     const owners = channel.ownerUsers ?? []
-    const head = `**Antumi 任务 #${shortTaskId(task.id)} ${cardText(await this.hooks.clean(channel, task, task.title), 200)}**`
+    const head = `**Assay 任务 #${shortTaskId(task.id)} ${cardText(await this.hooks.clean(channel, task, task.title), 200)}**`
     const by = (kind: CardAction) => this.store.usedAction(task.id, kind)?.usedBy ?? null
     if (card.kind === 'task') {
       const details = task.details.trim() ? cardText(await this.hooks.clean(channel, task, task.details.trim()), EXCERPT_CHARS) : ''
@@ -312,15 +312,15 @@ export class ChannelTaskCards {
         case 'pending': {
           const start = channel.taskCards?.start
           return {
-            title: 'Antumi 任务，待开始', tone: 'blue',
+            title: 'Assay 任务，待开始', tone: 'blue',
             sections: [...lines, ...(card.notice ? [card.notice] : [])],
             buttons: [...(start ? [this.button(card, 'start', '开始执行', 'primary')] : []), this.button(card, 'decline', '不做', 'danger', '确定不做这个任务？它会被取消。')],
-            note: start ? '只有主人能开始执行，按任务在 Antumi 里的执行设置运行，也可以在 Antumi 里开始。' : '请主人在 Antumi 里开始。'
+            note: start ? '只有主人能开始执行，按任务在 Assay 里的执行设置运行，也可以在 Assay 里开始。' : '请主人在 Assay 里开始。'
           }
         }
         case 'running': {
           const starter = by('start')
-          return { title: reviewed ? '返工中' : '执行中', tone: 'orange', sections: [...lines, reviewed ? '已退回，正在返工' : starter ? `由 ${cardMention(starter)} 在卡片上开始` : '主人在 Antumi 里开始了'], buttons: [] }
+          return { title: reviewed ? '返工中' : '执行中', tone: 'orange', sections: [...lines, reviewed ? '已退回，正在返工' : starter ? `由 ${cardMention(starter)} 在卡片上开始` : '主人在 Assay 里开始了'], buttons: [] }
         }
         case 'review': return { title: '待验收', tone: 'orange', sections: [...lines, '已提交验收'], buttons: [] }
         case 'done': return { title: '已完成', tone: 'green', sections: lines, buttons: [] }
@@ -349,7 +349,7 @@ export class ChannelTaskCards {
       if (task.status === 'running') return { title: '已退回', tone: 'red', sections: [...lines, '正在返工'], buttons: [] }
       if (task.status === 'done') {
         const accepter = by('accept')
-        return { title: '已完成', tone: 'green', sections: [...lines, accepter ? `${cardMention(accepter)} 已验收` : '已在 Antumi 里验收'], buttons: [] }
+        return { title: '已完成', tone: 'green', sections: [...lines, accepter ? `${cardMention(accepter)} 已验收` : '已在 Assay 里验收'], buttons: [] }
       }
       return { title: task.status === 'abandoned' ? '已取消' : '已重做', tone: 'grey', sections: lines, buttons: [] }
     }
@@ -360,7 +360,7 @@ export class ChannelTaskCards {
         title: '提问人退回了任务', tone: 'red',
         sections: [head, ...reason, `${owners.map(cardMention).join(' ')} 请决定是否返工`],
         buttons: [this.button(card, 'continue', '继续执行', 'primary')],
-        note: '也可以在 Antumi 的任务里处理。'
+        note: '也可以在 Assay 的任务里处理。'
       }
     }
     const outcome = feedback?.usedAt != null ? '已开始返工' : task.status === 'done' ? '没有返工，任务已完成' : task.status === 'abandoned' ? '任务已取消' : '已不需要处理'

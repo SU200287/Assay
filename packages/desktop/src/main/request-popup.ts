@@ -192,7 +192,7 @@ export function popupWindowOptions(preload: string): BrowserWindowConstructorOpt
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    title: 'Antumi',
+    title: 'Assay',
     // An NSPanel: floats over full-screen apps without bringing Antumi's other windows forward.
     // macOS keeps a window out of the menu bar unless told it may be larger than the screen, and
     // Electron rounds a frameless window's corners by itself, which would clip the island's top

@@ -118,6 +118,17 @@ describe('pipe sessions', () => {
     expect(host.handlers.attach({ sessionId: id }).exitCode).toBe(0)
   })
 
+  it('reports why a pipe could not start instead of a bare exit', async () => {
+    const { host, events, until, exited } = pipeHost()
+    const { sessionId } = host.handlers.spawnPipe({
+      command: process.execPath, args: [], cwd: path.join(tmpdir(), `antumi-gone-${Date.now()}`), env: {}
+    })
+    await until(() => exited(sessionId))
+    expect(events).toContainEqual(expect.objectContaining({ event: 'stderr', sessionId }))
+    expect(events.some((event) => event.event === 'stderr' && event.sessionId === sessionId && /ENOENT/.test(event.data))).toBe(true)
+    expect(host.handlers.attach({ sessionId })).toMatchObject({ exited: true, exitCode: -1 })
+  })
+
   it('passes stdin through and counts stdout offsets in characters', async () => {
     const { host, until, spawn, stdout } = pipeHost()
     const sessionId = spawn(`process.stdin.setEncoding('utf8'); process.stdin.on('data', (d) => process.stdout.write(d.toUpperCase()))`)

@@ -15,6 +15,7 @@ import type { RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { Icon } from '../ui/Icon'
 import './routines.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // 自动运行要求 Agent 支持无人值守；不支持时仍可由 core 拒绝，界面只提供可用项。
 const UNATTENDED_AGENTS = AGENT_KINDS.filter((agent) => agentDescriptor(agent).capabilities.unattended)
@@ -249,8 +250,9 @@ function RoutineEditor({
 
       <label className="routine-field">
         <span className="routine-label">提示词</span>
-        <textarea
+        <AutoGrowTextarea
           className="real-input routine-prompt"
+          maxHeight={320}
           value={text}
           onChange={(event) => setText(event.target.value)}
           placeholder="每次运行要 Agent 做什么"

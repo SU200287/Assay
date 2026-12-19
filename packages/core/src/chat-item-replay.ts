@@ -6,13 +6,28 @@ import type { ChatItem } from '@antumi/protocol'
  * is older than the buffer (or from before the restart) gets the usual tail snapshot instead.
  */
 const MAX_BATCHES = 128
-const MAX_CONVERSATIONS = 100
+const MAX_CONVERSATIONS = 50
+// 长回合里每个条目更新都可能带着整段文本/工具输出；按字符量再设一道上限，避免重连缓存随会话越积越大。
+const MAX_CONVERSATION_WEIGHT = 1_500_000
+const MAX_TOTAL_WEIGHT = 12_000_000
 
-type Batch = { sequence: number; items: ChatItem[] }
+type Batch = { sequence: number; items: ChatItem[]; weight: number }
+
+function itemWeight(item: ChatItem): number {
+  let weight = 256
+  if ('text' in item && typeof item.text === 'string') weight += item.text.length
+  if (item.kind === 'tool') {
+    weight += (item.output?.length ?? 0) + (item.input?.length ?? 0) + (item.title?.length ?? 0)
+    for (const diff of item.diffs) weight += diff.patch.length
+  }
+  return weight
+}
 
 export class ChatItemReplay {
   private readonly sequences = new Map<string, number>()
   private readonly batches = new Map<string, Batch[]>()
+  private readonly weights = new Map<string, number>()
+  private totalWeight = 0
 
   sequenceOf(conversationId: string): number {
     return this.sequences.get(conversationId) ?? 0
@@ -23,15 +38,30 @@ export class ChatItemReplay {
     const sequence = (this.sequences.get(conversationId) ?? 0) + 1
     this.sequences.set(conversationId, sequence)
     const batches = this.batches.get(conversationId) ?? []
-    batches.push({ sequence, items: [...items] })
-    if (batches.length > MAX_BATCHES) batches.splice(0, batches.length - MAX_BATCHES)
+    const batchWeight = items.reduce((total, item) => total + itemWeight(item), 0)
+    let conversationWeight = (this.weights.get(conversationId) ?? 0) + batchWeight
+    batches.push({ sequence, items: [...items], weight: batchWeight })
+    this.totalWeight += batchWeight
+    // 超出条数或字符量时从最旧的批次丢起；至少保留最新的一批，保证游标仍能拿到当前状态。
+    while (batches.length > MAX_BATCHES || (batches.length > 1 && conversationWeight > MAX_CONVERSATION_WEIGHT)) {
+      const dropped = batches.shift()!
+      conversationWeight -= dropped.weight
+      this.totalWeight -= dropped.weight
+    }
+    this.weights.set(conversationId, conversationWeight)
     // Touch the conversation as most recent and evict the oldest whole conversation.
     this.batches.delete(conversationId)
     this.batches.set(conversationId, batches)
-    while (this.batches.size > MAX_CONVERSATIONS) {
+    while (
+      this.batches.size > MAX_CONVERSATIONS ||
+      (this.batches.size > 1 && this.totalWeight > MAX_TOTAL_WEIGHT)
+    ) {
       const oldest = this.batches.keys().next()
-      if (oldest.done) break
+      if (oldest.done || oldest.value === conversationId) break
+      const dropped = this.batches.get(oldest.value) ?? []
+      this.totalWeight -= dropped.reduce((total, batch) => total + batch.weight, 0)
       this.batches.delete(oldest.value)
+      this.weights.delete(oldest.value)
       this.sequences.delete(oldest.value)
     }
     return sequence
@@ -51,7 +81,10 @@ export class ChatItemReplay {
   }
 
   forget(conversationId: string): void {
+    const batches = this.batches.get(conversationId) ?? []
+    this.totalWeight -= batches.reduce((total, batch) => total + batch.weight, 0)
     this.sequences.delete(conversationId)
     this.batches.delete(conversationId)
+    this.weights.delete(conversationId)
   }
 }

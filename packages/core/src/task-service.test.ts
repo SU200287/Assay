@@ -381,12 +381,12 @@ describe('TaskService', () => {
   it('refuses a full-capacity task before preparing its worktree', async () => {
     const repo = initRepo('capacity-project')
     const task = readyTask('Wait for capacity', [repo])
-    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
-    await conversations.create('claude', [])
+    const capacity = vi.spyOn(conversations, 'capacityAvailable').mockReturnValue(false)
 
     await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'agent-capacity' })
     expect(service.get(task.id).status).toBe('pending')
     expect(existsSync(path.join(dir, 'worktrees', task.id))).toBe(false)
+    capacity.mockRestore()
   })
 
   it('creates a task with repos, agent, dependencies and details in one call', () => {
@@ -998,7 +998,7 @@ describe('TaskService', () => {
     })
     expect(git(worktree, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'HEAD'))
     expect(git(worktree, 'status', '--porcelain')).toBe('')
-    expect(git(repo, 'log', '-2', '--format=%s', `${branch}-try1`)).toBe('Antumi：第 1 次尝试里没提交的改动\nfirst go')
+    expect(git(repo, 'log', '-2', '--format=%s', `${branch}-try1`)).toBe('Assay：第 1 次尝试里没提交的改动\nfirst go')
     expect(service.get(dependent.id).dependsOn).toEqual([task.id])
     await expect(service.redo(task.id, undefined)).rejects.toMatchObject({ reason: 'not-done' })
   })

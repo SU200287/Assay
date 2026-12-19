@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import { compareVersions, type UpdateState } from '../shared/app-update'
-import { AppUpdater, InstallBlocked, installerFor, isOwnInstaller, newestRelease, type Release, type UpdaterOptions } from './app-update'
+import { AppUpdater, DEFAULT_MIRRORS, InstallBlocked, installerFor, isOwnInstaller, newestRelease, viaMirror, type Release, type UpdaterOptions } from './app-update'
 import { PRODUCT_NAME } from './app-identity'
 
 const release = (tag: string, change: Partial<Release> = {}): Release => ({
@@ -101,14 +101,37 @@ describe('product name', () => {
   })
 })
 
+describe('mirrors', () => {
+  it('prefixes or fills a template and ignores invalid prefixes', () => {
+    const url = 'https://github.com/SU200287/Assay/releases.atom'
+    expect(viaMirror('https://gh-proxy.com/', url)).toBe(`https://gh-proxy.com/${url}`)
+    expect(viaMirror('https://mirror.example/api?url={url}', url)).toBe(`https://mirror.example/api?url=${encodeURIComponent(url)}`)
+    expect(viaMirror('not-a-url', url)).toBe(url)
+    expect(DEFAULT_MIRRORS.length).toBeGreaterThan(1)
+    for (const mirror of DEFAULT_MIRRORS) expect(mirror.startsWith('https://')).toBe(true)
+  })
+})
+
 describe('AppUpdater', () => {
   const dirs: string[] = []
   const instances: AppUpdater[] = []
   afterEach(() => { vi.useRealTimers(); for (const instance of instances.splice(0)) instance.stop(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
   // apiStatus: what the API answers instead of the releases; feed and sums: the site's Atom feed
-  // and a release's SHA256SUMS, absent when not given.
-  function updater(releases: Release[], installer: Uint8Array, change: { blocked?: string | null; refuse?: number; busy?: UpdateState['blockers']; apiStatus?: number; feed?: string; sums?: string; onDownload?: () => Promise<void>; onInstall?: () => Promise<void> } = {}) {
+  // and a release's SHA256SUMS, absent when not given. serve overrides any URL (used for mirrors);
+  // mirrors sets the built-in mirror prefixes the updater may race.
+  function updater(releases: Release[], installer: Uint8Array, change: {
+    blocked?: string | null
+    refuse?: number
+    busy?: UpdateState['blockers']
+    apiStatus?: number
+    feed?: string
+    sums?: string
+    mirrors?: readonly string[]
+    serve?: (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Response | Promise<Response> | undefined
+    onDownload?: () => Promise<void>
+    onInstall?: () => Promise<void>
+  } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'antumi-update-test-'))
     dirs.push(dir)
     const states: UpdateState[] = []
@@ -121,9 +144,12 @@ describe('AppUpdater', () => {
       arch: 'arm64',
       api: 'https://api.example.com',
       site: 'https://site.example.com',
+      ...(change.mirrors ? { mirrors: change.mirrors } : {}),
       preferencesFile: join(dir, 'update.json'),
       downloads: join(dir, 'downloads'),
-      fetch: async (url) => {
+      fetch: async (url, init) => {
+        const custom = await change.serve?.(url, init)
+        if (custom) return custom
         if (url.startsWith('https://api.example.com/')) return change.apiStatus ? new Response('', { status: change.apiStatus }) : Response.json(releases)
         if (url === 'https://site.example.com/SU200287/Assay/releases.atom') return change.feed === undefined ? new Response('', { status: 404 }) : new Response(change.feed)
         if (url.endsWith('/SHA256SUMS')) return change.sums === undefined ? new Response('', { status: 404 }) : new Response(change.sums)
@@ -489,6 +515,92 @@ describe('AppUpdater', () => {
     await Promise.all([instance.install(), instance.install()])
     expect(installed).toHaveLength(1)
     expect(downloads()).toBe(1)
+  })
+
+  it('checks and downloads through the fastest mirror', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const digest = createHash('sha256').update(payload).digest('hex')
+    const assetName = 'Assay-0.19.5-macos-arm64.dmg'
+    const mirrorPrefixes = ['https://slow.example.com', 'https://fast.example.com']
+    const fullDownloads: string[] = []
+    const serve = async (url: string, init?: { headers?: Record<string, string> }) => {
+      const mirror = mirrorPrefixes.find((prefix) => url.startsWith(`${prefix}/`))
+      if (!mirror) {
+        // Keep the direct GitHub route slower than the mirrors in this test.
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        return new Response('', { status: 500 })
+      }
+      const target = url.slice(mirror.length + 1)
+      if (mirror === 'https://slow.example.com') await new Promise((resolve) => setTimeout(resolve, 30))
+      if (target.endsWith('/releases.atom')) return new Response(feed('v0.19.5'))
+      if (target.endsWith('/SHA256SUMS')) return new Response(`${digest}  ${assetName}\n`)
+      if (target.endsWith(`/${assetName}`)) {
+        if (init?.headers?.range === undefined) fullDownloads.push(mirror)
+        return new Response(payload)
+      }
+      return new Response('', { status: 404 })
+    }
+    const { instance, dir } = updater([], new Uint8Array(0), {
+      mirrors: ['https://slow.example.com/', 'https://fast.example.com/'],
+      serve
+    })
+    await instance.check()
+    expect(instance.current()).toMatchObject({
+      status: 'ready',
+      latest: {
+        version: '0.19.5',
+        download: `https://fast.example.com/https://site.example.com/SU200287/Assay/releases/download/v0.19.5/${assetName}`
+      }
+    })
+    expect(fullDownloads).toEqual(['https://fast.example.com'])
+    expect([...readFileSync(join(dir, 'downloads', assetName))]).toEqual([...payload])
+  })
+
+  it('falls back to another mirror when the fastest download fails verification', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const digest = createHash('sha256').update(payload).digest('hex')
+    const assetName = 'Assay-0.19.5-macos-arm64.dmg'
+    const fullDownloads: string[] = []
+    const serve = async (url: string, init?: { headers?: Record<string, string> }) => {
+      const mirror = ['https://fast.example.com', 'https://backup.example.com'].find((prefix) => url.startsWith(`${prefix}/`))
+      if (!mirror) {
+        await new Promise((resolve) => setTimeout(resolve, 60))
+        return new Response('', { status: 500 })
+      }
+      const target = url.slice(mirror.length + 1)
+      if (mirror === 'https://backup.example.com') await new Promise((resolve) => setTimeout(resolve, 20))
+      if (target.endsWith('/releases.atom')) return new Response(feed('v0.19.5'))
+      if (target.endsWith('/SHA256SUMS')) return new Response(`${digest}  ${assetName}\n`)
+      if (target.endsWith(`/${assetName}`)) {
+        if (init?.headers?.range === undefined) fullDownloads.push(mirror)
+        return new Response(mirror === 'https://fast.example.com' ? new Uint8Array([9, 9, 9, 9]) : payload)
+      }
+      return new Response('', { status: 404 })
+    }
+    const { instance } = updater([], new Uint8Array(0), {
+      mirrors: ['https://fast.example.com/', 'https://backup.example.com/'],
+      serve
+    })
+    await instance.check()
+    expect(instance.current().status).toBe('ready')
+    expect(fullDownloads).toEqual(['https://fast.example.com', 'https://backup.example.com'])
+  })
+
+  it('falls back to direct GitHub when every mirror is unavailable', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const digest = `sha256:${createHash('sha256').update(payload).digest('hex')}`
+    const releases = [release('v0.19.5', {
+      assets: [{ name: 'Assay-0.19.5-macos-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }]
+    })]
+    const { instance } = updater(releases, payload, {
+      mirrors: ['https://dead.example.com/'],
+      serve: (url) => url.startsWith('https://dead.example.com/') ? new Response('', { status: 502 }) : undefined
+    })
+    await instance.check()
+    expect(instance.current()).toMatchObject({
+      status: 'ready',
+      latest: { version: '0.19.5', download: 'https://example.com/a.dmg' }
+    })
   })
 
 })

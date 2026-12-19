@@ -41,7 +41,7 @@ function freePort(): Promise<number> {
 function readable(printed: string): string {
   const lines = printed.replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((line) => line.replace(/^[\s│●◆◇└┌├─]+/, '').trim()).filter((line) => line && !/^Error: Unexpected error, check log file/.test(line))
   const untrusted = lines.some((line) => line.startsWith('文件夹未被信任'))
-  return [...new Set(lines)].join('\n') + (untrusted ? '\n在终端进入这个目录运行 codearts，按提示信任它后重试；信任上层目录（如 Antumi 的 worktree 目录）可一并信任其中的项目。' : '')
+  return [...new Set(lines)].join('\n') + (untrusted ? '\n在终端进入这个目录运行 codearts，按提示信任它后重试；信任上层目录（如 Assay 的 worktree 目录）可一并信任其中的项目。' : '')
 }
 
 const port = await freePort()

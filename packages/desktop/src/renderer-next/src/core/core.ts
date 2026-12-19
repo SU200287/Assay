@@ -1,5 +1,7 @@
 import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
+import { applyChatDeltas, type ChatDelta } from './chat-deltas'
+import { projectDisplayKey } from './project-display'
 import { withinTimeLimit } from './timeout'
 import {
   deleteConversationCache,
@@ -116,10 +118,10 @@ async function resolveEndpoint(): Promise<CoreEndpoint | null> {
 
 // Opens the preload folder picker. Resolves the chosen path, or null when the user cancels; a
 // missing bridge is an error the caller shows, not a silent no-op.
-export async function pickProjectFolder(): Promise<string | null> {
+export async function pickProjectFolder(defaultPath?: string, title?: string): Promise<string | null> {
   const pick = window.antumi?.pickFolder
   if (!pick) throw new Error('当前环境无法打开文件夹选择器')
-  const picked = await pick(undefined, '选择项目文件夹')
+  const picked = await pick(defaultPath, title ?? '选择项目文件夹')
   return typeof picked === 'string' && picked.trim() ? picked : null
 }
 
@@ -128,6 +130,43 @@ const LAST_CONVERSATION_KEY = 'assay.lastConversation'
 const UNREAD_KEY = 'assay.unreadChats'
 // Enough for months of work without letting a stale profile keep an unbounded array.
 export const UNREAD_LIMIT = 500
+
+// 用户添加但还没用来建会话的项目：core 只记得用过的项目，这里本机保存一份，
+// 重连时与 core 的最近项目合并，勾掉「立即新建聊天」后重启也不会丢。
+const ADDED_PROJECTS_KEY = 'assay.addedProjects'
+export const ADDED_PROJECTS_LIMIT = 100
+
+function readAddedProjects(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ADDED_PROJECTS_KEY) ?? '[]')
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+      .slice(0, ADDED_PROJECTS_LIMIT)
+  } catch {
+    return []
+  }
+}
+
+function writeAddedProjects(paths: readonly string[]): void {
+  try {
+    localStorage.setItem(ADDED_PROJECTS_KEY, JSON.stringify(paths.slice(0, ADDED_PROJECTS_LIMIT)))
+  } catch {
+    // 本机存储被禁用时只影响重启后的最近项目列表，不阻止这次添加。
+  }
+}
+
+function uniqueProjects(paths: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const path of paths) {
+    const key = projectDisplayKey(path)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    result.push(path)
+  }
+  return result
+}
 
 export function addUnread(unread: string[], id: string, limit = UNREAD_LIMIT): string[] {
   if (unread.includes(id)) return unread
@@ -245,6 +284,9 @@ const loadingAround = new Set<string>()
 // 同一会话的补拉一次只跑一份：发送回执、回合状态变化和窗口聚焦可能同时触发。
 const resyncing = new Set<string>()
 let selectGeneration = 0
+// 窗口刚被通知唤起、core 还在连接时记下要打开的会话，连接完成后再切过去；
+// 否则 connect 会按“上次会话”自动选择，把通知点击的目标覆盖掉。
+let pendingSelectId: string | null = null
 
 export function hasEarlierChatPage(page: { before: string | null; cursor?: string | null } | undefined): boolean {
   if (!page) return false
@@ -252,8 +294,8 @@ export function hasEarlierChatPage(page: { before: string | null; cursor?: strin
   return page.cursor !== undefined ? page.cursor !== null : Boolean(page.before)
 }
 
-// 内存里保留已加载条目的会话数：够来回切换，又不会让访问过的长会话一直占着。
-const CACHED_CONVERSATIONS = 10
+// 内存里保留已加载条目的会话数：够在最近的会话间来回切换，又不让长会话的条目长期占着内存。
+const CACHED_CONVERSATIONS = 5
 const CACHE_SAVE_DELAY = 800
 const cacheSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // 当前连接对应的 core 进程；core 重启后 chat item 序号从头开始，旧 afterSequence 不能再用。
@@ -298,9 +340,63 @@ function scheduleConversationCacheSave(id: string): void {
   }, CACHE_SAVE_DELAY))
 }
 
+// 悬停/聚焦预热只在指针停留片刻后才读 IndexedDB 并校验整份快照；鼠标扫过列表时不会每条都解析。
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null
+let prefetchTarget: string | null = null
+
 /** 悬停/聚焦侧栏会话时预热本地快照；不发起网络请求。 */
 export function prefetchConversation(id: string): void {
-  void warmConversationCache(id)
+  prefetchTarget = id
+  if (prefetchTimer !== null) clearTimeout(prefetchTimer)
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null
+    const target = prefetchTarget
+    prefetchTarget = null
+    if (target) void warmConversationCache(target)
+  }, 140)
+}
+
+// 流式输出可能在一帧内到达很多条增量；先攒起来，在下一帧（后台用定时器兜底）合并成一次
+// store 更新，避免每个 token 都重渲染整棵会话树。
+const pendingChatDeltas: ChatDelta[] = []
+let chatDeltaFrame: number | null = null
+let chatDeltaTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearChatDeltaSchedule(): void {
+  if (chatDeltaFrame !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(chatDeltaFrame)
+  }
+  chatDeltaFrame = null
+  if (chatDeltaTimer !== null) {
+    clearTimeout(chatDeltaTimer)
+    chatDeltaTimer = null
+  }
+}
+
+/** 立即应用攒下的流式增量；其他条目写入前调用它，保证增量不会跨事件乱序。 */
+function flushPendingChatDeltas(): void {
+  clearChatDeltaSchedule()
+  if (!pendingChatDeltas.length) return
+  const deltas = pendingChatDeltas.splice(0, pendingChatDeltas.length)
+  useCore.setState((state) => {
+    const itemsByConversation = applyChatDeltas(state.itemsByConversation, deltas)
+    return itemsByConversation ? { itemsByConversation } : state
+  })
+}
+
+function scheduleChatDeltaFlush(): void {
+  if (chatDeltaFrame !== null || chatDeltaTimer !== null) return
+  if (typeof requestAnimationFrame === 'function') {
+    chatDeltaFrame = requestAnimationFrame(() => {
+      chatDeltaFrame = null
+      flushPendingChatDeltas()
+    })
+  }
+  // 后台标签页会暂停 rAF：保留定时器兜底，避免整段输出一直攒在内存里才一次性写入。
+  chatDeltaTimer = setTimeout(() => {
+    chatDeltaTimer = null
+    flushPendingChatDeltas()
+  }, 50)
 }
 
 export const useCore = create<CoreState>((set, get) => ({
@@ -309,7 +405,7 @@ export const useCore = create<CoreState>((set, get) => ({
   rpc: null,
   conversations: [],
   tasks: [],
-  recentProjects: [],
+  recentProjects: readAddedProjects(),
   unread: readUnread(),
   itemsByConversation: {},
   cacheOrder: [],
@@ -356,6 +452,7 @@ export const useCore = create<CoreState>((set, get) => ({
       }
 
       rpc.on('conversations.changed', ({ conversation }) => {
+        flushPendingChatDeltas()
         const state = get()
         const index = state.conversations.findIndex((each) => each.id === conversation.id)
         const previous = index === -1 ? undefined : state.conversations[index]
@@ -393,12 +490,15 @@ export const useCore = create<CoreState>((set, get) => ({
         set((state) => ({ tasks: state.tasks.filter((each) => each.id !== id) }))
       })
       rpc.on('conversations.deleted', ({ id }) => {
+        flushPendingChatDeltas()
         const state = get()
         const unread = removeUnread(state.unread, id)
         if (unread !== state.unread) writeUnread(unread)
         set({ conversations: state.conversations.filter((each) => each.id !== id), unread })
       })
       rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage, sequence }) => {
+        // 先落盘攒着的增量，再合并新条目，保持它们原本的到达顺序。
+        flushPendingChatDeltas()
         set((state) => {
           const current = state.itemsByConversation[conversationId] ?? []
           const kept = replaceStage ? current.filter((item) => item.stageId !== replaceStage) : current
@@ -412,20 +512,9 @@ export const useCore = create<CoreState>((set, get) => ({
         set({ handoff: payload })
       })
       rpc.on('conversations.chatDelta', ({ conversationId, itemId, append }) => {
-        set((state) => {
-          const items = state.itemsByConversation[conversationId]
-          if (!items) return state
-          return {
-            itemsByConversation: {
-              ...state.itemsByConversation,
-              [conversationId]: items.map((item) =>
-                item.id === itemId && (item.kind === 'assistant' || item.kind === 'reasoning')
-                  ? { ...item, text: item.text + append }
-                  : item
-              )
-            }
-          }
-        })
+        if (!append) return
+        pendingChatDeltas.push({ conversationId, itemId, append })
+        scheduleChatDeltaFlush()
       })
 
       const [conversations, tasks, recentProjects] = await Promise.all([
@@ -436,13 +525,18 @@ export const useCore = create<CoreState>((set, get) => ({
       // 重连时以 core 的列表校准未读：归档或删除的会话不会再从本机存储里冒出来。
       const unread = reconcileUnread(get().unread, conversations)
       if (unread !== get().unread) writeUnread(unread)
+      // 本机保存的“已添加但未建会话”的项目也要保留，并与 core 的最近项目去重合并。
+      const mergedProjects = uniqueProjects([...recentProjects, ...readAddedProjects()])
       // 先装好连接和列表，但保持 connecting：首个会话取到之前留在骨架屏，不闪欢迎页。
       const wasActive = get().activeId
-      set({ status: 'connecting', rpc, conversations, tasks, recentProjects, unread, activeId: null })
+      set({ status: 'connecting', rpc, conversations, tasks, recentProjects: mergedProjects, unread, activeId: null })
       const remembered = lastConversationId()
+      // 通知点击的目标优先于断线前会话和上次记录；目标只消费一次，避免后续重连又切回去。
+      const requested = pendingSelectId
+      pendingSelectId = null
       // 重连优先回到断开前正在看的会话：它的回合状态和最后一段输出都在这段时间里变过。
       // 上次打开的会话可能已经归档；它只能从“已归档”恢复，不能自动回到活动会话。
-      const wanted = [wasActive, remembered].find(
+      const wanted = [requested, wasActive, remembered].find(
         (id) => id !== null && conversations.some((each) => each.id === id && each.archivedAt == null)
       )
       const target =
@@ -461,6 +555,14 @@ export const useCore = create<CoreState>((set, get) => ({
       // 打开过程中连接被断开（core 又重启了一次）：不要把这个已死的连接标成已连接。
       if (get().rpc !== rpc) return
       set({ status: 'connected' })
+      // 首屏选择收尾期间又有通知点击：补切到新目标，避免停在默认恢复的会话。
+      const late = pendingSelectId
+      if (late !== null) {
+        pendingSelectId = null
+        if (conversations.some((each) => each.id === late && each.archivedAt == null)) {
+          await get().select(late)
+        }
+      }
     }
 
     let connectFailures = 0
@@ -591,16 +693,28 @@ export const useCore = create<CoreState>((set, get) => ({
   },
 
   // A folder just picked joins the recents the draft offers, without a round trip: no RPC keeps it.
-  rememberProject: (path) => set((state) => ({
-    recentProjects: state.recentProjects.includes(path) ? state.recentProjects : [path, ...state.recentProjects]
-  })),
+  // 同时写入本机 addedProjects，未立即新建聊天时重连后仍在列表里。
+  rememberProject: (path) => {
+    const key = projectDisplayKey(path)
+    if (!key) return
+    set((state) => ({
+      recentProjects: state.recentProjects.some((each) => projectDisplayKey(each) === key)
+        ? state.recentProjects
+        : [path, ...state.recentProjects]
+    }))
+    const stored = readAddedProjects()
+    if (stored.some((each) => projectDisplayKey(each) === key)) return
+    writeAddedProjects([path, ...stored])
+  },
 
   // Removes the folder from recents; its conversations, if any, are deleted by the caller first.
   forgetProject: async (path) => {
     const { rpc } = get()
     if (!rpc) throw new Error('core 未连接')
     await rpc.call('projects.forget', { path })
-    set((state) => ({ recentProjects: state.recentProjects.filter((each) => each !== path) }))
+    const key = projectDisplayKey(path)
+    set((state) => ({ recentProjects: state.recentProjects.filter((each) => projectDisplayKey(each) !== key) }))
+    writeAddedProjects(readAddedProjects().filter((each) => projectDisplayKey(each) !== key))
   },
 
   renameConversation: async (id, title) => {
@@ -693,6 +807,8 @@ export const useCore = create<CoreState>((set, get) => ({
   select: async (id) => {
     const { rpc, activeId } = get()
     if (!rpc) return
+    // 切会话前先落盘当前流式增量，避免旧会话的末尾文字在切换后才补到缓存里。
+    flushPendingChatDeltas()
     // 已归档的会话只能先恢复；否则重连或残留的最近会话会把它重新变成活动会话。
     const known = get().conversations.find((each) => each.id === id)
     if (known?.archivedAt != null) return
@@ -711,6 +827,7 @@ export const useCore = create<CoreState>((set, get) => ({
     // 本地快照先画出来；core 的尾页到达后按 id 合并，快照只补空位，不覆盖网络结果。
     const applyCached = (cache: CachedConversation): void => {
       if (generation !== selectGeneration || get().activeId !== id) return
+      flushPendingChatDeltas()
       set((state) => {
         if (state.itemsByConversation[id]?.length) return state
         // 网络已经成功（selectingId 清空且无错误）而结果为空：不要再把旧快照塞回去。
@@ -760,6 +877,8 @@ export const useCore = create<CoreState>((set, get) => ({
       const latestKnown = get().conversations.find((each) => each.id === id)
       if (latestKnown?.archivedAt != null) return
       if (listedAtStart && !latestKnown) return
+      // 取首屏期间可能又收到流式增量：先应用再读快照，顺序与逐条处理一致。
+      flushPendingChatDeltas()
       const state = get()
       // 切回时保留已经翻出来的旧页；新到的尾页只补齐最新的部分。已有页令牌说明上一次
       // 已经从 core 读到过更早位置，不能因为这次尾页有游标就把它换成更新的位置。
@@ -831,6 +950,7 @@ export const useCore = create<CoreState>((set, get) => ({
       } else {
         page = await rpc.call('conversations.watchChat', { id, limit: 1000 })
       }
+      flushPendingChatDeltas()
       set((state) => {
         // 没加载过的会话交给 select 建首屏；补齐只对已经在看的会话生效。
         const current = state.itemsByConversation[id]
@@ -865,6 +985,7 @@ export const useCore = create<CoreState>((set, get) => ({
           : await rpc.call('conversations.chatItems', { id: activeId, before: pageToken.before!, limit: CHAT_OLDER_LIMIT })
         // 翻页期间用户可能已经切走；旧页不能写进新会话。
         if (get().activeId !== activeId) return false
+        flushPendingChatDeltas()
         set((state) => {
           const kept = keepCachedConversation(state, activeId)
           return {
@@ -922,6 +1043,7 @@ export const useCore = create<CoreState>((set, get) => ({
         revision: 1,
         at: target.at
       }
+      flushPendingChatDeltas()
       set((state) => {
         const items = state.itemsByConversation[activeId] ?? []
         if (items.some((item) => item.id === itemId)) return state
@@ -1036,6 +1158,18 @@ export const useCore = create<CoreState>((set, get) => ({
     await rpc.call('conversations.respond', { id: activeId, requestId, decision, ...extra })
   }
 }))
+
+// 窗口外入口（如系统通知点击）打开会话：已连接就直接切；core 还在连接或重连时
+// 先记下目标，由 connect 完成首屏列表后打开，避免被启动时的默认恢复压过去。
+export function selectWhenReady(id: string): void {
+  const state = useCore.getState()
+  if (state.rpc && state.status === 'connected') {
+    pendingSelectId = null
+    void state.select(id)
+    return
+  }
+  pendingSelectId = id
+}
 
 export type ProjectGroup = { id: string; name: string; color: string; chats: RealChat[] }
 export type RealChat = {

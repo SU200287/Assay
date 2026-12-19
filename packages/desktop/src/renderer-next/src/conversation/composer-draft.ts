@@ -151,8 +151,27 @@ const memory = new Map<string, CachedDraft>()
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const subscribers = new Map<string, Set<(draft: ComposerDraft) => void>>()
 const DEBOUNCE_MS = 250
+// 草稿文本可以很大；只缓存最近用过的若干会话，避免切过很多会话后整份草稿常驻内存。
+const MAX_CACHED_DRAFTS = 60
 const failures = new Set<string>()
 const saveListeners = new Set<() => void>()
+
+// 写入缓存并把它挪到最近使用的位置；淘汰时跳过还在防抖或保存失败的草稿，不能丢内容。
+function rememberCachedDraft(conversationId: string, entry: CachedDraft): void {
+  memory.delete(conversationId)
+  memory.set(conversationId, entry)
+  while (memory.size > MAX_CACHED_DRAFTS) {
+    let candidate: string | null = null
+    for (const key of memory.keys()) {
+      if (key === conversationId) continue
+      if (timers.has(key) || failures.has(key)) continue
+      candidate = key
+      break
+    }
+    if (candidate === null) break
+    memory.delete(candidate)
+  }
+}
 
 /** 只通知持久化状态变化，避免每次按键都刷新其他会话。 */
 export function subscribeDraftSave(listener: () => void): () => void {
@@ -216,7 +235,11 @@ function serialize(draft: ComposerDraft): string | null {
 export function readDraft(conversationId: string | null): ComposerDraft {
   if (!conversationId) return emptyDraft()
   const cached = memory.get(conversationId)
-  if (cached) return cloneDraft(cached.draft)
+  if (cached) {
+    // 命中后挪到末尾，Map 的插入顺序充当 LRU。
+    rememberCachedDraft(conversationId, cached)
+    return cloneDraft(cached.draft)
+  }
   let raw: string | null
   try {
     raw = localStorage.getItem(draftKey(conversationId))
@@ -224,7 +247,8 @@ export function readDraft(conversationId: string | null): ComposerDraft {
     return emptyDraft()
   }
   const draft = parseRaw(raw)
-  memory.set(conversationId, { draft, flushed: raw })
+  // 从没写过草稿的会话不占缓存；否则切过很多会话会积下大量空记录。
+  if (raw !== null) rememberCachedDraft(conversationId, { draft, flushed: raw })
   return cloneDraft(draft)
 }
 
@@ -245,9 +269,14 @@ export function flushDraft(conversationId: string): void {
   if (!cached) return
   const raw = serialize(cached.draft)
   try {
-    if (raw === null) localStorage.removeItem(draftKey(conversationId))
-    else localStorage.setItem(draftKey(conversationId), raw)
-    cached.flushed = raw
+    if (raw === null) {
+      localStorage.removeItem(draftKey(conversationId))
+      // 已清空的草稿不需要留在内存里；下次读取直接得到空草稿。
+      memory.delete(conversationId)
+    } else {
+      localStorage.setItem(draftKey(conversationId), raw)
+      cached.flushed = raw
+    }
     markFailure(conversationId, false)
   } catch {
     // 保留内存副本，切换、关窗或用户主动重试时再次写入。
@@ -262,7 +291,7 @@ export function flushDrafts(): void {
 }
 
 function writeStored(conversationId: string, draft: ComposerDraft): void {
-  memory.set(conversationId, {
+  rememberCachedDraft(conversationId, {
     draft: normalized(draft),
     flushed: memory.get(conversationId)?.flushed ?? null
   })
@@ -276,7 +305,7 @@ function onStorage(event: StorageEvent): void {
   const cached = memory.get(conversationId)
   if (cached && (cached.flushed ?? null) !== serialize(cached.draft)) return
   const draft = parseRaw(event.newValue)
-  memory.set(conversationId, { draft, flushed: event.newValue })
+  rememberCachedDraft(conversationId, { draft, flushed: event.newValue })
   for (const listener of subscribers.get(conversationId) ?? []) listener(cloneDraft(draft))
 }
 

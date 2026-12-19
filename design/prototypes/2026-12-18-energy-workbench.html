@@ -1,0 +1,2257 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workbench 原型 · 静默仪器 × 能量光谱</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/noto-sans-sc/index.css">
+<style>
+  /* 视觉方向：90% 静默仪器 + 10% 能量光谱。
+     光谱只服务于「推理强度 / 运行中 / 发送就绪」，不铺卡片、不做背景装饰。 */
+
+  @font-face {
+    font-family: 'Geist';
+    src: url('../../packages/desktop/src/renderer-next/src/assets/fonts/Geist-Variable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+  }
+
+  @font-face {
+    font-family: 'Geist Mono';
+    src: url('../../node_modules/.pnpm/@fontsource-variable+geist-mono@5.3.0/node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+  }
+
+  :root {
+    color-scheme: light;
+
+    /* 表面：画布略沉，主区纯白，浮层玻璃。 */
+    --bg: #f2f2f4;
+    --surface: #ffffff;
+    --surface-raised: #ffffff;
+    --surface-glass: rgb(255 255 255 / 76%);
+    --surface-sunken: #f7f7f8;
+
+    /* 填充与边线：用透明度而不是固定灰，叠在任何底上都成立。 */
+    --fill: rgb(0 0 0 / 4%);
+    --fill-2: rgb(0 0 0 / 7%);
+    --border: rgb(0 0 0 / 6%);
+    --border-2: rgb(0 0 0 / 10%);
+    --border-strong: rgb(0 0 0 / 17%);
+
+    /* 文字三级灰。 */
+    --text: #17181a;
+    --text-2: #5b5f66;
+    --text-3: #8a8f97;
+
+    /* 唯一动作色：赤陶。 */
+    --accent: #c2542d;
+    --accent-text: #ffffff;
+    --accent-bg: rgb(194 84 45 / 9%);
+
+    /* 状态色：始终配图标或文字，不单独承担语义。 */
+    --ok: #2e9a63;
+    --ok-bg: rgb(46 154 99 / 10%);
+    --warn: #a96800;
+    --warn-bg: rgb(169 104 0 / 11%);
+    --danger: #c0392b;
+    --danger-bg: rgb(192 57 43 / 9%);
+    --info: #3b6df6;
+
+    /* 用户消息暖纸色。 */
+    --user-bubble: #f7ece6;
+    --user-bubble-border: #ecd9cf;
+
+    /* 代码块。 */
+    --code-bg: #f7f7f8;
+    --code-border: rgb(0 0 0 / 7%);
+
+    /* 能量光谱：蓝 → 靛 → 紫 → 洋红，只用于智能语义。 */
+    --energy-1: #3f6bf5;
+    --energy-2: #5c5bf5;
+    --energy-3: #7d4ff2;
+    --energy-4: #a446ec;
+    --energy-5: #c94ee4;
+
+    /* 字阶：最小 11px，不再出现 9.5 / 10 / 10.5px。 */
+    --fs-caption: 11px;
+    --fs-small: 12px;
+    --fs-body-sm: 13px;
+    --fs-body: 15px;
+    --fs-title: 17px;
+    --fs-heading: 22px;
+
+    /* 圆角一族。 */
+    --radius-xs: 6px;
+    --radius-sm: 9px;
+    --radius: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-composer: 24px;
+    --radius-pill: 999px;
+
+    /* 材质：内高光 + 环境影，替代「发丝边 + 小阴影」二重奏。 */
+    --inner-hi: inset 0 1px 0 rgb(255 255 255 / 75%);
+    --inner-hi-strong: inset 0 1px 0 rgb(255 255 255 / 42%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 5%);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 5%);
+    --shadow-float: 0 18px 50px rgb(0 0 0 / 16%), 0 4px 14px rgb(0 0 0 / 7%);
+    --shadow-composer: 0 1px 2px rgb(0 0 0 / 4%), 0 12px 36px rgb(0 0 0 / 7%);
+
+    /* 字体：Geist 负责拉丁与数字，中文走系统，优先苹方。 */
+    --font: 'Geist', 'Noto Sans SC Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --mono: 'Geist Mono', 'Geist', 'Cascadia Mono', Consolas, 'Noto Sans SC Variable', 'PingFang SC', 'Microsoft YaHei', monospace;
+
+    /* 动效。 */
+    --motion-micro: 120ms;
+    --motion-base: 180ms;
+    --motion-panel: 240ms;
+    --ease-out: cubic-bezier(.2, .8, .2, 1);
+  }
+
+  body[data-theme='dark'] {
+    color-scheme: dark;
+
+    --bg: #000000;
+    --surface: #0e0e10;
+    --surface-raised: #151518;
+    --surface-glass: rgb(22 22 26 / 74%);
+    --surface-sunken: #0a0a0c;
+
+    --fill: rgb(255 255 255 / 6%);
+    --fill-2: rgb(255 255 255 / 10%);
+    --border: rgb(255 255 255 / 7%);
+    --border-2: rgb(255 255 255 / 11%);
+    --border-strong: rgb(255 255 255 / 20%);
+
+    --text: #ffffff;
+    --text-2: #a9adb6;
+    --text-3: #70747d;
+
+    --accent: #e0754c;
+    --accent-text: #1a0f0a;
+    --accent-bg: rgb(224 117 76 / 14%);
+
+    --ok: #4ccf92;
+    --ok-bg: rgb(76 207 146 / 13%);
+    --warn: #f0bd2e;
+    --warn-bg: rgb(240 189 46 / 13%);
+    --danger: #f07167;
+    --danger-bg: rgb(240 113 103 / 13%);
+    --info: #6ea8ff;
+
+    --user-bubble: #2b2320;
+    --user-bubble-border: #443630;
+
+    --code-bg: #121214;
+    --code-border: rgb(255 255 255 / 8%);
+
+    /* 深色下光谱提亮，保持发光感。 */
+    --energy-1: #6b8cff;
+    --energy-2: #8a7bff;
+    --energy-3: #b476ff;
+    --energy-4: #d67bff;
+    --energy-5: #f07cff;
+
+    --inner-hi: inset 0 1px 0 rgb(255 255 255 / 7%);
+    --inner-hi-strong: inset 0 1px 0 rgb(255 255 255 / 12%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 50%);
+    --shadow-card: inset 0 1px 0 rgb(255 255 255 / 5%), 0 18px 50px rgb(0 0 0 / 55%);
+    --shadow-float: inset 0 1px 0 rgb(255 255 255 / 8%), 0 26px 70px rgb(0 0 0 / 72%), 0 6px 18px rgb(0 0 0 / 50%);
+    --shadow-composer: inset 0 1px 0 rgb(255 255 255 / 6%), 0 16px 46px rgb(0 0 0 / 55%);
+  }
+
+  /* 另外两套配色只演示强调色与画布，光谱作为品牌签名保持不变。 */
+  body[data-palette='indigo'] {
+    --bg: #f3f4f6;
+    --accent: #5e6ad2;
+    --accent-bg: rgb(94 106 210 / 10%);
+    --user-bubble: #eceefb;
+    --user-bubble-border: #d9ddf6;
+  }
+  body[data-theme='dark'][data-palette='indigo'] {
+    --bg: #050506;
+    --surface: #0d0e11;
+    --surface-raised: #15161b;
+    --accent: #7170ff;
+    --accent-bg: rgb(113 112 255 / 15%);
+    --user-bubble: #20222f;
+    --user-bubble-border: #333750;
+  }
+  body[data-palette='catppuccin'] {
+    --bg: #e6e9ef;
+    --accent: #8839ef;
+    --accent-bg: rgb(136 57 239 / 10%);
+    --user-bubble: #efe8f8;
+    --user-bubble-border: #e0d2f4;
+  }
+  body[data-theme='dark'][data-palette='catppuccin'] {
+    --bg: #11111b;
+    --surface: #181825;
+    --surface-raised: #1e1e2e;
+    --surface-glass: rgb(30 30 46 / 76%);
+    --accent: #cba6f7;
+    --accent-text: #1e1e2e;
+    --accent-bg: rgb(203 166 247 / 15%);
+    --user-bubble: #28283c;
+    --user-bubble-border: #3c3c57;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: var(--fs-body-sm);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: 'kern' 1, 'liga' 1;
+    transition: background-color var(--motion-panel) ease, color var(--motion-panel) ease;
+  }
+
+  button, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  ::selection { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: 2px;
+  }
+
+  svg { display: block; flex: none; }
+
+  /* ---------- 整体骨架：画布 + 主卡片 + 悬浮检视器 ---------- */
+
+  .app {
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr) 388px;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  /* ---------- 侧栏：落在画布上，不画竖线 ---------- */
+
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 6px 6px 2px;
+    background:
+      radial-gradient(70% 42% at 18% 0%, color-mix(in srgb, var(--accent) 6%, transparent), transparent 72%);
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 36px;
+    padding: 0 6px;
+    margin-bottom: 12px;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    background:
+      radial-gradient(120% 120% at 20% 10%, rgb(255 255 255 / 34%), transparent 52%),
+      linear-gradient(145deg, #d76a3f, var(--accent) 58%, #8f3a1d);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent), inset 0 1px 0 rgb(255 255 255 / 35%);
+  }
+
+  .brand-name {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .brand-sub {
+    margin-left: auto;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--fill);
+    color: var(--text-3);
+    font-size: var(--fs-caption);
+    letter-spacing: 0.02em;
+  }
+
+  .new-chat {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    margin: 0 2px 12px;
+    padding: 0 11px;
+    border: 1px solid var(--border-2);
+    border-radius: 11px;
+    background: linear-gradient(180deg, var(--surface-raised), color-mix(in srgb, var(--surface) 92%, var(--bg)));
+    box-shadow: var(--shadow-xs), var(--inner-hi);
+    color: var(--text);
+    font-size: var(--fs-body-sm);
+    font-weight: 500;
+    transition: border-color var(--motion-micro) ease, box-shadow var(--motion-micro) ease, transform var(--motion-micro) ease;
+  }
+  .new-chat svg { color: var(--accent); }
+  .new-chat kbd {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    color: var(--text-3);
+  }
+  .new-chat:hover { border-color: var(--border-strong); box-shadow: var(--shadow-xs), var(--inner-hi); }
+  .new-chat:active { transform: translateY(1px); }
+
+  .side-nav { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
+  .side-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-body-sm);
+    text-align: left;
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .side-nav-item svg { color: var(--text-3); }
+  .side-nav-item:hover { background: var(--fill); color: var(--text); }
+  .side-nav-item[aria-current='page'] { background: var(--fill); color: var(--text); font-weight: 500; }
+  .side-nav-item[aria-current='page'] svg { color: var(--text-2); }
+  .side-nav-item .count {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    color: var(--text-3);
+  }
+
+  .side-section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 6px;
+    color: var(--text-3);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+  }
+  .side-section .count { font-family: var(--mono); font-weight: 400; letter-spacing: 0; }
+
+  .chat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 8px;
+    scrollbar-width: none;
+  }
+  .chat-list::-webkit-scrollbar { display: none; }
+
+  .chat-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    background: transparent;
+    text-align: left;
+    transition: background-color var(--motion-micro) ease, border-color var(--motion-micro) ease;
+  }
+  .chat-item:hover { background: var(--fill); }
+  .chat-item[aria-current='true'] {
+    background: var(--surface);
+    border-color: var(--border);
+    box-shadow: var(--shadow-xs), var(--inner-hi);
+  }
+  .chat-item[aria-current='true']::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 10px;
+    bottom: 10px;
+    width: 2.5px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+  }
+
+  .chat-ring {
+    position: relative;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--fill);
+    color: var(--text-3);
+  }
+  .chat-ring svg { width: 11px; height: 11px; }
+  .chat-item.is-active .chat-ring { background: var(--accent-bg); color: var(--accent); }
+  .chat-item.is-running .chat-ring {
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--info) 55%, transparent);
+    animation: ring-breathe 2.2s ease-in-out infinite;
+  }
+  .chat-item.is-running .chat-ring::after {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 1.5px solid transparent;
+    border-top-color: var(--info);
+    animation: spin 1.1s linear infinite;
+  }
+  .chat-item.is-waiting {
+    background: color-mix(in srgb, var(--warn-bg) 70%, transparent);
+    border-color: color-mix(in srgb, var(--warn) 16%, transparent);
+  }
+  .chat-item.is-waiting .chat-ring { color: var(--warn); background: transparent; }
+
+  .chat-item-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .chat-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-body-sm);
+    font-weight: 400;
+    color: var(--text);
+  }
+  .chat-item[aria-current='true'] .chat-title { font-weight: 500; }
+  .chat-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-caption);
+    color: var(--text-3);
+  }
+  .chat-item.is-waiting .chat-meta { color: var(--warn); }
+
+  .side-foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 4px 2px;
+  }
+  .conn-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-glass);
+    backdrop-filter: blur(16px);
+    box-shadow: var(--inner-hi);
+    color: var(--text-2);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+  }
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
+  }
+  .side-foot .grow { flex: 1; }
+
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-3);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .icon-btn:hover { background: var(--fill); color: var(--text); }
+
+  /* ---------- 主区：独立表面卡片 ---------- */
+
+  .main {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--surface);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .thread-head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 54px;
+    padding: 0 16px 0 20px;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(16px);
+  }
+  .thread-head-main { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .thread-crumb {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    letter-spacing: 0.01em;
+    color: var(--text-3);
+  }
+  .thread-title-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .thread-head h1 {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-body);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .branch-chip {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: var(--radius-xs);
+    background: var(--fill);
+    color: var(--text-3);
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+  }
+  .thread-head .grow { flex: 1; }
+
+  .head-agent {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .agent-mark {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(145deg, #2a2c31, #17181a);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%);
+  }
+  body[data-theme='dark'] .agent-mark { background: linear-gradient(145deg, #3b3e46, #23252b); }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--inner-hi);
+    color: var(--text-2);
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+  }
+  .status-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+  .status-pill.is-running { color: var(--text); }
+  .status-pill.is-running .status-dot {
+    background: var(--energy-3);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--energy-3) 20%, transparent);
+    animation: pulse-dot 1.6s ease-in-out infinite;
+  }
+
+  /* 会话流 */
+
+  .thread-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 34px 18px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-3) 40%, transparent) transparent;
+  }
+  .thread-scroll::-webkit-scrollbar { width: 8px; }
+  .thread-scroll::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--text-3) 40%, transparent);
+    background-clip: padding-box;
+  }
+
+  .thread {
+    max-width: 720px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .msg-user {
+    align-self: flex-end;
+    max-width: 78%;
+    padding: 10px 14px;
+    border: 1px solid var(--user-bubble-border);
+    border-radius: 16px 16px 4px 16px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--user-bubble) 88%, #fff), var(--user-bubble));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%);
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--text);
+    text-wrap: pretty;
+  }
+  body[data-theme='dark'] .msg-user {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--user-bubble) 86%, #fff 4%), var(--user-bubble));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+  }
+
+  .turn { display: flex; flex-direction: column; gap: 12px; }
+  .turn-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-small);
+  }
+  .turn-head .agent-mark { width: 22px; height: 22px; border-radius: 7px; }
+  .turn-name { font-weight: 600; font-size: var(--fs-body-sm); }
+  .turn-model, .turn-time { color: var(--text-3); font-size: var(--fs-caption); }
+  .turn-time { margin-left: auto; font-family: var(--mono); }
+
+  .turn-body {
+    padding-left: 30px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: var(--fs-body);
+    line-height: 1.7;
+    color: var(--text);
+    text-wrap: pretty;
+  }
+  .turn-body p { margin: 0; }
+  .turn-body code.inline {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--fill);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 0.86em;
+    color: var(--text-2);
+  }
+
+  /* 过程时间线：30px 行高，细线串联 */
+  .tool-timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-left: 6px;
+    padding-left: 18px;
+    border-left: 1px solid var(--border-2);
+  }
+  .tool-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    font-size: var(--fs-small);
+    color: var(--text-2);
+  }
+  .tool-row::before {
+    content: '';
+    position: absolute;
+    left: -23px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.5px solid var(--border-strong);
+    background: var(--surface);
+  }
+  .tool-row.is-done::before {
+    border-color: color-mix(in srgb, var(--ok) 70%, transparent);
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 14%, transparent);
+  }
+  .tool-row.is-running::before {
+    border-color: var(--energy-3);
+    background: color-mix(in srgb, var(--energy-3) 30%, var(--surface));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--energy-3) 16%, transparent);
+  }
+  .tool-icon { color: var(--text-3); }
+  .tool-row .tool-label { color: var(--text); font-weight: 500; }
+  .tool-row .tool-target { font-family: var(--mono); font-size: var(--fs-caption); color: var(--text-2); }
+  .tool-row .tool-stat {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+  }
+  .stat-add { color: var(--ok); }
+  .stat-del { color: var(--danger); }
+  .tool-row .tool-state { margin-left: auto; color: var(--ok); font-size: var(--fs-caption); }
+  .tool-row .tool-meta { margin-left: auto; color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); }
+
+  .code-block {
+    border: 1px solid var(--code-border);
+    border-radius: var(--radius);
+    background: var(--code-bg);
+    overflow: hidden;
+    box-shadow: var(--inner-hi);
+  }
+  .code-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 10px 0 13px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-3);
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+  }
+  .code-head .icon-btn { width: 24px; height: 24px; margin-left: auto; border-radius: 6px; }
+  .code-block pre {
+    margin: 0;
+    padding: 11px 13px 12px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--text-2);
+  }
+  .code-block .c-comment { color: var(--text-3); }
+  .code-block .c-prop { color: var(--text); }
+  .code-block .c-value-1 { color: var(--energy-1); }
+  .code-block .c-value-2 { color: var(--energy-3); }
+  .code-block .c-value-3 { color: var(--energy-5); }
+
+  .turn-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 30px;
+    color: var(--text-3);
+    font-size: var(--fs-caption);
+    font-family: var(--mono);
+  }
+  .turn-foot svg { color: var(--ok); }
+
+  /* ---------- 输入区 ---------- */
+
+  .composer-area {
+    flex: none;
+    padding: 16px 22px 18px;
+    background: linear-gradient(to top, var(--surface) 72%, transparent);
+  }
+  .composer-wrap {
+    position: relative;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+
+  .composer {
+    position: relative;
+    padding: 14px 14px 10px 16px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-composer);
+    background: linear-gradient(180deg, var(--surface-raised), color-mix(in srgb, var(--surface-raised) 94%, var(--bg)));
+    box-shadow: var(--shadow-composer), var(--inner-hi);
+    transition: border-color var(--motion-base) ease, box-shadow var(--motion-base) ease;
+  }
+  .composer:focus-within {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-composer), var(--inner-hi), 0 0 0 4px color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+
+  /* 运行态：一圈极细的锥形能量流光，只在跑的时候出现 */
+  @property --aura-angle {
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
+  }
+  .composer.is-running::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: calc(var(--radius-composer) + 1px);
+    padding: 1.5px;
+    background: conic-gradient(
+      from var(--aura-angle),
+      transparent 0 48%,
+      color-mix(in srgb, var(--energy-2) 75%, transparent) 65%,
+      var(--energy-3) 78%,
+      var(--energy-5) 88%,
+      transparent 100%
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: aura-spin 5s linear infinite;
+    pointer-events: none;
+  }
+  @keyframes aura-spin { to { --aura-angle: 360deg; } }
+
+  .composer-input { position: relative; }
+  .composer textarea {
+    display: block;
+    width: 100%;
+    min-height: 48px;
+    max-height: 180px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    resize: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 15.5px;
+    line-height: 1.65;
+    field-sizing: content;
+    scrollbar-width: thin;
+  }
+  .composer textarea::placeholder { color: var(--text-3); }
+
+  .composer-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .composer-bar .grow { flex: 1; }
+
+  .permission-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .permission-pill svg { color: var(--text-3); }
+  .permission-pill:hover { background: var(--fill); color: var(--text); }
+  .permission-pill:hover svg { color: var(--text-2); }
+
+  .context-meter {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-3);
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .context-meter:hover { background: var(--fill); color: var(--text-2); }
+  .context-meter svg { transform: rotate(-90deg); }
+  .context-track { fill: none; stroke: var(--fill-2); stroke-width: 2; }
+  .context-arc { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+
+  /* 模型胶囊 + 强度徽标 */
+  .model-anchor { display: inline-flex; }
+
+  .model-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 8px 0 10px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs), var(--inner-hi);
+    color: var(--text);
+    font-size: var(--fs-small);
+    transition: border-color var(--motion-micro) ease, box-shadow var(--motion-micro) ease;
+  }
+  .model-pill:hover { border-color: var(--border-strong); box-shadow: var(--shadow-xs), var(--inner-hi); }
+  .model-pill[aria-expanded='true'] { border-color: var(--border-strong); }
+
+  .model-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--energy-1), var(--energy-3) 55%, var(--energy-5));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--energy-3) 16%, transparent);
+  }
+  .model-name {
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    white-space: nowrap;
+  }
+  .effort-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--effort-color, var(--energy-3)) 13%, transparent);
+    color: color-mix(in srgb, var(--effort-color, var(--energy-3)) 72%, var(--text));
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background-color var(--motion-base) ease, color var(--motion-base) ease;
+  }
+  .effort-spark {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--effort-color, var(--energy-3));
+    box-shadow: 0 0 6px color-mix(in srgb, var(--effort-color, var(--energy-3)) 70%, transparent);
+    transition: background-color var(--motion-base) ease, box-shadow var(--motion-base) ease;
+  }
+
+  /* 发送：空态幽灵、就绪能量球、运行停止 */
+  .send {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    margin-left: 2px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-3);
+    transition: transform var(--motion-base) var(--ease-out), background-color var(--motion-base) ease, box-shadow var(--motion-base) ease, color var(--motion-base) ease, filter var(--motion-base) ease;
+  }
+  .send svg { display: none; }
+  .send[data-mode='empty'] .send-arrow { display: block; }
+  .send[data-mode='ready'] .send-arrow { display: block; }
+  .send[data-mode='ready'] {
+    background: linear-gradient(135deg, var(--energy-1), var(--energy-2) 38%, var(--energy-3) 66%, var(--energy-4) 86%, var(--energy-5));
+    color: #fff;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 38%),
+      0 2px 6px rgb(0 0 0 / 16%),
+      0 6px 18px color-mix(in srgb, var(--energy-3) 38%, transparent);
+  }
+  .send[data-mode='ready']:hover { transform: scale(1.05); filter: brightness(1.06); }
+  .send[data-mode='ready']:active { transform: scale(0.97); }
+  .send[data-mode='stop'] .send-stop { display: block; }
+  .send[data-mode='stop'] {
+    background: var(--text);
+    color: var(--surface);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 22%), inset 0 1px 0 rgb(255 255 255 / 18%);
+  }
+  .send[data-mode='stop']:hover { transform: scale(1.04); }
+
+  /* ---------- 推理强度能量卡 ---------- */
+
+  .energy-card {
+    position: absolute;
+    right: 14px;
+    bottom: calc(100% + 12px);
+    z-index: 60;
+    width: 304px;
+    padding: 15px 16px 14px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-xl);
+    background: var(--surface-glass);
+    backdrop-filter: blur(24px) saturate(1.35);
+    box-shadow: var(--shadow-float), var(--inner-hi);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(8px) scale(.97);
+    transform-origin: bottom right;
+    transition:
+      opacity 160ms ease,
+      transform var(--motion-base) var(--ease-out),
+      visibility 160ms ease;
+  }
+  .energy-card.is-open {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+
+  .energy-head {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding-top: 2px;
+  }
+  .energy-title {
+    font-size: var(--fs-title);
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+    background: linear-gradient(90deg, var(--energy-1), var(--energy-2), var(--energy-3), var(--energy-4), var(--energy-5));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    transition: filter var(--motion-base) ease;
+  }
+  .energy-title-en {
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--text-3);
+  }
+  .energy-head .icon-btn {
+    position: absolute;
+    right: -4px;
+    top: -2px;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .energy-model-wrap {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    margin-top: 6px;
+  }
+  .energy-model {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .energy-model:hover { background: var(--fill); color: var(--text); }
+  .energy-model svg { color: var(--text-3); transition: transform var(--motion-micro) ease; }
+  .energy-model[aria-expanded='true'] svg { transform: rotate(90deg); }
+
+  .energy-model-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    z-index: 5;
+    min-width: 168px;
+    padding: 4px;
+    border: 1px solid var(--border-2);
+    border-radius: 12px;
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-float), var(--inner-hi);
+    transform: translateX(-50%);
+    display: none;
+  }
+  .energy-model-list.is-open { display: block; }
+  .energy-model-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    text-align: left;
+  }
+  .energy-model-option:hover { background: var(--fill); color: var(--text); }
+  .energy-model-option[aria-selected='true'] { color: var(--text); font-weight: 500; }
+  .energy-model-option svg { margin-left: auto; color: var(--energy-3); }
+
+  .energy-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 12px;
+  }
+
+  .energy-track {
+    --p: 50%;
+    --thumb-color: var(--energy-3);
+    position: relative;
+    flex: 1;
+    height: 30px;
+    border-radius: var(--radius-pill);
+    touch-action: none;
+    cursor: pointer;
+    outline: none;
+  }
+  .energy-track:focus-visible {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+
+  .energy-rail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 10px;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--fill-2);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 8%);
+    transform: translateY(-50%);
+    transition: height 160ms var(--ease-out);
+  }
+  .energy-track:hover .energy-rail,
+  .energy-track.is-dragging .energy-rail { height: 13px; }
+
+  .energy-fill {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, var(--energy-1), var(--energy-2) 25%, var(--energy-3) 50%, var(--energy-4) 75%, var(--energy-5));
+    clip-path: inset(0 calc(100% - var(--p)) 0 0 round 999px);
+    transition: clip-path var(--motion-base) var(--ease-out);
+  }
+  .energy-track.is-dragging .energy-fill { transition: none; }
+  .is-infinite .energy-fill {
+    background-size: 200% 100%;
+    animation: spectrum-shift 2.8s linear infinite;
+  }
+  @keyframes spectrum-shift {
+    from { background-position: 0% 0; }
+    to { background-position: -200% 0; }
+  }
+
+  .energy-ticks {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .energy-ticks i {
+    position: absolute;
+    top: 50%;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: rgb(255 255 255 / 62%);
+    transform: translate(-50%, -50%);
+  }
+
+  .energy-thumb {
+    position: absolute;
+    top: 50%;
+    left: var(--p);
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 28%, #ffffff, #eef0f4 72%);
+    border: 1px solid rgb(0 0 0 / 10%);
+    box-shadow:
+      0 2px 8px rgb(0 0 0 / 20%),
+      0 0 0 4px color-mix(in srgb, var(--thumb-color) 20%, transparent),
+      0 0 18px 2px color-mix(in srgb, var(--thumb-color) 42%, transparent);
+    transform: translate(-50%, -50%);
+    transition:
+      left var(--motion-base) var(--ease-out),
+      box-shadow var(--motion-base) ease,
+      transform 160ms var(--ease-out);
+    will-change: left;
+  }
+  .energy-track.is-dragging .energy-thumb {
+    left: var(--p);
+    transform: translate(-50%, -50%) scale(1.08);
+    transition: box-shadow 160ms ease, transform 160ms ease;
+  }
+
+  .energy-infinity {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border: 1px solid var(--border-2);
+    border-radius: 50%;
+    background: var(--surface);
+    box-shadow: var(--shadow-xs), var(--inner-hi);
+    color: var(--text-2);
+    font-family: var(--font);
+    font-size: 17px;
+    line-height: 1;
+    transition: color var(--motion-micro) ease, border-color var(--motion-micro) ease, background-color var(--motion-base) ease, box-shadow var(--motion-base) ease, transform var(--motion-micro) ease;
+  }
+  .energy-infinity:hover { border-color: var(--border-strong); color: var(--text); }
+  .energy-infinity:active { transform: scale(0.94); }
+  .energy-infinity[aria-pressed='true'] {
+    border-color: transparent;
+    background: linear-gradient(135deg, var(--energy-2), var(--energy-4) 55%, var(--energy-5));
+    color: #fff;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 35%),
+      0 4px 14px color-mix(in srgb, var(--energy-4) 42%, transparent);
+  }
+
+  .energy-scale {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 4px;
+    padding: 0 46px 0 2px;
+    color: var(--text-3);
+    font-size: var(--fs-caption);
+  }
+
+  .energy-desc {
+    min-height: 18px;
+    margin: 11px 0 0;
+    text-align: center;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    line-height: 1.5;
+  }
+
+  /* ---------- 右栏：悬浮检视器 ---------- */
+
+  .dock {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--surface-glass);
+    backdrop-filter: blur(22px) saturate(1.2);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .dock-head {
+    flex: none;
+    padding: 12px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .dock-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--fill);
+  }
+  .dock-tab {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-small);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease, box-shadow var(--motion-micro) ease;
+  }
+  .dock-tab:hover { color: var(--text); }
+  .dock-tab[aria-selected='true'] {
+    background: var(--surface);
+    box-shadow: var(--shadow-xs), var(--inner-hi);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .dock-tab .tab-count {
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    color: var(--text-3);
+  }
+
+  .dock-path {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 2px;
+    color: var(--text-3);
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    min-width: 0;
+  }
+  .dock-path span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dock-path .branch-chip { margin-left: auto; }
+
+  .dock-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-3) 40%, transparent) transparent;
+  }
+
+  .metric-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+    box-shadow: var(--inner-hi);
+    overflow: hidden;
+  }
+  .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px 9px;
+  }
+  .metric + .metric { border-left: 1px solid var(--border); }
+  .metric-label { color: var(--text-3); font-size: var(--fs-caption); }
+  .metric-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-delta { font-size: var(--fs-caption); font-family: var(--mono); font-weight: 400; letter-spacing: 0; }
+
+  .dock-section { display: flex; flex-direction: column; gap: 6px; }
+  .dock-section-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 2px;
+    color: var(--text-3);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    letter-spacing: 0.05em;
+  }
+  .dock-section-title .right { margin-left: auto; font-family: var(--mono); font-weight: 400; letter-spacing: 0; }
+
+  .change-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    height: 34px;
+    padding: 0 8px;
+    border-radius: 9px;
+    transition: background-color var(--motion-micro) ease;
+  }
+  .change-row:hover { background: var(--fill); }
+  .change-badge {
+    width: 16px;
+    flex: none;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+  }
+  .change-badge.is-mod { color: var(--info); }
+  .change-badge.is-add { color: var(--ok); }
+  .change-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: var(--fs-small);
+    color: var(--text);
+  }
+  .change-stats {
+    margin-left: auto;
+    display: inline-flex;
+    gap: 5px;
+    flex: none;
+    font-family: var(--mono);
+    font-size: var(--fs-caption);
+  }
+
+  .check-card {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+    box-shadow: var(--inner-hi);
+    padding: 4px;
+  }
+  .check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 8px;
+    border-radius: 9px;
+    font-size: var(--fs-small);
+    color: var(--text-2);
+  }
+  .check-row + .check-row { border-top: 1px solid var(--border); border-radius: 0; }
+  .check-row svg { color: var(--ok); }
+  .check-row b { color: var(--text); font-weight: 500; }
+  .check-row .mono { margin-left: auto; font-family: var(--mono); font-size: var(--fs-caption); color: var(--text-3); }
+
+  .evidence-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 11px 12px;
+    border: 1px solid color-mix(in srgb, var(--ok) 22%, var(--border));
+    border-radius: 14px;
+    background:
+      radial-gradient(90% 140% at 0% 0%, color-mix(in srgb, var(--ok) 9%, transparent), transparent 70%),
+      color-mix(in srgb, var(--surface-raised) 88%, transparent);
+    box-shadow: var(--inner-hi);
+  }
+  .seal {
+    width: 30px;
+    height: 30px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--ok);
+    border: 1px solid color-mix(in srgb, var(--ok) 36%, transparent);
+    background: color-mix(in srgb, var(--ok) 11%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 6%, transparent);
+  }
+  .evidence-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .evidence-title { font-size: var(--fs-small); font-weight: 500; color: var(--text); }
+  .evidence-sub { font-size: var(--fs-caption); color: var(--text-3); }
+
+  /* ---------- 原型控制条 ---------- */
+
+  .proto-bar {
+    position: fixed;
+    right: 24px;
+    bottom: 18px;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px 5px 11px;
+    border: 1px solid var(--border-2);
+    border-radius: var(--radius-pill);
+    background: var(--surface-glass);
+    backdrop-filter: blur(20px) saturate(1.3);
+    box-shadow: var(--shadow-float), var(--inner-hi);
+  }
+  .proto-label { color: var(--text-3); font-size: var(--fs-caption); letter-spacing: 0.04em; }
+  .proto-seg {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--fill);
+  }
+  .proto-seg button,
+  .proto-toggle {
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-2);
+    font-size: var(--fs-caption);
+    transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+  }
+  .proto-seg button.is-active,
+  .proto-toggle.is-active {
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .proto-toggle { border: 1px solid var(--border-2); background: var(--surface); }
+  .proto-toggle.is-active {
+    border-color: color-mix(in srgb, var(--energy-3) 40%, transparent);
+    color: color-mix(in srgb, var(--energy-3) 75%, var(--text));
+  }
+  .proto-palettes { display: flex; gap: 5px; padding: 0 4px 0 2px; }
+  .proto-palette {
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgb(0 0 0 / 14%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%);
+    transition: transform var(--motion-micro) ease, box-shadow var(--motion-micro) ease;
+  }
+  .proto-palette:hover { transform: scale(1.12); }
+  .proto-palette[data-palette-btn='terracotta'] { background: #c2542d; }
+  .proto-palette[data-palette-btn='indigo'] { background: #5e6ad2; }
+  .proto-palette[data-palette-btn='catppuccin'] { background: #8839ef; }
+  .proto-palette.is-active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--text-3); }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes ring-breathe {
+    0%, 100% { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--info) 55%, transparent); }
+    50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 18%, transparent); }
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+  }
+</style>
+</head>
+<body data-theme="light" data-palette="terracotta">
+  <div class="app">
+    <!-- 侧栏：落在画布上 -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 2.5 13 13H3L8 2.5Z"/>
+            <path d="M5.6 9.4h4.8"/>
+          </svg>
+        </span>
+        <span class="brand-name">Antumi</span>
+        <span class="brand-sub">本地</span>
+      </div>
+
+      <button type="button" class="new-chat">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+          <path d="M8 3.2v9.6M3.2 8h9.6"/>
+        </svg>
+        新会话
+        <kbd>⌘N</kbd>
+      </button>
+
+      <nav class="side-nav" aria-label="主导航">
+        <button type="button" class="side-nav-item" aria-current="page">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3.5h10v7.2H7.4L4.6 13v-2.3H3z"/>
+          </svg>
+          会话
+          <span class="count">5</span>
+        </button>
+        <button type="button" class="side-nav-item">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="10" height="10" rx="2.2"/>
+            <path d="M5.8 6.4h4.4M5.8 9.4h2.8"/>
+          </svg>
+          任务
+        </button>
+        <button type="button" class="side-nav-item">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="5.2"/>
+            <path d="M8 5.2V8l1.9 1.2"/>
+          </svg>
+          总览
+          <span class="count">2</span>
+        </button>
+        <button type="button" class="side-nav-item">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4.4h10v7.2H3z"/>
+            <path d="M3 7h10"/>
+          </svg>
+          收件箱
+        </button>
+      </nav>
+
+      <div class="side-section">
+        <span>会话</span>
+        <span class="count">5</span>
+      </div>
+      <div class="chat-list">
+        <button type="button" class="chat-item is-active" aria-current="true">
+          <span class="chat-ring" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.2h8.4v5.6H7.2L5 11.8V9.8H3.8z"/></svg>
+          </span>
+          <span class="chat-item-main">
+            <span class="chat-title">重做输入框底部工具行</span>
+            <span class="chat-meta">刚刚 · Workbench</span>
+          </span>
+        </button>
+        <button type="button" class="chat-item is-running">
+          <span class="chat-ring" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.2h8.4v5.6H7.2L5 11.8V9.8H3.8z"/></svg>
+          </span>
+          <span class="chat-item-main">
+            <span class="chat-title">重构分屏预览动画</span>
+            <span class="chat-meta">运行中 · 3 分钟前</span>
+          </span>
+        </button>
+        <button type="button" class="chat-item is-waiting">
+          <span class="chat-ring" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4.5v4.2M8 11.2v.2"/></svg>
+          </span>
+          <span class="chat-item-main">
+            <span class="chat-title">核对 TFS 映射字段</span>
+            <span class="chat-meta">等你回答 · 12 分钟前</span>
+          </span>
+        </button>
+        <button type="button" class="chat-item">
+          <span class="chat-ring" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.2h8.4v5.6H7.2L5 11.8V9.8H3.8z"/></svg>
+          </span>
+          <span class="chat-item-main">
+            <span class="chat-title">修复 Windows 托盘图标</span>
+            <span class="chat-meta">2 小时前 · Workbench</span>
+          </span>
+        </button>
+        <button type="button" class="chat-item">
+          <span class="chat-ring" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.2h8.4v5.6H7.2L5 11.8V9.8H3.8z"/></svg>
+          </span>
+          <span class="chat-item-main">
+            <span class="chat-title">整理发布说明与变更日志</span>
+            <span class="chat-meta">昨天 · Antumi</span>
+          </span>
+        </button>
+      </div>
+
+      <div class="side-foot">
+        <span class="conn-pill" title="core 已连接">
+          <i class="conn-dot" aria-hidden="true"></i>
+          core 在线
+        </span>
+        <span class="grow"></span>
+        <button type="button" class="icon-btn" title="命令面板 ⌘K" aria-label="命令面板">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 3.5 2.8 8 6 12.5M10 3.5 13.2 8 10 12.5"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" title="设置" aria-label="设置">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="2.1"/>
+            <path d="M8 2.4v1.4M8 12.2v1.4M2.4 8h1.4M12.2 8h1.4M4 4l1 1M11 11l1 1M12 4l-1 1M5 11l-1 1"/>
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 主区 -->
+    <main class="main">
+      <header class="thread-head">
+        <div class="thread-head-main">
+          <span class="thread-crumb">Workbench / renderer-next / conversation</span>
+          <div class="thread-title-row">
+            <h1>重做输入框底部工具行</h1>
+            <span class="branch-chip">p1-4-shell-cutover</span>
+          </div>
+        </div>
+        <span class="grow"></span>
+        <span class="head-agent">
+          <span class="agent-mark" aria-hidden="true">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 2.4 13 12.8H3L8 2.4Z"/>
+            </svg>
+          </span>
+          Codex
+        </span>
+        <span class="status-pill" id="statusPill">
+          <i class="status-dot" aria-hidden="true"></i>
+          <span id="statusText">已完成</span>
+        </span>
+        <button type="button" class="icon-btn" title="分屏" aria-label="分屏">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2.5" y="3" width="11" height="10" rx="2"/>
+            <path d="M8 3v10"/>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" title="更多" aria-label="更多">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
+            <circle cx="4" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12" cy="8" r="1.1"/>
+          </svg>
+        </button>
+      </header>
+
+      <div class="thread-scroll">
+        <div class="thread">
+          <div class="msg-user">
+            底部工具行太散：权限和发送在抢颜色，推理强度只是小字。
+          </div>
+
+          <section class="turn">
+            <div class="turn-head">
+              <span class="agent-mark" aria-hidden="true">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 2.4 13 12.8H3L8 2.4Z"/>
+                </svg>
+              </span>
+              <span class="turn-name">Codex</span>
+              <span class="turn-model">Astra · 高</span>
+              <span class="turn-time">14:32</span>
+            </div>
+
+            <div class="turn-body">
+              <p>底部收成一条安静的工具行：权限回到中性色，上下文改成细环，模型和强度合成一个光谱入口。</p>
+
+              <div class="tool-timeline">
+                <div class="tool-row is-done">
+                  <svg class="tool-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/>
+                  </svg>
+                  <span class="tool-label">读取</span>
+                  <span class="tool-target">composer.css</span>
+                  <span class="tool-meta">218 行</span>
+                </div>
+                <div class="tool-row is-done">
+                  <svg class="tool-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9.8 2.8 13.2 6.2 6 13.4H2.6V10z"/>
+                  </svg>
+                  <span class="tool-label">编辑</span>
+                  <span class="tool-target">ModelEnergyPicker.tsx</span>
+                  <span class="tool-stat"><span class="stat-add">+126</span><span class="stat-del">−0</span></span>
+                </div>
+                <div class="tool-row is-done">
+                  <svg class="tool-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3.5 4.5 6.8 8l-3.3 3.5M8.5 11.5h4"/>
+                  </svg>
+                  <span class="tool-label">运行</span>
+                  <span class="tool-target">pnpm test</span>
+                  <span class="tool-state">通过</span>
+                </div>
+              </div>
+
+              <div class="code-block">
+                <div class="code-head">
+                  <span>tokens.css</span>
+                  <span>能量光谱</span>
+                  <button type="button" class="icon-btn" title="复制" aria-label="复制代码">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="5" y="5" width="8" height="8" rx="2"/><path d="M3 10.5V4.2A1.2 1.2 0 0 1 4.2 3h6.3"/>
+                    </svg>
+                  </button>
+                </div>
+                <pre><span class="c-comment">/* 光谱只服务于智能语义，不铺卡片、不做背景 */</span>
+<span class="c-prop">--energy-1</span>: <span class="c-value-1">#3f6bf5</span>;  <span class="c-comment">/* 低 */</span>
+<span class="c-prop">--energy-3</span>: <span class="c-value-2">#7d4ff2</span>;  <span class="c-comment">/* 高 */</span>
+<span class="c-prop">--energy-5</span>: <span class="c-value-3">#c94ee4</span>;  <span class="c-comment">/* 极高 */</span></pre>
+              </div>
+
+              <p>强度卡保留 Codex 的拖拽渐变，轨道只在拖拽时展开，收在一张玻璃卡里。</p>
+            </div>
+
+            <div class="turn-foot">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>
+              </svg>
+              3 步 · 用时 8 秒
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 输入区 -->
+      <div class="composer-area">
+        <div class="composer-wrap">
+          <div class="composer" id="composer">
+            <div class="composer-input">
+              <textarea
+                id="composerInput"
+                rows="1"
+                placeholder="和 Codex 一起工作…"
+                aria-label="输入消息"
+              >把输入框底部的模型和推理强度重做一下，参考 Codex 的渐变拖拽，但整体更克制。</textarea>
+            </div>
+
+            <div class="composer-bar">
+              <button type="button" class="icon-btn" title="添加文件或图片" aria-label="添加文件或图片">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <path d="M8 3.2v9.6M3.2 8h9.6"/>
+                </svg>
+              </button>
+
+              <button type="button" class="permission-pill" title="当前权限：完全访问">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 2.4 12.6 4v3.6c0 2.8-1.7 4.7-4.6 6-2.9-1.3-4.6-3.2-4.6-6V4L8 2.4Z"/>
+                  <path d="M5.9 8.1 7.4 9.6 10.2 6.6"/>
+                </svg>
+                完全访问
+              </button>
+
+              <span class="grow"></span>
+
+              <button type="button" class="context-meter" title="上下文已用 38% · 76k / 200k tokens">
+                <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+                  <circle class="context-track" cx="8" cy="8" r="5.5"/>
+                  <circle class="context-arc" cx="8" cy="8" r="5.5" stroke-dasharray="13.1 34.6"/>
+                </svg>
+                38%
+              </button>
+
+              <div class="model-anchor" id="modelAnchor">
+                <button type="button" class="model-pill" id="modelPill" aria-haspopup="dialog" aria-expanded="true">
+                  <i class="model-dot" aria-hidden="true"></i>
+                  <span class="model-name" id="modelName">6.3 Astra</span>
+                  <span class="effort-badge" id="effortBadge">
+                    <i class="effort-spark" aria-hidden="true"></i>
+                    <span id="effortLabel">高</span>
+                  </span>
+                </button>
+
+                <div class="energy-card is-open" id="energyCard" role="dialog" aria-label="模型与推理强度">
+                  <div class="energy-head">
+                    <span class="energy-title" id="energyTitle">高</span>
+                    <span class="energy-title-en" id="energyTitleEn">High</span>
+                    <button type="button" class="icon-btn" id="effortReset" title="恢复默认档位" aria-label="恢复默认档位">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M13 8a5 5 0 1 1-1.5-3.5"/>
+                        <path d="M13 2.8v2.4h-2.4"/>
+                      </svg>
+                    </button>
+                  </div>
+
+                  <div class="energy-model-wrap">
+                    <button type="button" class="energy-model" id="energyModelBtn" aria-haspopup="listbox" aria-expanded="false">
+                      <span id="energyModelName">6.3 Astra</span>
+                      <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M6 3.5 10.5 8 6 12.5"/>
+                      </svg>
+                    </button>
+                    <div class="energy-model-list" id="energyModelList" role="listbox" aria-label="选择模型">
+                      <button type="button" class="energy-model-option" role="option" aria-selected="true" data-model="6.3 Astra">
+                        6.3 Astra
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.4 6.6 11.5 12.5 4.8"/></svg>
+                      </button>
+                      <button type="button" class="energy-model-option" role="option" aria-selected="false" data-model="6.3 Astra Mini">
+                        6.3 Astra Mini
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.4 6.6 11.5 12.5 4.8"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="energy-slider-row">
+                    <div
+                      class="energy-track"
+                      id="effortTrack"
+                      role="slider"
+                      tabindex="0"
+                      aria-label="推理强度"
+                      aria-valuemin="0"
+                      aria-valuemax="4"
+                      aria-valuenow="2"
+                      aria-valuetext="高"
+                    >
+                      <div class="energy-rail">
+                        <div class="energy-fill" id="energyFill"></div>
+                        <span class="energy-ticks" aria-hidden="true">
+                          <i style="left: 25%"></i><i style="left: 50%"></i><i style="left: 75%"></i>
+                        </span>
+                      </div>
+                      <div class="energy-thumb" id="energyThumb"></div>
+                    </div>
+                    <button type="button" class="energy-infinity" id="infinityBtn" aria-pressed="false" title="最大强度 · 无限推理预算" aria-label="最大强度">∞</button>
+                  </div>
+
+                  <div class="energy-scale" aria-hidden="true">
+                    <span>更快 · 更省</span>
+                    <span>更深 · 更强</span>
+                  </div>
+
+                  <p class="energy-desc" id="energyDesc">深入推理复杂任务</p>
+                </div>
+              </div>
+
+              <button type="button" class="send" id="sendBtn" data-mode="ready" aria-label="发送">
+                <svg class="send-arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 12.5v-9M4.2 7.2 8 3.4l3.8 3.8"/>
+                </svg>
+                <svg class="send-stop" width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
+                  <rect x="3.4" y="3.4" width="9.2" height="9.2" rx="1.6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 右栏检视器 -->
+    <aside class="dock">
+      <div class="dock-head">
+        <div class="dock-tabs" role="tablist" aria-label="检视器">
+          <button type="button" class="dock-tab" role="tab" aria-selected="true">本轮 <span class="tab-count">3</span></button>
+          <button type="button" class="dock-tab" role="tab" aria-selected="false">变更 <span class="tab-count">4</span></button>
+          <button type="button" class="dock-tab" role="tab" aria-selected="false">终端</button>
+        </div>
+        <div class="dock-path">
+          <span>workbench / renderer-next</span>
+          <span class="branch-chip">p1-4</span>
+        </div>
+      </div>
+
+      <div class="dock-body">
+        <div class="metric-strip">
+          <div class="metric">
+            <span class="metric-label">文件</span>
+            <span class="metric-value">4</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">改动</span>
+            <span class="metric-value">+214 <span class="metric-delta stat-del">−26</span></span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">检查</span>
+            <span class="metric-value">2<span style="font-size: 13px; color: var(--text-3);">/2</span></span>
+          </div>
+        </div>
+
+        <div class="dock-section">
+          <div class="dock-section-title">
+            本轮改动
+            <span class="right">+214 −26</span>
+          </div>
+          <div class="change-row">
+            <span class="change-badge is-mod">M</span>
+            <span class="change-name">composer.css</span>
+            <span class="change-stats"><span class="stat-add">+62</span><span class="stat-del">−18</span></span>
+          </div>
+          <div class="change-row">
+            <span class="change-badge is-add">A</span>
+            <span class="change-name">ModelEnergyPicker.tsx</span>
+            <span class="change-stats"><span class="stat-add">+126</span><span class="stat-del">−0</span></span>
+          </div>
+          <div class="change-row">
+            <span class="change-badge is-mod">M</span>
+            <span class="change-name">SelectChip.tsx</span>
+            <span class="change-stats"><span class="stat-add">+14</span><span class="stat-del">−6</span></span>
+          </div>
+          <div class="change-row">
+            <span class="change-badge is-mod">M</span>
+            <span class="change-name">tokens.css</span>
+            <span class="change-stats"><span class="stat-add">+12</span><span class="stat-del">−2</span></span>
+          </div>
+        </div>
+
+        <div class="dock-section">
+          <div class="dock-section-title">检查</div>
+          <div class="check-card">
+            <div class="check-row">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.2"/></svg>
+              <b>类型检查通过</b>
+              <span class="mono">tsc --noEmit</span>
+            </div>
+            <div class="check-row">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.2"/></svg>
+              <b>单元测试通过</b>
+              <span class="mono">pnpm test</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="evidence-card">
+          <span class="seal" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>
+            </svg>
+          </span>
+          <span class="evidence-text">
+            <span class="evidence-title">可以验收</span>
+            <span class="evidence-sub">改动集中在输入框与设计令牌，不触及核心逻辑</span>
+          </span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 原型控制条 -->
+  <div class="proto-bar" role="group" aria-label="原型控制">
+    <span class="proto-label">原型控制</span>
+    <div class="proto-seg">
+      <button type="button" class="is-active" data-theme-btn="light">浅色</button>
+      <button type="button" data-theme-btn="dark">深色</button>
+    </div>
+    <button type="button" class="proto-toggle" id="runToggle" aria-pressed="false">运行态预览</button>
+    <div class="proto-palettes" role="group" aria-label="配色">
+      <button type="button" class="proto-palette is-active" data-palette-btn="terracotta" title="赤陶" aria-label="赤陶"></button>
+      <button type="button" class="proto-palette" data-palette-btn="indigo" title="靛蓝" aria-label="靛蓝"></button>
+      <button type="button" class="proto-palette" data-palette-btn="catppuccin" title="猫爪" aria-label="猫爪"></button>
+    </div>
+  </div>
+
+<script>
+  (() => {
+    'use strict'
+
+    const body = document.body
+    const composer = document.getElementById('composer')
+    const input = document.getElementById('composerInput')
+    const sendBtn = document.getElementById('sendBtn')
+    const statusPill = document.getElementById('statusPill')
+    const statusText = document.getElementById('statusText')
+    const runToggle = document.getElementById('runToggle')
+
+    /* ---------- 推理强度 ---------- */
+
+    const LEVELS = [
+      { label: '低', en: 'Light', color: '--energy-1', desc: '快速响应，适合轻量问答与改写' },
+      { label: '中', en: 'Medium', color: '--energy-2', desc: '速度与质量均衡，日常任务' },
+      { label: '高', en: 'High', color: '--energy-3', desc: '深入推理复杂任务' },
+      { label: '更高', en: 'XHigh', color: '--energy-4', desc: '多步规划与细致核对' },
+      { label: '极高', en: 'Ultra', color: '--energy-5', desc: '最大推理预算，耗时更长' }
+    ]
+
+    const DEFAULT_INDEX = 2
+    let effortIndex = DEFAULT_INDEX
+    let previousIndex = DEFAULT_INDEX
+    let infinite = false
+
+    const anchor = document.getElementById('modelAnchor')
+    const modelPill = document.getElementById('modelPill')
+    const energyCard = document.getElementById('energyCard')
+    const energyTitle = document.getElementById('energyTitle')
+    const energyTitleEn = document.getElementById('energyTitleEn')
+    const energyDesc = document.getElementById('energyDesc')
+    const effortLabel = document.getElementById('effortLabel')
+    const effortBadge = document.getElementById('effortBadge')
+    const track = document.getElementById('effortTrack')
+    const thumb = document.getElementById('energyThumb')
+    const infinityBtn = document.getElementById('infinityBtn')
+    const effortReset = document.getElementById('effortReset')
+
+    function ratioFor(index) {
+      return index / (LEVELS.length - 1)
+    }
+
+    function applyLevelVisual(index) {
+      const level = LEVELS[index]
+      energyTitle.textContent = infinite ? `${level.label} · 无限` : level.label
+      energyTitleEn.textContent = infinite ? 'Unlimited' : level.en
+      energyDesc.textContent = infinite ? '不限制推理预算，适合最难的排查与设计' : level.desc
+      effortLabel.textContent = infinite ? '∞' : level.label
+      track.style.setProperty('--thumb-color', `var(${level.color})`)
+      effortBadge.style.setProperty('--effort-color', `var(${level.color})`)
+    }
+
+    function renderEffort() {
+      const index = effortIndex
+      track.style.setProperty('--p', `${ratioFor(index) * 100}%`)
+      applyLevelVisual(index)
+      track.setAttribute('aria-valuenow', String(index))
+      track.setAttribute('aria-valuetext', infinite ? `${LEVELS[index].label}，无限` : LEVELS[index].label)
+      energyCard.classList.toggle('is-infinite', infinite)
+      infinityBtn.setAttribute('aria-pressed', String(infinite))
+    }
+
+    function setEffort(index, options = {}) {
+      const clamped = Math.max(0, Math.min(LEVELS.length - 1, index))
+      if (options.fromUser && infinite) {
+        infinite = false
+      }
+      effortIndex = clamped
+      renderEffort()
+    }
+
+    function openCard(open) {
+      energyCard.classList.toggle('is-open', open)
+      modelPill.setAttribute('aria-expanded', String(open))
+      if (!open) closeModelList()
+    }
+
+    modelPill.addEventListener('click', () => {
+      openCard(!energyCard.classList.contains('is-open'))
+    })
+
+    document.addEventListener('mousedown', (event) => {
+      if (!(event.target instanceof Node)) return
+      if (!anchor.contains(event.target)) openCard(false)
+    })
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if (modelList.classList.contains('is-open')) {
+          closeModelList()
+        } else {
+          openCard(false)
+        }
+      }
+    })
+
+    /* 拖拽：拖动时拇指跟手，松手吸附到最近档位 */
+    let dragging = false
+    let dragNearest = effortIndex
+
+    function ratioFromEvent(event) {
+      const rect = track.getBoundingClientRect()
+      return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+    }
+
+    function updateDuringDrag(ratio) {
+      track.style.setProperty('--p', `${ratio * 100}%`)
+      const nearest = Math.round(ratio * (LEVELS.length - 1))
+      if (nearest !== dragNearest) {
+        dragNearest = nearest
+        applyLevelVisual(nearest)
+        track.setAttribute('aria-valuenow', String(nearest))
+        track.setAttribute('aria-valuetext', LEVELS[nearest].label)
+      }
+    }
+
+    track.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return
+      dragging = true
+      dragNearest = effortIndex
+      infinite = false
+      track.classList.add('is-dragging')
+      track.setPointerCapture(event.pointerId)
+      track.focus({ preventScroll: true })
+      updateDuringDrag(ratioFromEvent(event))
+    })
+
+    track.addEventListener('pointermove', (event) => {
+      if (!dragging) return
+      updateDuringDrag(ratioFromEvent(event))
+    })
+
+    function endDrag(event) {
+      if (!dragging) return
+      dragging = false
+      track.classList.remove('is-dragging')
+      if (track.hasPointerCapture(event.pointerId)) {
+        track.releasePointerCapture(event.pointerId)
+      }
+      setEffort(dragNearest, { fromUser: true })
+    }
+
+    track.addEventListener('pointerup', endDrag)
+    track.addEventListener('pointercancel', endDrag)
+
+    track.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+        event.preventDefault()
+        setEffort(effortIndex - 1, { fromUser: true })
+      } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        setEffort(effortIndex + 1, { fromUser: true })
+      } else if (event.key === 'Home') {
+        event.preventDefault()
+        setEffort(0, { fromUser: true })
+      } else if (event.key === 'End') {
+        event.preventDefault()
+        setEffort(LEVELS.length - 1, { fromUser: true })
+      }
+    })
+
+    infinityBtn.addEventListener('click', () => {
+      if (!infinite) {
+        previousIndex = effortIndex
+        infinite = true
+        effortIndex = LEVELS.length - 1
+      } else {
+        infinite = false
+        effortIndex = previousIndex
+      }
+      renderEffort()
+    })
+
+    effortReset.addEventListener('click', () => {
+      infinite = false
+      effortIndex = DEFAULT_INDEX
+      renderEffort()
+    })
+
+    /* 模型切换 */
+    const energyModelBtn = document.getElementById('energyModelBtn')
+    const modelList = document.getElementById('energyModelList')
+    const modelName = document.getElementById('modelName')
+    const energyModelName = document.getElementById('energyModelName')
+
+    function closeModelList() {
+      modelList.classList.remove('is-open')
+      energyModelBtn.setAttribute('aria-expanded', 'false')
+    }
+
+    energyModelBtn.addEventListener('click', () => {
+      const open = !modelList.classList.contains('is-open')
+      modelList.classList.toggle('is-open', open)
+      energyModelBtn.setAttribute('aria-expanded', String(open))
+    })
+
+    modelList.addEventListener('click', (event) => {
+      const option = event.target instanceof Element ? event.target.closest('.energy-model-option') : null
+      if (!option) return
+      const name = option.dataset.model
+      modelName.textContent = name
+      energyModelName.textContent = name
+      for (const each of modelList.querySelectorAll('.energy-model-option')) {
+        each.setAttribute('aria-selected', String(each === option))
+      }
+      closeModelList()
+    })
+
+    /* ---------- 发送与运行态 ---------- */
+
+    let running = false
+
+    function syncSend() {
+      if (running) {
+        sendBtn.dataset.mode = 'stop'
+        sendBtn.setAttribute('aria-label', '停止')
+        return
+      }
+      sendBtn.dataset.mode = input.value.trim() ? 'ready' : 'empty'
+      sendBtn.setAttribute('aria-label', '发送')
+    }
+
+    input.addEventListener('input', syncSend)
+
+    runToggle.addEventListener('click', () => {
+      running = !running
+      composer.classList.toggle('is-running', running)
+      statusPill.classList.toggle('is-running', running)
+      statusText.textContent = running ? '运行中' : '已完成'
+      runToggle.classList.toggle('is-active', running)
+      runToggle.setAttribute('aria-pressed', String(running))
+      syncSend()
+    })
+
+    /* ---------- 主题与配色 ---------- */
+
+    const themeButtons = [...document.querySelectorAll('[data-theme-btn]')]
+    for (const button of themeButtons) {
+      button.addEventListener('click', () => {
+        body.dataset.theme = button.dataset.themeBtn
+        for (const each of themeButtons) each.classList.toggle('is-active', each === button)
+      })
+    }
+
+    const paletteButtons = [...document.querySelectorAll('[data-palette-btn]')]
+    for (const button of paletteButtons) {
+      button.addEventListener('click', () => {
+        body.dataset.palette = button.dataset.paletteBtn
+        for (const each of paletteButtons) each.classList.toggle('is-active', each === button)
+      })
+    }
+
+    renderEffort()
+    syncSend()
+  })()
+</script>
+</body>
+</html>

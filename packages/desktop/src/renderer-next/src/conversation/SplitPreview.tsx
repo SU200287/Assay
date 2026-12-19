@@ -11,11 +11,11 @@ import {
   setSplitGroupDestination,
   setSplitGroupExistingWork,
   setSplitGroupProject,
-  setSplitGroupWorkspace,
   setSplitSharedBrief,
   splitPlanProblem
 } from './split-actions'
 import './split-preview.css'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 export type SplitPreviewProps = {
   /** 为 null 且 loading 为 true 时显示分析中；分析完成且需要拆分时传入计划。 */
@@ -147,13 +147,13 @@ export function SplitPreview({
         <header className="split-preview-head">
           <div>
             <h2>拆分问题</h2>
-            <p>相关的问题留在同一会话，独立的问题拆到新会话或复用已有工作；需要改代码的组可使用独立 worktree。</p>
+            <p>相关的问题留在同一会话，独立的问题拆到新会话或复用已有工作；子会话沿用主会话的工作区和分支，不新建 worktree。</p>
           </div>
         </header>
 
         <label className="split-preview-brief">
           <span>本次公共背景（发送给新会话，可留空）</span>
-          <textarea
+          <AutoGrowTextarea
             value={plan.sharedBrief}
             rows={2}
             maxLength={4000}
@@ -167,7 +167,7 @@ export function SplitPreview({
           <section className="split-project-brief" aria-label="项目长期背景">
             <label className="split-preview-brief">
               <span>项目长期背景（保存后用于该项目以后拆分的新会话；不要写实时状态）</span>
-              <textarea
+              <AutoGrowTextarea
                 value={projectBriefDraft}
                 rows={2}
                 maxLength={4000}
@@ -201,11 +201,6 @@ export function SplitPreview({
         <div className="split-preview-groups">
           {plan.groups.map((group, index) => {
             const previous = plan.groups[index - 1]
-            const projectOption = plan.projects.find((project) => project.path === group.projectPath)
-            const worktreeAvailable = projectOption
-              ? projectOption.worktreeAvailable
-              : plan.worktree.available
-            const worktreeReason = projectOption?.worktreeReason ?? plan.worktree.reason
             const workOptions = existingWorkOptionsFor(plan, group.projectPath)
             const selectedWork = existingWorkIdFor(plan, group)
             const selectedWorkEntry = plan.existingWork.find((work) => work.id === selectedWork)
@@ -304,25 +299,9 @@ export function SplitPreview({
                   ) : null}
 
                   {group.destination === 'new' && !selectedWork ? (
-                    <div className="split-segmented" role="group" aria-label="工作区">
-                      <button
-                        type="button"
-                        aria-pressed={group.workspace === 'shared'}
-                        disabled={busy}
-                        onClick={() => onChange(setSplitGroupWorkspace(plan, group.id, 'shared'))}
-                      >
-                        共享目录
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={group.workspace === 'worktree'}
-                        disabled={busy || !worktreeAvailable}
-                        title={!worktreeAvailable ? worktreeReason ?? '当前配置不能创建 worktree' : undefined}
-                        onClick={() => onChange(setSplitGroupWorkspace(plan, group.id, 'worktree'))}
-                      >
-                        独立 worktree
-                      </button>
-                    </div>
+                    <span className="split-tag" title="子会话沿用主会话或目标项目的现有工作区与分支，不新建 worktree">
+                      沿用现有工作区与分支
+                    </span>
                   ) : null}
 
                   {group.needsCodeChange ? <span className="split-tag">改代码</span> : null}
@@ -341,13 +320,10 @@ export function SplitPreview({
                       : `将在已有工作区 ${selectedWorkEntry.workspacePath ?? ''} 中新开会话，不创建新 worktree。`}
                   </small>
                 ) : null}
-                {group.destination === 'new' && !selectedWork && !worktreeAvailable && group.workspace === 'shared' ? (
-                  <small className="split-group-hint">{worktreeReason ?? '当前配置不能创建 worktree，将使用共享目录'}</small>
-                ) : null}
 
                 <label className="split-group-done">
                   <span>完成标准</span>
-                  <textarea
+                  <AutoGrowTextarea
                     value={group.doneMeans}
                     rows={1}
                     maxLength={600}

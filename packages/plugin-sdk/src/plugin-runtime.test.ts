@@ -239,7 +239,7 @@ describe('plugin SDK pages', () => {
     await old.hello()
     old.call('page', { page: 'dashboard', method: 'status', params: null })
     await old.tick()
-    expect(old.messages.at(-1)).toMatchObject({ type: 'error', error: { message: expect.stringContaining('升级 Antumi') } })
+    expect(old.messages.at(-1)).toMatchObject({ type: 'error', error: { message: expect.stringContaining('升级 Assay') } })
     const h = pageHarness(pages)
     await h.hello(['browser-sessions'])
     h.call('page', { page: 'dashboard', method: 'status', params: null })

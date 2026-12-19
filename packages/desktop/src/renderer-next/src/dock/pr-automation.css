@@ -20,7 +20,7 @@
   align-items: center;
   gap: 5px;
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -34,13 +34,13 @@
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   padding: 2px 5px;
 }
 
 .pr-automation-status {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -68,7 +68,7 @@
 
 .pr-automation-log li {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   overflow-wrap: anywhere;
 }
 
@@ -83,7 +83,7 @@
   align-items: baseline;
   gap: 5px;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -121,7 +121,7 @@
   gap: 5px;
   flex-wrap: wrap;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 .pr-thread-author {
@@ -166,7 +166,7 @@
 .pr-thread-comment p {
   margin: 0;
   color: var(--text-2);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -191,7 +191,7 @@
   gap: 5px;
   flex-wrap: wrap;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
 }
 
 /* 检查名可省略，状态始终可读；颜色仍由 pr-check.ok/bad/warn 统一控制。 */

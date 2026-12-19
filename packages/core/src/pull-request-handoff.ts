@@ -46,8 +46,8 @@ export type FailedCheck = PullRequestCheck & { log?: string | null }
 // agent judges first whether they are its branch's to fix, and hands in a new report for core to
 // check, push and deliver again.
 // All of it beside the branch: nothing to change, and a blocked report says so to the user.
-const AUTOMATIC_JUDGE = '这是 Antumi 自动交回的。先判断失败是不是这个分支的改动造成的，只修这个分支造成的，不要去改无关的代码。如果全部与这个分支无关，就什么都不改，调用 source_report 报 blocked，写明是哪项检查、为什么与这个分支无关。'
-const AUTOMATIC_REVIEW = '这是 Antumi 自动交回的。先判断每条意见是不是针对这个分支的改动，只改针对它的，不要去改无关的代码。如果全部与这个分支无关，就什么都不改，调用 source_report 报 blocked，写明是哪条意见、为什么与这个分支无关。'
+const AUTOMATIC_JUDGE = '这是 Assay 自动交回的。先判断失败是不是这个分支的改动造成的，只修这个分支造成的，不要去改无关的代码。如果全部与这个分支无关，就什么都不改，调用 source_report 报 blocked，写明是哪项检查、为什么与这个分支无关。'
+const AUTOMATIC_REVIEW = '这是 Assay 自动交回的。先判断每条意见是不是针对这个分支的改动，只改针对它的，不要去改无关的代码。如果全部与这个分支无关，就什么都不改，调用 source_report 报 blocked，写明是哪条意见、为什么与这个分支无关。'
 const automaticDone = (noun: string, site: string) => `改完提交到当前分支，不要 push，也不要在 ${site} 上回复或 resolve；做完后调用 source_report 提交一份新的 delivered 总结，我会检查、推送并更新 ${noun}。`
 const untold = (more: number, noun: string) => (more > 0 ? [`另有 ${more} 项没有列在这里，可以在 ${noun} 上查看。`] : [])
 const siteOf = (host: PullRequestHostKind | undefined) => (host === 'gitlab' ? 'GitLab' : 'GitHub')

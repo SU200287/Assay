@@ -35,7 +35,7 @@ describe('DSH policy enforcement', () => {
     await mkdir(outside)
     await symlink(outside, path.join(extra, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
     for (const denied of [path.join(outside, 'a'), path.join(extra, 'escape', 'b'), path.join(extra, 'protected', 'c')]) {
-      await expect(fs.writeText(await fs.resolve(denied), 'no', undefined, undefined, policy)).rejects.toThrow(/Antumi/)
+      await expect(fs.writeText(await fs.resolve(denied), 'no', undefined, undefined, policy)).rejects.toThrow(/Assay/)
     }
     vi.stubEnv(DSH_MODE_ENV, 'readOnly')
     await expect(fs.writeText(file, 'no', undefined, undefined, { ...policy, mode: 'danger-full-access' })).rejects.toThrow(/read-only/)

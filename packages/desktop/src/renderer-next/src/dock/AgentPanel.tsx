@@ -3,6 +3,7 @@ import { agentDescriptor, type AgentCall, type DelegationTarget } from '@antumi/
 import { useCore } from '../core/core'
 import { AgentCompare } from './AgentCompare'
 import { OrchestrationBoard } from './OrchestrationBoard'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 const stateLabel: Record<string, string> = {
   queued: '排队',
@@ -197,7 +198,7 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
           <input type="checkbox" checked={broadcast} onChange={(event) => setBroadcast(event.target.checked)} />
           同一指令同时发给全部可用 Agent，便于对比
         </label>
-        <textarea
+        <AutoGrowTextarea
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
           rows={2}
@@ -269,7 +270,7 @@ export function AgentPanel({ conversationId }: { conversationId: string }) {
               <p className="agent-call-instruction">{call.instruction}</p>
               {intervening === call.id ? (
                 <div className="agent-call-intervene">
-                  <textarea
+                  <AutoGrowTextarea
                     value={note}
                     onChange={(event) => setNote(event.target.value)}
                     rows={2}

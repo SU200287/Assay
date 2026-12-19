@@ -126,7 +126,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       rpc.failAll(new Error('connection closed'))
       markClosed()
       if (!opened) {
-        reject(new Error(`cannot connect to Antumi core`))
+        reject(new Error(`cannot connect to Assay core`))
       }
     }
     socket.onopen = async () => {

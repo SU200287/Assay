@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { TfsChange, TfsChangeKind, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
+import { createPortal } from 'react-dom'
+import type { FileDiff, TfsChange, TfsChangeKind, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
@@ -21,6 +22,17 @@ const KIND_LABEL: Record<TfsChangeKind, string> = {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+// tf diff 返回空差异时按原因给出明确说明；拿不到原因才退回含糊提示。
+function emptyDiffText(reason: FileDiff['emptyReason'], directory: boolean): string {
+  if (reason === 'binary') return '该文件是二进制文件，无法显示文本差异。'
+  if (reason === 'identical') {
+    return directory
+      ? '没有可显示的差异：文件夹内文件与服务器版本内容一致。'
+      : '没有可显示的差异：本地文件与服务器版本内容一致（该文件可能只是已签出、未修改内容）。'
+  }
+  return '没有可显示的文本差异（可能是二进制文件或没有差异）。'
 }
 
 // 和 Git 页一样，把挂起更改折成目录树；目录只负责分组，文件行保留勾选和状态。
@@ -270,14 +282,8 @@ function TfsChangeTree({
       return next
     })
   }, [])
-  const conflicts = changes.filter((change) => change.conflict).length
   return (
     <div className="changed-tree">
-      <div className="changed-tree-summary">
-        <span>{changes.length} 个文件</span>
-        <span>已选 {changes.filter((change) => selected.has(change.path)).length}</span>
-        {conflicts > 0 ? <span>冲突 {conflicts}</span> : null}
-      </div>
       <TfsTreeRows
         node={tree}
         depth={0}
@@ -303,6 +309,7 @@ export function TfsPanel({ project }: { project: string }) {
   const [loading, setLoading] = useState(false)
   const [checkingIn, setCheckingIn] = useState(false)
   const [savingRules, setSavingRules] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [comment, setComment] = useState('')
   const [rulesText, setRulesText] = useState<string | null>(null)
@@ -313,7 +320,14 @@ export function TfsPanel({ project }: { project: string }) {
   const [pulling, setPulling] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [resolving, setResolving] = useState(false)
-  const [diff, setDiff] = useState<{ path: string; text: string; truncated: boolean; directory: boolean } | null>(null)
+  const [resolvingKey, setResolvingKey] = useState<string | null>(null)
+  const [diff, setDiff] = useState<{
+    path: string
+    text: string
+    truncated: boolean
+    directory: boolean
+    emptyReason?: FileDiff['emptyReason']
+  } | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const [undoing, setUndoing] = useState(false)
   const [menu, setMenu] = useState<TfsMenuTarget | null>(null)
@@ -346,12 +360,15 @@ export function TfsPanel({ project }: { project: string }) {
 
   const refresh = useCallback(async () => {
     if (!rpc || !project) return
+    setRefreshing(true)
     try {
       const next = await rpc.call('tfs.status', { project })
       applyStatus(next, true)
       setError(null)
     } catch (failure) {
       setError(errorText(failure))
+    } finally {
+      setRefreshing(false)
     }
   }, [rpc, project, applyStatus])
 
@@ -553,9 +570,14 @@ export function TfsPanel({ project }: { project: string }) {
     }
   }
 
-  const resolveConflicts = async (changes: readonly TfsChange[], mode: TfsResolveMode) => {
+  const resolveConflicts = async (
+    changes: readonly TfsChange[],
+    mode: TfsResolveMode,
+    key: string
+  ) => {
     if (!rpc || resolving || changes.length === 0) return
     setResolving(true)
+    setResolvingKey(key)
     setError(null)
     try {
       if (mode === 'take-theirs') {
@@ -576,6 +598,7 @@ export function TfsPanel({ project }: { project: string }) {
       setError(errorText(failure))
     } finally {
       setResolving(false)
+      setResolvingKey(null)
     }
   }
 
@@ -588,7 +611,15 @@ export function TfsPanel({ project }: { project: string }) {
     setError(null)
     try {
       const result = await rpc.call('tfs.diff', { project, file: target.path, directory })
-      if (diffRequest.current === id) setDiff({ path: target.path, text: result.diff, truncated: result.truncated, directory })
+      if (diffRequest.current === id) {
+        setDiff({
+          path: target.path,
+          text: result.diff,
+          truncated: result.truncated,
+          directory,
+          emptyReason: result.emptyReason
+        })
+      }
     } catch (failure) {
       if (diffRequest.current === id) setError(errorText(failure))
     } finally {
@@ -697,7 +728,8 @@ export function TfsPanel({ project }: { project: string }) {
     }
   }
 
-  const busy = loading || checkingIn || pulling || scanning || resolving || savingIgnoreFile || undoing || Boolean(status?.busy)
+  const busy = loading || checkingIn || pulling || scanning || refreshing || resolving || savingIgnoreFile || undoing || Boolean(status?.busy)
+  const refreshBusy = refreshing && !pulling && !scanning && !checkingIn
   const conflicts = status?.changes.filter((change) => change.conflict) ?? []
   // 忽略项不进入树；冲突项即使命中忽略规则也保留，否则用户看不到必须解决的问题。
   const hiddenIgnored = status?.changes.filter((change) => change.ignored && !change.conflict).length ?? 0
@@ -705,30 +737,72 @@ export function TfsPanel({ project }: { project: string }) {
 
   return (
     <div className="tfs-panel-body">
-      <div className="tfs-summary">
-        <span className="tfs-badge">TFVC</span>
-        <span className="tfs-workspace mono" title={status?.detection.workspaceRoot ?? project}>
-          {status?.detection.workspace ?? '正在识别工作区'}
-        </span>
-        <span className="tfs-server mono" title={status?.detection.serverPath ?? project}>
-          {status?.detection.serverPath ?? project}
-        </span>
-        <button type="button" className="btn small ghost" disabled={busy} onClick={() => void getLatest()}>
-          {pulling ? '获取中…' : '获取最新'}
-        </button>
-        <button type="button" className="btn small ghost" disabled={busy} onClick={() => void scanAndRefresh()} title="查找 TFVC 检测到但未加入的文件（大项目可能较慢）">
-          {scanning ? '扫描中…' : '扫描新增'}
-        </button>
-        <button type="button" className="btn small ghost" disabled={busy} onClick={() => void refresh()}>
-          刷新
-        </button>
-      </div>
+      <header className="tfs-header">
+        <div className="tfs-header-meta">
+          <span className="tfs-badge">TFVC</span>
+          <div className="tfs-header-names">
+            <span className="tfs-workspace mono" title={status?.detection.workspaceRoot ?? project}>
+              {status?.detection.workspace ?? '正在识别工作区'}
+            </span>
+            <span className="tfs-server mono" title={status?.detection.serverPath ?? project}>
+              {status?.detection.serverPath ?? project}
+            </span>
+          </div>
+        </div>
+        <div className="tfs-toolbar">
+          <button
+            type="button"
+            className="btn small tfs-tool-btn"
+            aria-busy={pulling || undefined}
+            disabled={busy}
+            onClick={() => void getLatest()}
+          >
+            {pulling ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                获取中…
+              </>
+            ) : (
+              '获取最新'
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn small tfs-tool-btn"
+            aria-busy={scanning || undefined}
+            disabled={busy}
+            onClick={() => void scanAndRefresh()}
+            title="查找 TFVC 检测到但未加入的文件（大项目可能较慢）"
+          >
+            {scanning ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                扫描中…
+              </>
+            ) : (
+              '扫描新增'
+            )}
+          </button>
+          <button
+            type="button"
+            className="icon-btn tfs-refresh-btn"
+            aria-busy={refreshBusy || undefined}
+            aria-label={refreshBusy ? '刷新中' : '刷新'}
+            title={refreshBusy ? '刷新中…' : '刷新'}
+            disabled={busy}
+            onClick={() => void refresh()}
+          >
+            {refreshBusy ? <span className="btn-spinner" aria-hidden="true" /> : <Icon name="refresh" size={14} />}
+          </button>
+        </div>
+      </header>
 
       {error ? <div className="tfs-error" role="alert">{error}</div> : null}
       {status?.busy ? <div className="note">tf 正在执行上一条命令，请稍候。</div> : null}
       {undoing ? <div className="note">正在撤销所选挂起更改…</div> : null}
       {loading && !status ? <div className="note">正在读取 TFVC 挂起更改…</div> : null}
 
+      <div className="tfs-scroll">
       {status ? (
         diff ? (
           <div className="tfs-diff-view">
@@ -751,16 +825,44 @@ export function TfsPanel({ project }: { project: string }) {
               <div className="note">正在读取差异…</div>
             ) : (
               <pre className="real-diff tfs-diff-text">
-                {diff.text || '没有可显示的文本差异（可能是二进制文件或没有差异）。'}
+                {diff.text || emptyDiffText(diff.emptyReason, diff.directory)}
               </pre>
             )}
             {diff.truncated ? <div className="note">差异过大，只显示前面部分。</div> : null}
           </div>
         ) : (
           <>
-            <div className="section-label">挂起更改</div>
-            <div className="note">同一 TFVC 项目的多个会话共享挂起更改；签入时请只勾选本会话的文件。</div>
-            {hiddenIgnored > 0 ? <div className="note">已隐藏 {hiddenIgnored} 个被忽略的挂起项。</div> : null}
+            <div className="tfs-section-head">
+              <div className="tfs-section-title">
+                <span className="section-label">挂起更改</span>
+                <span className="tfs-count-chip">{visibleChanges.length} 个文件</span>
+                {selected.size > 0 ? <span className="tfs-count-chip is-accent">已选 {selected.size}</span> : null}
+                {conflicts.length > 0 ? <span className="tfs-count-chip is-danger">冲突 {conflicts.length}</span> : null}
+              </div>
+              <div className="tfs-select-actions">
+                <button
+                  type="button"
+                  className="tfs-link-btn"
+                  onClick={selectAll}
+                  disabled={visibleChanges.length === 0}
+                  title="全选（忽略项除外）"
+                >
+                  全选
+                </button>
+                <button
+                  type="button"
+                  className="tfs-link-btn"
+                  onClick={clearAll}
+                  disabled={visibleChanges.length === 0}
+                >
+                  全不选
+                </button>
+              </div>
+            </div>
+            {hiddenIgnored > 0 ? (
+              <div className="tfs-muted-note">已隐藏 {hiddenIgnored} 个被忽略的挂起项</div>
+            ) : null}
+            <div className="tfs-callout">同一 TFVC 项目的多个会话共享挂起更改；签入时请只勾选本会话的文件。</div>
             {visibleChanges.length > 0 ? (
               <div className="tfs-change-tree">
                 <TfsChangeTree
@@ -773,19 +875,10 @@ export function TfsPanel({ project }: { project: string }) {
                 />
               </div>
             ) : (
-              <div className="note">
+              <div className="tfs-empty">
                 {hiddenIgnored > 0 ? '没有可见的挂起更改；被忽略的挂起项已隐藏。' : '没有挂起更改。AI 新建的文件会自动加入这里。'}
               </div>
             )}
-
-            <div className="tfs-actions">
-              <button type="button" className="btn small ghost" onClick={selectAll} disabled={visibleChanges.length === 0}>
-                全选（忽略项除外）
-              </button>
-              <button type="button" className="btn small ghost" onClick={clearAll} disabled={visibleChanges.length === 0}>
-                全不选
-              </button>
-            </div>
 
             {conflicts.length > 0 ? (
               <div className="tfs-conflicts">
@@ -796,10 +889,18 @@ export function TfsPanel({ project }: { project: string }) {
                   <button
                     type="button"
                     className="btn small"
+                    aria-busy={(resolving && resolvingKey === 'all') || undefined}
                     disabled={busy}
-                    onClick={() => void resolveConflicts(conflicts, 'auto')}
+                    onClick={() => void resolveConflicts(conflicts, 'auto', 'all')}
                   >
-                    自动合并全部
+                    {resolving && resolvingKey === 'all' ? (
+                      <>
+                        <span className="btn-spinner" aria-hidden="true" />
+                        合并中…
+                      </>
+                    ) : (
+                      '自动合并全部'
+                    )}
                   </button>
                 </div>
                 <div className="tfs-conflict-list">
@@ -812,25 +913,31 @@ export function TfsPanel({ project }: { project: string }) {
                         <button
                           type="button"
                           className="btn small ghost"
+                          aria-busy={(resolving && resolvingKey === `${change.path}:auto`) || undefined}
                           disabled={busy}
-                          onClick={() => void resolveConflicts([change], 'auto')}
+                          onClick={() => void resolveConflicts([change], 'auto', `${change.path}:auto`)}
                         >
+                          {resolving && resolvingKey === `${change.path}:auto` ? <span className="btn-spinner" aria-hidden="true" /> : null}
                           自动
                         </button>
                         <button
                           type="button"
                           className="btn small ghost"
+                          aria-busy={(resolving && resolvingKey === `${change.path}:keep-yours`) || undefined}
                           disabled={busy}
-                          onClick={() => void resolveConflicts([change], 'keep-yours')}
+                          onClick={() => void resolveConflicts([change], 'keep-yours', `${change.path}:keep-yours`)}
                         >
+                          {resolving && resolvingKey === `${change.path}:keep-yours` ? <span className="btn-spinner" aria-hidden="true" /> : null}
                           本地
                         </button>
                         <button
                           type="button"
                           className="btn small ghost"
+                          aria-busy={(resolving && resolvingKey === `${change.path}:take-theirs`) || undefined}
                           disabled={busy}
-                          onClick={() => void resolveConflicts([change], 'take-theirs')}
+                          onClick={() => void resolveConflicts([change], 'take-theirs', `${change.path}:take-theirs`)}
                         >
+                          {resolving && resolvingKey === `${change.path}:take-theirs` ? <span className="btn-spinner" aria-hidden="true" /> : null}
                           服务器
                         </button>
                       </div>
@@ -841,28 +948,6 @@ export function TfsPanel({ project }: { project: string }) {
               </div>
             ) : null}
 
-            <div className="tfs-comment">
-              <AutoGrowTextarea
-                className="real-input tfs-comment-input"
-                aria-label="签入说明"
-                placeholder="签入说明（可留空）"
-                title="Enter 换行"
-                rows={2}
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-                disabled={checkingIn}
-              />
-              <button
-                type="button"
-                className="btn primary"
-                disabled={busy || selected.size === 0 || conflicts.length > 0}
-                title={conflicts.length > 0 ? '请先解决冲突' : undefined}
-                onClick={() => void checkin()}
-              >
-                {checkingIn ? '获取最新并签入…' : `签入 ${selected.size} 个文件`}
-              </button>
-            </div>
-            <div className="note">签入前会自动获取最新；有冲突会停下来，请在冲突区解决后再签入。</div>
 
             <details
               className="tfs-rules"
@@ -888,7 +973,8 @@ export function TfsPanel({ project }: { project: string }) {
                   和 <code>.gitignore</code> 一样按行配置，路径相对项目根；例如 <code>Code/Web/Logs/</code>、
                   <code>*.pdb</code>。保存后立即用于自动 add 和默认勾选。
                 </p>
-                <textarea
+                <AutoGrowTextarea
+                  maxHeight={320}
                   className="tfs-rules-input"
                   aria-label="项目 .tfignore"
                   value={ignoreFileText}
@@ -901,10 +987,18 @@ export function TfsPanel({ project }: { project: string }) {
                   <button
                     type="button"
                     className="btn small"
+                    aria-busy={savingIgnoreFile || undefined}
                     disabled={savingIgnoreFile || busy}
                     onClick={() => void saveIgnoreFile()}
                   >
-                    {savingIgnoreFile ? '保存中…' : '保存 .tfignore'}
+                    {savingIgnoreFile ? (
+                      <>
+                        <span className="btn-spinner" aria-hidden="true" />
+                        保存中…
+                      </>
+                    ) : (
+                      '保存 .tfignore'
+                    )}
                   </button>
                 </div>
               </div>
@@ -912,7 +1006,8 @@ export function TfsPanel({ project }: { project: string }) {
               <div className="tfs-local-rules">
                 <div className="section-label">本机额外忽略</div>
                 <p className="note">只保存在本机，不随项目签入；用于个人临时排除。</p>
-                <textarea
+                <AutoGrowTextarea
+                  maxHeight={320}
                   className="tfs-rules-input"
                   aria-label="TFS 本机忽略规则"
                   value={rulesText ?? ''}
@@ -922,55 +1017,116 @@ export function TfsPanel({ project }: { project: string }) {
                   disabled={savingRules}
                 />
                 <div className="tfs-rules-actions">
-                  <button type="button" className="btn small" disabled={savingRules || busy} onClick={() => void saveRules()}>
-                    {savingRules ? '保存中…' : '保存本机规则'}
+                  <button
+                    type="button"
+                    className="btn small"
+                    aria-busy={savingRules || undefined}
+                    disabled={savingRules || busy}
+                    onClick={() => void saveRules()}
+                  >
+                    {savingRules ? (
+                      <>
+                        <span className="btn-spinner" aria-hidden="true" />
+                        保存中…
+                      </>
+                    ) : (
+                      '保存本机规则'
+                    )}
                   </button>
                 </div>
               </div>
             </details>
+
           </>
         )
       ) : null}
 
-      {menu ? (
-        <>
-          <div
-            className="tfs-menu-backdrop"
-            onPointerDown={() => setMenu(null)}
-            onContextMenu={(event) => {
-              event.preventDefault()
-              setMenu(null)
-            }}
+      </div>
+      {status && !diff ? (
+        <footer className="tfs-commit-bar">
+          <AutoGrowTextarea
+            className="real-input tfs-comment-input"
+            aria-label="签入说明"
+            placeholder="签入说明（可留空）"
+            title="Enter 换行"
+            rows={2}
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+            disabled={checkingIn}
           />
-          <div
-            className="tfs-context-menu"
-            role="menu"
-            style={{ left: menu.x, top: menu.y }}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
-            <div className="tfs-context-title" title={menu.path}>
-              {menu.directory ? '文件夹' : '文件'} · {menu.path}
-            </div>
+          <div className="tfs-commit-row">
+            <span className="tfs-commit-hint">
+              {conflicts.length > 0
+                ? '请先解决冲突再签入'
+                : selected.size > 0
+                  ? `已选 ${selected.size} 个文件 · 签入前自动获取最新`
+                  : '勾选要签入的文件'}
+            </span>
             <button
               type="button"
-              role="menuitem"
-              autoFocus
-              onClick={() => {
-                setMenu(null)
-                void openDiff(menu)
-              }}
+              className="btn primary tfs-commit-btn"
+              aria-busy={checkingIn || undefined}
+              disabled={busy || selected.size === 0 || conflicts.length > 0}
+              title={conflicts.length > 0 ? '请先解决冲突' : undefined}
+              onClick={() => void checkin()}
             >
-              比较
-            </button>
-            <button type="button" role="menuitem" onClick={() => void addIgnore(menu)}>
-              添加到 .tfignore
-            </button>
-            <button type="button" role="menuitem" className="danger" disabled={busy} onClick={() => void undo(menu)}>
-              撤销更改
+              {checkingIn ? (
+                <>
+                  <span className="btn-spinner" aria-hidden="true" />
+                  获取最新并签入…
+                </>
+              ) : (
+                `签入 ${selected.size} 个文件`
+              )}
             </button>
           </div>
-        </>
+        </footer>
       ) : null}
+
+      {/* 右栏 .dock 带 backdrop-filter，会成为 fixed 定位的包含块并裁剪溢出；
+          挂到 body 才能按视口坐标显示，也不会因 autoFocus 滚动右栏而被 scroll 监听关掉。 */}
+      {menu
+        ? createPortal(
+            <>
+              <div
+                className="tfs-menu-backdrop"
+                onPointerDown={() => setMenu(null)}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  setMenu(null)
+                }}
+              />
+              <div
+                className="tfs-context-menu"
+                role="menu"
+                style={{ left: menu.x, top: menu.y }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <div className="tfs-context-title" title={menu.path}>
+                  {menu.directory ? '文件夹' : '文件'} · {menu.path}
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  autoFocus
+                  onClick={() => {
+                    setMenu(null)
+                    void openDiff(menu)
+                  }}
+                >
+                  比较
+                </button>
+                <button type="button" role="menuitem" onClick={() => void addIgnore(menu)}>
+                  添加到 .tfignore
+                </button>
+                <button type="button" role="menuitem" className="danger" disabled={busy} onClick={() => void undo(menu)}>
+                  撤销更改
+                </button>
+              </div>
+            </>,
+            document.body
+          )
+        : null}
     </div>
   )
 }

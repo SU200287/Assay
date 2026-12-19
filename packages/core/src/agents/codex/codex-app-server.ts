@@ -634,14 +634,14 @@ export class CodexAppServer implements ChatDriver {
   due(): unknown[] {
     if (this.exited) return []
     const frames: unknown[] = [
-      ...[...this.unanswered.values()].map((id) => ({ id, error: { code: -32601, message: 'Antumi does not handle this request' } })),
+      ...[...this.unanswered.values()].map((id) => ({ id, error: { code: -32601, message: 'Assay does not handle this request' } })),
       ...[...this.refused.values()].map((id) => ({ id, result: { decision: 'decline' } }))
     ]
     if (!this.initSent) {
       frames.push({
         id: 'antumi-init',
         method: 'initialize',
-        params: { clientInfo: { name: CODEX_CLIENT_NAME, title: 'Antumi', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } }
+        params: { clientInfo: { name: CODEX_CLIENT_NAME, title: 'Assay', version: '0.1.0' }, capabilities: { experimentalApi: true, requestAttestation: false } }
       })
       return frames
     }
@@ -1525,7 +1525,7 @@ export class CodexAppServer implements ChatDriver {
       // An edit of a reference project is refused here, whoever would have answered it.
       const fenced = referencePathIn(this.options.references ?? [], files, this.options.cwd)
       if (fenced) {
-        this.items.put({ id: `a:${requestId}`, kind: 'approval', requestId, tool: 'fileChange', title, detail: `参考项目只读，Antumi 已拒绝修改 ${fenced}`, toolItemId: request.itemId ? `t:${request.itemId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
+        this.items.put({ id: `a:${requestId}`, kind: 'approval', requestId, tool: 'fileChange', title, detail: `参考项目只读，Assay 已拒绝修改 ${fenced}`, toolItemId: request.itemId ? `t:${request.itemId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
         this.refused.set(requestId, rawId)
         return
       }

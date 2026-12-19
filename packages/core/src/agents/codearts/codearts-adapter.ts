@@ -47,7 +47,7 @@ export const codearts: AgentAdapter = {
     },
     // Without its plugin, Antumi's modes would be names only: the start fails rather than run so.
     ready: async (stage) => {
-      if (!await mcpReadyWithin(codeartsPluginReadyFile(stage), PLUGIN_WAIT_MS)) throw new Rejection('codearts-plugin-unavailable', 'CodeArts 未能加载 Antumi 的权限插件，请升级码道 CLI 后重试')
+      if (!await mcpReadyWithin(codeartsPluginReadyFile(stage), PLUGIN_WAIT_MS)) throw new Rejection('codearts-plugin-unavailable', 'CodeArts 未能加载 Assay 的权限插件，请升级码道 CLI 后重试')
     }
   },
   turns: {

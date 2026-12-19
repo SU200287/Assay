@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AGENT_KINDS, agentDescriptor, RpcError, type Task } from '@antumi/protocol'
 import { useCore } from '../core/core'
+import { displayNameOf, useProjectDisplay } from '../core/project-display'
 import { useShell } from './store'
 import { confirmAction } from '../ui/confirm'
 import { promptAction } from '../ui/prompt'
@@ -52,6 +53,7 @@ export function TaskBoard() {
   const notify = useShell((state) => state.notify)
   const tasks = useCore((state) => state.tasks)
   const recentProjects = useCore((state) => state.recentProjects)
+  const projectNames = useProjectDisplay((state) => state.names)
   const rpc = useCore((state) => state.rpc)
   const select = useCore((state) => state.select)
   const moveTask = useCore((state) => state.moveTask)
@@ -320,7 +322,7 @@ export function TaskBoard() {
           >
             <option value="">全部项目</option>
             {projects.map((path) => (
-              <option key={path} value={path}>{path.split(/[\\/]/).at(-1)}</option>
+              <option key={path} value={path}>{displayNameOf(projectNames, path)}</option>
             ))}
           </select>
           <select

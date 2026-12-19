@@ -154,6 +154,7 @@ function harness() {
   let projects = [REPO, OTHER]
   let createFailure: ((input: Parameters<CreateSplitConversation>[0]) => boolean) | null = null
   let sendFailure: ((input: Parameters<SendSplitMessage>[0]) => boolean) | null = null
+  let sendWait: (() => Promise<void>) | null = null
   let answer: (input: Parameters<AskSplitQuick>[0]) => string | Promise<string> = () =>
     JSON.stringify({
       groups: [
@@ -213,6 +214,7 @@ function harness() {
     return value
   }
   const sendMessage: SendSplitMessage = async (input) => {
+    if (sendWait) await sendWait()
     if (sendFailure?.(input)) throw new Error('send failed')
     sent.push(input)
   }
@@ -247,6 +249,7 @@ function harness() {
     setProjects: (next: string[]) => { projects = next },
     setCreateFailure: (next: typeof createFailure) => { createFailure = next },
     setSendFailure: (next: typeof sendFailure) => { sendFailure = next },
+    setSendWait: (next: (() => Promise<void>) | null) => { sendWait = next },
     close: () => {
       store.close()
       rmSync(dir, { recursive: true, force: true })
@@ -262,7 +265,9 @@ async function applyPlan(
   preserveRevision = false
 ) {
   const sourceRevision = preserveRevision ? planValue.sourceRevision : await env.service.sourceRevision(source)
-  return env.service.apply({ ref, source, plan: { ...planValue, sourceRevision } })
+  const created = await env.service.apply({ ref, source, plan: { ...planValue, sourceRevision } })
+  await env.service.whenIdle(created.id)
+  return env.store.get(created.id)?.batch ?? created
 }
 
 let env: ReturnType<typeof harness> | null = null
@@ -396,7 +401,7 @@ describe('ConversationSplitService apply', () => {
     const planValue = plan([
       { destination: 'main', doneMeans: '给出主结论' },
       { destination: 'new', title: '只读子会话', doneMeans: '只读完成标准' },
-      { destination: 'new', title: '改代码', needsCodeChange: true, workspace: 'worktree', doneMeans: '改代码完成标准' }
+      { destination: 'new', title: '改代码', needsCodeChange: true, workspace: 'shared', doneMeans: '改代码完成标准' }
     ])
     const batch = await applyPlan(env, ref, { kind: 'conversation', id: source.id }, planValue)
     expect(batch.main).toMatchObject({ groupId: 'g1', sent: true, error: null })
@@ -413,8 +418,9 @@ describe('ConversationSplitService apply', () => {
       )
     ).toBe(true)
     expect(env.created).toHaveLength(2)
-    expect(env.created[0]?.input).toMatchObject({ title: '只读子会话', worktree: false })
-    expect(env.created[1]?.input).toMatchObject({ title: '改代码', worktree: true })
+    expect(env.created[0]?.input).toMatchObject({ title: '只读子会话' })
+    expect(env.created[1]?.input).toMatchObject({ title: '改代码' })
+    expect(env.created.every((entry) => !('worktree' in entry.input))).toBe(true)
     expect(env.sent.map((entry) => entry.text[0])).toEqual(expect.arrayContaining(['问']))
     expect(env.sent).toHaveLength(3)
     expect(env.sent[0]?.id).toBe(source.id)
@@ -449,16 +455,52 @@ describe('ConversationSplitService apply', () => {
       '1. 缓存为什么失效？\n2. 帮我修复登录页样式'
     )
     expect(planValue.needsSplit).toBe(true)
-    const batch = await env.service.apply({
+    const created = await env.service.apply({
       ref: randomUUID(),
       source: { kind: 'conversation', id: source.id },
       plan: planValue
     })
+    await env.service.whenIdle(created.id)
+    const batch = env.store.get(created.id)?.batch ?? created
     expect(batch.children).toHaveLength(1)
     expect(batch.children[0]?.state).toBe('sent')
     expect(env.created).toHaveLength(1)
     expect(env.sent.map((entry) => entry.text).join('\n')).toContain('缓存为什么失效？')
     expect(env.sent.map((entry) => entry.text).join('\n')).toContain('帮我修复登录页样式')
+  })
+
+  it('returns the batch immediately and finishes creation and sending in the background', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID())
+    const sourceRef = { kind: 'conversation' as const, id: source.id }
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    env.setSendWait(() => gate)
+    const ref = randomUUID()
+    const planValue = {
+      ...plan([{ destination: 'main' }, { destination: 'new', title: '后台子会话' }]),
+      sourceRevision: await env.service.sourceRevision(sourceRef)
+    }
+    const pending = await env.service.apply({ ref, source: sourceRef, plan: planValue })
+    expect(pending.main).toMatchObject({ sent: false, error: null })
+    expect(pending.children[0]).toMatchObject({ state: 'pending', error: null, conversationId: null })
+
+    // 同一 ref 在后台流程进行中重复提交不会重复建会话或重复发送。
+    const duplicate = await env.service.apply({ ref, source: sourceRef, plan: planValue })
+    expect(duplicate.id).toBe(pending.id)
+    expect(env.created).toHaveLength(0)
+    expect(env.sent).toHaveLength(0)
+
+    release()
+    await env.service.whenIdle(pending.id)
+    const settled = env.store.get(pending.id)?.batch
+    expect(settled?.main).toMatchObject({ sent: true, error: null })
+    expect(settled?.children[0]).toMatchObject({ state: 'sent', error: null })
+    expect(env.created).toHaveLength(1)
+    expect(env.sent).toHaveLength(2)
+    expect(env.changes.length).toBeGreaterThan(1)
   })
 
   it('rejects a stale plan after the source conversation changes', async () => {
@@ -545,11 +587,32 @@ describe('ConversationSplitService apply', () => {
     const reusedWorkspace = batch.children.find((child) => child.title === '复用工作区')
     const createdWorkspace = env.created.find((entry) => entry.input.title === '复用工作区')
     expect(createdWorkspace?.input.configuration.projectPaths).toEqual([WORKTREE])
-    expect(createdWorkspace?.input.worktree).toBe(false)
     expect(reusedWorkspace?.state).toBe('sent')
     expect(env.service.events(batch.id).map((event) => event.kind)).toEqual(
       expect.arrayContaining(['child-created', 'child-follow-up'])
     )
+  })
+
+  it('shares the main conversation worktree and branch instead of creating new ones', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID(), '主会话', { workspacePath: WORKTREE, projectPaths: [WORKTREE] })
+    const batch = await applyPlan(
+      env,
+      randomUUID(),
+      { kind: 'conversation', id: source.id },
+      plan([
+        { destination: 'main', projectPath: WORKTREE },
+        { destination: 'new', title: '子会话', projectPath: WORKTREE },
+        { destination: 'new', title: '其他项目', projectPath: OTHER }
+      ])
+    )
+    expect(batch.children).toHaveLength(2)
+    const sharedChild = env.created.find((entry) => entry.input.title === '子会话')
+    expect(sharedChild?.input.configuration.projectPaths).toEqual([WORKTREE])
+    expect(sharedChild?.input).not.toHaveProperty('worktree')
+    expect(env.conversations.get(sharedChild?.id ?? '')?.workspacePath).toBe(WORKTREE)
+    const otherChild = env.created.find((entry) => entry.input.title === '其他项目')
+    expect(otherChild?.input.configuration.projectPaths).toEqual([OTHER])
   })
 
   it('rejects forged or stale reuse targets and unknown projects', async () => {
@@ -607,7 +670,7 @@ describe('ConversationSplitService apply', () => {
     })
   })
 
-  it('recomputes per-project worktree availability and rejects a forged plan', async () => {
+  it('rejects a plan that asks a child conversation to create its own worktree', async () => {
     env = harness()
     const source = env.addChat(randomUUID())
     env.setProjects([REPO])
@@ -638,7 +701,10 @@ describe('ConversationSplitService apply', () => {
 
     env.setSendFailure(null)
     const retried = await env.service.retry(ref, first.version)
-    expect(retried.children[0]).toMatchObject({ state: 'sent', error: null })
+    expect(retried.id).toBe(first.id)
+    await env.service.whenIdle(first.id)
+    const afterRetry = env.store.get(first.id)?.batch
+    expect(afterRetry?.children[0]).toMatchObject({ state: 'sent', error: null })
     expect(env.created).toHaveLength(1)
     expect(env.sent).toHaveLength(2)
     expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(1)
@@ -660,7 +726,10 @@ describe('ConversationSplitService apply', () => {
     expect(first.children[0]).toMatchObject({ state: 'pending', conversationId: null, error: 'create failed' })
     await expect(env.service.retry(ref, first.version - 1)).rejects.toMatchObject({ reason: 'split-batch-stale' })
     const retried = await env.service.retry(ref, first.version)
-    expect(retried.children[0]).toMatchObject({ state: 'sent', error: null })
+    expect(retried.id).toBe(first.id)
+    await env.service.whenIdle(first.id)
+    const afterRetry = env.store.get(first.id)?.batch
+    expect(afterRetry?.children[0]).toMatchObject({ state: 'sent', error: null })
     expect(env.created).toHaveLength(1)
   })
 
@@ -668,12 +737,12 @@ describe('ConversationSplitService apply', () => {
     env = harness()
     const planValue = plan([
       { destination: 'main', title: '缓存排查' },
-      { destination: 'new', title: '登录页修复', needsCodeChange: true, workspace: 'worktree' }
+      { destination: 'new', title: '登录页修复', needsCodeChange: true, workspace: 'shared' }
     ])
     planValue.sharedBrief = '公共背景'
     const batch = await applyPlan(env, randomUUID(), { kind: 'draft', configuration: config(), allowBypass: false }, planValue)
     expect(env.created).toHaveLength(2)
-    expect(env.created[0]?.input).toMatchObject({ title: '缓存排查', worktree: false, allowBypass: false })
+    expect(env.created[0]?.input).toMatchObject({ title: '缓存排查', allowBypass: false })
     expect(batch.parentConversationId).toBe(env.created[0]?.id)
     expect(batch.main.sent).toBe(true)
     expect(env.sent[0]).toMatchObject({ id: batch.parentConversationId })
@@ -889,10 +958,133 @@ describe('ConversationSplitService summaries, integration, briefs and persistenc
     expect(env.asks.at(-1)?.prompt).toContain('必须给出根因')
     env.service.observeTurn(childId, 'stage-1', 'completed')
     await flush()
+    await env.service.whenIdle(batch.id)
     expect(env.asks.length).toBe(before + 1)
     expect(env.service.events(batch.id).some((event) => event.kind === 'child-done')).toBe(true)
-    // 子会话完成摘要只回传面板，不自动向主会话发送消息。
+    // 全部子会话完成后自动向主会话发送一次整合请求，重复观察同一完成回合不会再次发送。
+    const mainSent = env.sent.filter((entry) => entry.id === source.id)
+    expect(mainSent).toHaveLength(2)
+    expect(mainSent[1]?.text).toContain('结论完成')
+    const afterAuto = env.service.list(source.id)[0]!
+    expect(afterAuto.integration).toMatchObject({ auto: true })
+    expect(afterAuto.version).toBeGreaterThan(batch.version)
+    expect(env.service.events(batch.id).some((event) => event.kind === 'integrate' && event.actor === 'system')).toBe(true)
+  })
+
+  it('auto-integrates once after all children settle, waiting for the last one', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID())
+    const batch = await applyPlan(
+      env,
+      randomUUID(),
+      { kind: 'conversation', id: source.id },
+      plan(
+        [
+          { destination: 'new', title: '子一' },
+          { destination: 'new', title: '子二' }
+        ],
+        ['问题一？', '问题二？']
+      )
+    )
+    const [first, second] = batch.children
+    if (!first?.conversationId || !second?.conversationId) throw new Error('missing children')
+    env.stageItems.set(first.conversationId, [assistant('a:1', '第一个回答')])
+    env.setAnswer(() => '摘要一')
+    env.service.observeTurn(first.conversationId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(0)
+    expect(env.service.list(source.id)[0]?.integration).toBeNull()
+
+    env.stageItems.set(second.conversationId, [assistant('a:2', '第二个回答')])
+    env.setAnswer(() => '摘要二')
+    env.service.observeTurn(second.conversationId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    const mainSent = env.sent.filter((entry) => entry.id === source.id)
+    expect(mainSent).toHaveLength(1)
+    expect(mainSent[0]?.text).toContain('摘要一')
+    expect(mainSent[0]?.text).toContain('摘要二')
+    const final = env.service.list(source.id)[0]!
+    expect(final.integration).toMatchObject({ auto: true })
+
+    // 同一组摘要只自动整合一次；后续事件触发也不会重复发送。
+    env.service.observeConversation(env.conversations.get(first.conversationId)!)
+    await flush()
+    await env.service.whenIdle(batch.id)
     expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(1)
+  })
+
+  it('does not auto-integrate again after the user continues in a child conversation directly', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID())
+    const batch = await applyPlan(
+      env,
+      randomUUID(),
+      { kind: 'conversation', id: source.id },
+      plan([{ destination: 'new', title: '子问题' }])
+    )
+    const childId = batch.children[0]?.conversationId
+    if (!childId) throw new Error('missing child')
+    env.stageItems.set(childId, [assistant('a:1', '首次回答')])
+    env.setAnswer(() => '首次摘要')
+    env.service.observeTurn(childId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(1)
+
+    // 用户直接打开子会话继续提问：子会话恢复运行并完成后，只更新自身摘要，不再唤醒主会话。
+    env.updateChat(childId, { chat: { turn: 'running', request: null } })
+    env.service.observeConversation(env.conversations.get(childId)!)
+    expect(env.service.list(source.id)[0]?.children[0]?.state).toBe('sent')
+    env.updateChat(childId, { chat: { turn: 'idle', request: null } })
+    env.stageItems.set(childId, [assistant('a:2', '子会话里追加后的回答')])
+    env.setAnswer(() => '追加摘要')
+    env.service.observeTurn(childId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    expect(env.service.list(source.id)[0]?.children[0]).toMatchObject({
+      state: 'done',
+      summary: '追加摘要'
+    })
+    expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(1)
+    expect(
+      env.service.events(batch.id).filter((event) => event.kind === 'integrate')
+    ).toHaveLength(1)
+  })
+
+  it('auto-integrates after a child failure once every child is terminal', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID())
+    const batch = await applyPlan(
+      env,
+      randomUUID(),
+      { kind: 'conversation', id: source.id },
+      plan(
+        [
+          { destination: 'new', title: '成功的子会话' },
+          { destination: 'new', title: '失败的子会话' }
+        ],
+        ['问题一？', '问题二？']
+      )
+    )
+    const [first, second] = batch.children
+    if (!first?.conversationId || !second?.conversationId) throw new Error('missing children')
+    env.stageItems.set(first.conversationId, [assistant('a:1', '第一个回答')])
+    env.setAnswer(() => '成功摘要')
+    env.service.observeTurn(first.conversationId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(0)
+
+    env.service.observeTurn(second.conversationId, 'stage-1', 'failed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    const mainSent = env.sent.filter((entry) => entry.id === source.id)
+    expect(mainSent).toHaveLength(1)
+    expect(mainSent[0]?.text).toContain('成功摘要')
+    expect(mainSent[0]?.text).toContain('failed')
+    expect(env.service.list(source.id)[0]?.integration).toMatchObject({ auto: true })
   })
 
   it('falls back to an excerpt and marks interrupted/failed turns as failed', async () => {
@@ -957,14 +1149,20 @@ describe('ConversationSplitService summaries, integration, briefs and persistenc
     })
   })
 
-  it('integrates completed summaries with expectedVersion and logs the action', async () => {
+  it('integrates completed summaries manually with expectedVersion while other children are active', async () => {
     env = harness()
     const source = env.addChat(randomUUID())
     const batch = await applyPlan(
       env,
       randomUUID(),
       { kind: 'conversation', id: source.id },
-      plan([{ destination: 'main' }, { destination: 'new', title: '子问题' }])
+      plan(
+        [
+          { destination: 'new', title: '子问题' },
+          { destination: 'new', title: '仍在运行' }
+        ],
+        ['问题一？', '问题二？']
+      )
     )
     const childId = batch.children[0]?.conversationId
     if (!childId) throw new Error('missing child')
@@ -972,19 +1170,49 @@ describe('ConversationSplitService summaries, integration, briefs and persistenc
     env.setAnswer(() => '已完成')
     env.service.observeTurn(childId, 'stage-1', 'completed')
     await flush()
+    await env.service.whenIdle(batch.id)
     const current = env.service.list(source.id)[0]!
     env.sent.length = 0
     await expect(env.service.integrate(source.id, batch.id, current.version - 1)).rejects.toMatchObject({
       reason: 'split-batch-stale'
     })
     await env.service.integrate(source.id, batch.id, current.version)
+    await env.service.whenIdle(batch.id)
     expect(env.sent).toHaveLength(1)
     expect(env.sent[0]?.id).toBe(source.id)
     expect(env.sent[0]?.text).toContain('已完成')
     expect(env.sent[0]?.text).toContain('子问题')
     const after = env.service.list(source.id)[0]!
     expect(after.version).toBe(current.version + 1)
+    expect(after.integration).toMatchObject({ auto: false })
     expect(env.service.events(batch.id).some((event) => event.kind === 'integrate' && event.actor === 'user')).toBe(true)
+  })
+
+  it('does not duplicate a legacy integration event after the last child result', async () => {
+    env = harness()
+    const source = env.addChat(randomUUID())
+    const batch = await applyPlan(
+      env,
+      randomUUID(),
+      { kind: 'conversation', id: source.id },
+      plan([{ destination: 'new', title: '子问题' }])
+    )
+    const childId = batch.children[0]?.conversationId
+    if (!childId) throw new Error('missing child')
+    env.stageItems.set(childId, [assistant('a:1', '完整回答')])
+    env.setAnswer(() => '已完成')
+    env.service.observeTurn(childId, 'stage-1', 'completed')
+    await flush()
+    await env.service.whenIdle(batch.id)
+    // 模拟升级前的旧批次：没有 integration 字段，但已有最后一次结果之后的整合事件。
+    const stored = env.store.get(batch.id)!
+    env.store.save({ ...stored, batch: { ...stored.batch, integration: null } })
+    env.sent.length = 0
+    await env.service.resumePending()
+    await flush()
+    await env.service.whenIdle(batch.id)
+    expect(env.sent.filter((entry) => entry.id === source.id)).toHaveLength(0)
+    expect(env.service.list(source.id)[0]?.integration).toMatchObject({ auto: true })
   })
 
   it('stores, versions and applies per-project long-lived briefs', async () => {
@@ -1012,11 +1240,12 @@ describe('ConversationSplitService summaries, integration, briefs and persistenc
     const planValue = await h.service.plan({ kind: 'conversation', id: source.id }, '1. 问题一？\n2. 问题二？')
     expect(planValue.projectBrief?.text).toBe('长期项目背景 v2')
     h.service.briefSave(REPO, '长期项目背景 v3', 2)
-    await h.service.apply({
+    const applied = await h.service.apply({
       ref: randomUUID(),
       source: { kind: 'conversation', id: source.id },
       plan: planValue
     })
+    await h.service.whenIdle(applied.id)
     const childMessage = h.sent.find((entry) => entry.id !== source.id)?.text ?? ''
     expect(childMessage).toContain('长期项目背景 v3')
     expect(childMessage).toContain('本次背景')
@@ -1068,7 +1297,11 @@ describe('ConversationSplitService summaries, integration, briefs and persistenc
     current.stageItems.set(childId, [assistant('a:1', '离线期间完成的回答')])
     await restarted.resumePending()
     await flush()
+    await restarted.whenIdle(batch.id)
     expect(restarted.list(source.id)[0]?.children[0]).toMatchObject({ state: 'done', summary: '离线摘要' })
+    const integrated = current.sent.filter((entry) => entry.id === source.id)
+    expect(integrated.at(-1)?.text).toContain('离线摘要')
+    expect(restarted.list(source.id)[0]?.integration).toMatchObject({ auto: true })
   })
 
   it('cleans up records and logs removal when a child or parent conversation is deleted', async () => {

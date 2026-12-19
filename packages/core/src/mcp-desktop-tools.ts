@@ -68,7 +68,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     name: 'desktop_snapshot',
     title: '读取桌面窗口',
     description:
-      '读取 Antumi 主窗口里当前可见的可交互元素（按钮、输入框、链接、页签等），返回带索引和坐标的文字列表。' +
+      '读取 Assay 主窗口里当前可见的可交互元素（按钮、输入框、链接、页签等），返回带索引和坐标的文字列表。' +
       '优先用它了解界面，然后尽量用 desktop_set_dock_width、desktop_open_settings、desktop_new_chat、' +
       'desktop_select_conversation、desktop_open_dock_tab 这些语义工具操作；只有语义工具覆盖不到时才用坐标点击。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -78,7 +78,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'screenshot',
     name: 'desktop_screenshot',
     title: '截取桌面窗口',
-    description: `截取 Antumi 主窗口的当前画面（JPEG）给你看。${screenshotsNote}需要确认布局、遮挡或坐标位置时先截图。`,
+    description: `截取 Assay 主窗口的当前画面（JPEG）给你看。${screenshotsNote}需要确认布局、遮挡或坐标位置时先截图。`,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: readOnly
   },
@@ -86,7 +86,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'click',
     name: 'desktop_click',
     title: '点击桌面窗口',
-    description: `按坐标点击 Antumi 主窗口里的界面元素。x、y 是窗口页面内的 CSS 像素，必须来自最新的 desktop_snapshot 或 desktop_screenshot。${screenshotsNote}`,
+    description: `按坐标点击 Assay 主窗口里的界面元素。x、y 是窗口页面内的 CSS 像素，必须来自最新的 desktop_snapshot 或 desktop_screenshot。${screenshotsNote}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -121,7 +121,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'type',
     name: 'desktop_type',
     title: '输入文字到桌面窗口',
-    description: '向 Antumi 主窗口里当前获得焦点的输入框输入文字。先用 desktop_click 点中目标输入框，再用它输入。',
+    description: '向 Assay 主窗口里当前获得焦点的输入框输入文字。先用 desktop_click 点中目标输入框，再用它输入。',
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', description: '要输入的文字' } },
@@ -134,7 +134,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'key',
     name: 'desktop_key',
     title: '在桌面窗口按键',
-    description: '在 Antumi 主窗口按一个键或组合键，如 Enter、Escape、Tab、ArrowDown、Backspace、Delete、ctrl+n、ctrl+,。',
+    description: '在 Assay 主窗口按一个键或组合键，如 Enter、Escape、Tab、ArrowDown、Backspace、Delete、ctrl+n、ctrl+,。',
     inputSchema: {
       type: 'object',
       properties: { key: { type: 'string', description: '键名或组合键' } },
@@ -147,7 +147,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'set_dock_width',
     name: 'desktop_set_dock_width',
     title: '设置右栏宽度',
-    description: '设置 Antumi 右栏的宽度（像素），等价于拖动右栏分隔条；界面会按窗口大小收敛到合适范围。语义操作优先，不必用坐标拖拽。',
+    description: '设置 Assay 右栏的宽度（像素），等价于拖动右栏分隔条；界面会按窗口大小收敛到合适范围。语义操作优先，不必用坐标拖拽。',
     inputSchema: {
       type: 'object',
       properties: { width: { type: 'number', minimum: 200, maximum: 2000, description: '右栏宽度（像素）' } },
@@ -160,7 +160,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'open_settings',
     name: 'desktop_open_settings',
     title: '打开设置',
-    description: '打开 Antumi 的设置面板。',
+    description: '打开 Assay 的设置面板。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: acts
   },
@@ -168,7 +168,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'new_chat',
     name: 'desktop_new_chat',
     title: '新建聊天',
-    description: '打开 Antumi 的新聊天草稿页。',
+    description: '打开 Assay 的新聊天草稿页。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: acts
   },
@@ -176,7 +176,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'select_conversation',
     name: 'desktop_select_conversation',
     title: '切换会话',
-    description: '按会话 id 切换到 Antumi 的某个会话。id 可以从界面快照或已有工具里取得；id 不存在时界面不会变化。',
+    description: '按会话 id 切换到 Assay 的某个会话。id 可以从界面快照或已有工具里取得；id 不存在时界面不会变化。',
     inputSchema: {
       type: 'object',
       properties: { conversationId: { type: 'string', description: '会话 id（UUID）' } },
@@ -189,7 +189,7 @@ export const DESKTOP_TOOL_SPECS: ReadonlyArray<ToolSpec & { kind: DesktopToolKin
     kind: 'open_dock_tab',
     name: 'desktop_open_dock_tab',
     title: '打开右栏页签',
-    description: '打开 Antumi 右栏的某个页签：turn、trace、explorer、files、git、check、terminal、browser、agents、accept（验收仅任务会话有）。',
+    description: '打开 Assay 右栏的某个页签：turn、trace、explorer、files、git、check、terminal、browser、agents、accept（验收仅任务会话有）。',
     inputSchema: {
       type: 'object',
       properties: { tab: { type: 'string', enum: ['turn', 'trace', 'explorer', 'files', 'git', 'check', 'terminal', 'browser', 'agents', 'accept'] } },
@@ -205,13 +205,13 @@ function failureText(error: unknown): string {
   if (error instanceof RpcError && error.reason) {
     switch (error.reason) {
       case 'browser-app-closed':
-        return 'Antumi 应用没有打开，桌面操作只能用应用自己的窗口。请用户打开 Antumi 应用后再试。'
+        return 'Assay 应用没有打开，桌面操作只能用应用自己的窗口。请用户打开 Assay 应用后再试。'
       case 'browser-app-outdated':
         return `${error.message}。`
       case 'app-window-closed':
-        return 'Antumi 主窗口已关闭。请用户打开应用窗口后再试。'
+        return 'Assay 主窗口已关闭。请用户打开应用窗口后再试。'
       case 'app-window-loading':
-        return 'Antumi 主窗口正在加载，等一会儿再试。'
+        return 'Assay 主窗口正在加载，等一会儿再试。'
       case 'app-key-unknown':
       case 'app-no-input':
         return error.message
@@ -233,11 +233,11 @@ export function desktopToolsOverCore(withCore: <T>(work: (rpc: RpcConnection) =>
       case 'snapshot': {
         const snapshot = await rpc.call('desktop.snapshot', {})
         const count = snapshot.elements.length
-        return { text: `${snapshot.text}\n\n共 ${count} 个可交互元素。坐标是 Antumi 窗口页面内的 CSS 像素；${screenshotsNote}` }
+        return { text: `${snapshot.text}\n\n共 ${count} 个可交互元素。坐标是 Assay 窗口页面内的 CSS 像素；${screenshotsNote}` }
       }
       case 'screenshot': {
         const shot = await rpc.call('desktop.screenshot', {})
-        return { text: `Antumi 主窗口的截图已附上。${screenshotsNote}`, image: { data: shot.jpeg, mimeType: 'image/jpeg' } }
+        return { text: `Assay 主窗口的截图已附上。${screenshotsNote}`, image: { data: shot.jpeg, mimeType: 'image/jpeg' } }
       }
       case 'click': {
         const { x, y, button } = ClickArgs.parse(args)

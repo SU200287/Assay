@@ -92,8 +92,8 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个页面或方法')
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
       const browser = (raw: PluginBrowserRequest): Promise<PluginBrowserResult> => {
-        if (!browserSupported) return Promise.reject(new SourceError('request-failed', '当前 Antumi 不支持插件登录，请升级 Antumi'))
-        if (raw.action === 'request' && raw.bodyEncoding === 'base64' && !binarySupported) return Promise.reject(new SourceError('request-failed', '当前 Antumi 不支持上传文件，请升级 Antumi'))
+        if (!browserSupported) return Promise.reject(new SourceError('request-failed', '当前 Assay 不支持插件登录，请升级 Assay'))
+        if (raw.action === 'request' && raw.bodyEncoding === 'base64' && !binarySupported) return Promise.reject(new SourceError('request-failed', '当前 Assay 不支持上传文件，请升级 Assay'))
         if (browserPending) return Promise.reject(new SourceError('request-failed', '请等待上一个浏览器请求完成'))
         signal.throwIfAborted()
         const request = PluginBrowserRequest.parse(raw)

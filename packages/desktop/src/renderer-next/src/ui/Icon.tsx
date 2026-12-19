@@ -7,6 +7,7 @@ export type IconName =
   | 'check'
   | 'alert'
   | 'chevron'
+  | 'back'
   | 'branch'
   | 'file'
   | 'gear'
@@ -28,6 +29,9 @@ export type IconName =
   | 'list'
   | 'keyboard'
   | 'clock'
+  | 'focus'
+  | 'sidebar'
+  | 'shield'
 
 const paths: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -46,6 +50,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   chevron: <path d="M6 9l6 6 6-6" />,
+  back: <path d="M19 12H5M11 18l-6-6 6-6" />,
   branch: (
     <>
       <path d="M6 3v12a3 3 0 0 0 3 3h9" />
@@ -139,6 +144,26 @@ const paths: Record<IconName, ReactNode> = {
       <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none" />
       <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none" />
       <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  focus: (
+    <>
+      <path d="M4 9V4h5" />
+      <path d="M20 9V4h-5" />
+      <path d="M4 15v5h5" />
+      <path d="M20 15v5h-5" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 3 19 6v6c0 4.5-2.8 7.7-7 9-4.2-1.3-7-4.5-7-9V6l7-3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </>
+  ),
+  sidebar: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9 4v16" />
     </>
   ),
   clock: (

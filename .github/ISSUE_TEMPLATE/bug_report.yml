@@ -1,5 +1,5 @@
 name: 问题反馈 / Bug report
-description: 报告异常、错误或不符合预期的行为 / Report a problem with Antumi
+description: 报告异常、错误或不符合预期的行为 / Report a problem with Assay
 body:
   - type: markdown
     attributes:
@@ -35,9 +35,9 @@ body:
     id: environment
     attributes:
       label: 版本、系统与错误信息 / Version, OS and error
-      description: 从应用内反馈时自动填写。请保留 Antumi 版本、操作系统，补充系统版本（如 macOS 15）。 / Prefilled by the app; include your Antumi and OS versions.
+      description: 从应用内反馈时自动填写。请保留 Assay 版本、操作系统，补充系统版本（如 macOS 15）。 / Prefilled by the app; include your Antumi and OS versions.
       placeholder: |
-        Antumi: 0.x.x
+        Assay: 0.x.x
         OS: macOS / Windows / Linux + version
       render: text
     validations:

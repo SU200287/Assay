@@ -32,7 +32,7 @@ export default class AntumiFileSystem extends SandboxedFileSystem {
   override async moveFile(source: FsTarget, destination: FsTarget, options: Parameters<SandboxedFileSystem['moveFile']>[2], signal?: AbortSignal, policy?: SandboxExecutionPolicy) {
     const from = await this.policy(source, policy)
     const to = await this.policy(destination, policy)
-    if (from.workspaceRoot !== to.workspaceRoot) throw new Error('Antumi: move files within one project at a time')
+    if (from.workspaceRoot !== to.workspaceRoot) throw new Error('Assay: move files within one project at a time')
     return super.moveFile(source, destination, options, signal, to)
   }
 }

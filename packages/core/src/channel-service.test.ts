@@ -430,10 +430,10 @@ describe('ChannelService', () => {
   })
 
   it('waits for a place when the agent has none free, and starts when one frees', async () => {
-    conversations.setCapacity({ maxConcurrentAgents: 0, agentConcurrency: {} }, () => channels.tick())
+    const capacity = vi.spyOn(conversations, 'capacityAvailable').mockReturnValue(false)
     await ask()
     expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'queued' })
-    conversations.setCapacity({ maxConcurrentAgents: 5, agentConcurrency: {} }, () => channels.tick())
+    capacity.mockRestore()
     channels.tick()
     await settle()
     expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'answered' })

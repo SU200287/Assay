@@ -196,9 +196,16 @@ export class TfsService {
     const full = resolveInside(detection.project, relative)
     return this.queued(this.queueKey(detection), async () => {
       const result = await this.runner(tfPath, ['vc', 'diff', full, ...(directory ? ['/recursive'] : []), '/format:Unified', '/noprompt'], TF_TIMEOUT_MS)
-      const text = stripTfDiffHeader(decode(result.stdout))
+      const raw = decode(result.stdout)
+      const text = stripTfDiffHeader(raw)
       if (result.code !== 0 && !text) throw new Rejection('tfs-diff-failed', commandError('读取差异失败', result))
-      return { diff: text.slice(0, MAX_DIFF_CHARS), truncated: text.length > MAX_DIFF_CHARS } satisfies FileDiff
+      // tf 成功但没有统一差异时只会打印文件头；据此区分内容一致与二进制，避免界面只能含糊提示。
+      const emptyReason: FileDiff['emptyReason'] = text ? undefined : /二进制|binary/i.test(raw) ? 'binary' : 'identical'
+      return {
+        diff: text.slice(0, MAX_DIFF_CHARS),
+        truncated: text.length > MAX_DIFF_CHARS,
+        ...(emptyReason ? { emptyReason } : {})
+      } satisfies FileDiff
     })
   }
 
@@ -558,7 +565,7 @@ export class TfsService {
 
 function checkinComment(message: string): string {
   const cleaned = message.replace(/\r\n?/g, '\n').trim().slice(0, 4_000)
-  return cleaned || 'Antumi 修改'
+  return cleaned || 'Assay 修改'
 }
 
 export function parseChangeset(output: string): number | null {

@@ -12,6 +12,7 @@ import {
   type RpcConnection
 } from '@antumi/protocol'
 import { pickProjectFolder, useCore } from '../core/core'
+import { openProjectDialog } from './project-dialog'
 import { useShell } from './store'
 import { mergeStartDefaults, readChatDefaults, rememberChatDefaults, resolveCatalogDefaults } from './chat-defaults'
 import { readNewChatDraft } from './new-chat-draft'
@@ -92,7 +93,9 @@ async function readChatSettings(rpc: RpcConnection): Promise<ChatSettings | null
 export type ReusableChat = Pick<
   Conversation,
   'projectGroupPath' | 'projectPaths' | 'title' | 'lastTurn' | 'archivedAt' | 'chat'
->
+> & {
+  chatOptions?: { permissionMode?: string | null; model?: string | null; effort?: string | null } | null
+}
 
 // The empty chat a New chat should open instead of leaving another 新会话 in the sidebar: nothing
 // has been sent in it, its agent is not working, it was not archived, and it belongs to the project
@@ -144,7 +147,7 @@ export function reusedChatOptionChanges(
 async function applyEmptyChatOption(
   rpc: RpcConnection,
   id: string,
-  option: 'model' | 'effort',
+  option: 'model' | 'effort' | 'permissionMode',
   value: string
 ): Promise<void> {
   for (let attempt = 0; attempt < 12; attempt++) {
@@ -158,7 +161,7 @@ async function applyEmptyChatOption(
         continue
       }
       useShell.getState().notify(
-        `无法切换空会话的${option === 'model' ? '模型' : '推理强度'}：${message}`,
+        `无法切换空会话的${option === 'model' ? '模型' : option === 'effort' ? '推理强度' : '权限'}：${message}`,
         { tone: 'error' }
       )
       return
@@ -204,8 +207,9 @@ export function reusableDraftChat<T extends ReusableDraftChat>(
 // for the one before and then see the chat it opened.
 let lastStart: Promise<void> = Promise.resolve()
 
-export function startNewChat(path?: string): Promise<void> {
-  const started = lastStart.then(() => startNewChatOnce(path))
+export function startNewChat(path?: string, options?: { branch?: string | null }): Promise<void> {
+  const branch = options?.branch ?? null
+  const started = lastStart.then(() => startNewChatOnce(path, branch))
   lastStart = started.catch(() => undefined)
   return started
 }
@@ -213,9 +217,10 @@ export function startNewChat(path?: string): Promise<void> {
 // Opens an ordinary empty conversation. Creating it before the first message keeps the composer,
 // project and agent choices on the same page as every later turn; select() is what actually moves
 // the shell, so a slow create can never leave the previous conversation on screen.
-async function startNewChatOnce(path?: string): Promise<void> {
+async function startNewChatOnce(path?: string, branch?: string | null): Promise<void> {
   const core = useCore.getState()
   const shell = useShell.getState()
+  let chosenBranch = branch ?? null
   const active = core.activeId ? core.conversations.find((each) => each.id === core.activeId) : undefined
   const activeItems = core.activeId ? (core.itemsByConversation[core.activeId] ?? []) : []
   if (
@@ -279,9 +284,15 @@ async function startNewChatOnce(path?: string): Promise<void> {
   if (!target) {
     const picked = await pickProjectFolder()
     if (!picked) return
-    core.rememberProject(picked)
-    target = picked
+    const result = await openProjectDialog({ path: picked, allowBranchSelection: true })
+    if (!result) return
+    core.rememberProject(result.path)
+    target = result.path
+    chosenBranch = result.branch
   }
+  // 只有新 core 支持在新会话创建时带上起始分支。
+  const requestedBranch =
+    chosenBranch && rpc.features.includes('conversation-start-branch') ? chosenBranch : null
 
   const [providerResult, settings] = await Promise.all([readProviders(rpc), readChatSettings(rpc)])
   if (providerResult.error) {
@@ -327,21 +338,29 @@ async function startNewChatOnce(path?: string): Promise<void> {
   const draftedMode = sameDraftAgent
     ? CHAT_PERMISSION_MODES.find((mode) => mode === draft.permissionMode)
     : undefined
+  // 用户最近一次在输入框里选的权限写入全局默认后优先于旧草稿里残留的权限值；
+  // 全局未设置时仍沿用草稿保存的可用模式。
   const permissionMode =
-    draftedMode && permission.offered.includes(draftedMode) ? draftedMode : permission.mode
+    !settings?.defaultPermissionMode && draftedMode && permission.offered.includes(draftedMode)
+      ? draftedMode
+      : permission.mode
 
   // One empty chat per project: switching away and pressing New chat again opens that draft
   // instead of leaving another 新会话 behind. The chat already on screen counts too: pressing a
   // project's own New chat button must focus it rather than add a second empty one.
-  const reusable = reusableEmptyChat(core.conversations, target)
+  // 明确选了另一个分支时不复用旧空会话，让新会话从所选分支开始。
+  const reusable = requestedBranch ? undefined : reusableEmptyChat(core.conversations, target)
   if (reusable) {
     // 空会话可能是早先项目留下的旧选择，先同步到刚解析出的模型和推理强度再打开。
     const changes = reusedChatOptionChanges(reusable, agent, provider, defaults)
     if (changes.model) await applyEmptyChatOption(rpc, reusable.id, 'model', changes.model)
     if (changes.effort) await applyEmptyChatOption(rpc, reusable.id, 'effort', changes.effort)
     if (changes.model || changes.effort) rememberChatDefaults(agent, defaults, provider)
+    const permissionChanged =
+      (reusable.chatOptions?.permissionMode ?? null) !== permissionMode && permission.offered.includes(permissionMode)
+    if (permissionChanged) await applyEmptyChatOption(rpc, reusable.id, 'permissionMode', permissionMode)
     if (core.rpc && !reusable.sessionId && !reusable.starting) {
-      warmAgent(core.rpc, reusable.id, reusable.chatOptions?.permissionMode === 'bypass')
+      warmAgent(core.rpc, reusable.id, permissionMode === 'bypass')
     }
     shell.openChat(reusable.id)
     await core.select(reusable.id)
@@ -358,6 +377,7 @@ async function startNewChatOnce(path?: string): Promise<void> {
     // Open the empty chat now; the model check and worktree/Git preparation run on the first
     // continue. Resolving the project's Git state here made New chat wait a second or more.
     deferWorkspace: true,
+    ...(requestedBranch ? { branch: requestedBranch } : {}),
     ...(defaults.model ? { model: defaults.model } : {}),
     ...(defaults.effort ? { effort: defaults.effort } : {}),
     ...(provider ? { modelProvider: provider } : {})

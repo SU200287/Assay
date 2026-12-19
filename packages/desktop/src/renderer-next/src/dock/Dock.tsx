@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { acceptance, changedFiles, checkOutput, delegation, diffLines, thread } from '../app/demo'
 import { useShell, type DockTab } from '../app/store'
 import { Icon } from '../ui/Icon'
+import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 const tabs: { id: DockTab; label: string; badge?: string; warn?: boolean }[] = [
   { id: 'turn', label: '本轮' },
@@ -239,7 +240,7 @@ function AcceptPanel() {
           <label htmlFor="return-note" className="section-label">
             退回原因
           </label>
-          <textarea
+          <AutoGrowTextarea
             id="return-note"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
@@ -290,7 +291,7 @@ function FilesPanel() {
           <Icon name="dots" size={12} />
           你的批注 · 第 20 行
         </div>
-        <textarea value={note} onChange={(event) => setNote(event.target.value)} aria-label="行内批注" />
+        <AutoGrowTextarea value={note} onChange={(event) => setNote(event.target.value)} aria-label="行内批注" />
         <div className="send-row">
           <span className="dim" style={{ marginRight: 'auto', fontSize: 10 }}>
             {annotationSent ? '已发送到聊天' : '批注会作为上下文发回聊天'}
@@ -359,7 +360,7 @@ function GitPanel() {
       </section>
       <label className="commit-box">
         <span className="section-label">提交信息</span>
-        <textarea value={message} onChange={(event) => setMessage(event.target.value)} />
+        <AutoGrowTextarea value={message} onChange={(event) => setMessage(event.target.value)} />
       </label>
       <div className="dock-actions">
         <button type="button" className="btn" disabled={committed}>

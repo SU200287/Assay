@@ -50,7 +50,7 @@ function describe(environment: EnvironmentResult | null): string {
   if (!environment) return '项目还没有启动。用 env_start 启动。'
   if (environment.status === 'running') {
     const where = environment.url ?? `端口 ${environment.port ?? '未知'}`
-    return environment.external ? `项目页面已在运行：${where}（外部服务，Antumi 不管理进程）` : `项目正在运行：${where}`
+    return environment.external ? `项目页面已在运行：${where}（外部服务，Assay 不管理进程）` : `项目正在运行：${where}`
   }
   if (environment.status === 'starting') return '项目正在启动，稍后用 env_status 再看。'
   if (environment.status === 'failed') return `项目启动失败：${environment.lastError ?? '查看 env_logs'}`

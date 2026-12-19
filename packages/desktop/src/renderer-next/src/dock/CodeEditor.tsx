@@ -30,24 +30,96 @@ import {
 import { indentationMarkers } from '@replit/codemirror-indentation-markers'
 import { tags } from '@lezer/highlight'
 import { matchesKeybindingAction } from '../app/keybindings-store'
+import { fallbackLanguageName } from './code-preview'
 
 export type CodeEditorHandle = { search(): void; focus(): void }
 
-// 与消息代码块共用一套语法色；编辑器在代码底色上读起来才和预览一致。
+// 与消息代码块共用一套语义色，并补齐 HTML/Vue/JSX/CSS 等前端文件的标签映射：
+// 标签名偏暖、属性值偏绿、属性名与变量压暗，字符串、数字和关键字各占一档。
 const highlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--accent)' },
-  { tag: [tags.string, tags.regexp], color: 'var(--ok)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--warn)' },
-  { tag: tags.comment, color: 'var(--text-3)', fontStyle: 'italic' },
-  { tag: [tags.function(tags.variableName), tags.heading], color: 'var(--text)', fontWeight: '600' },
-  { tag: [tags.typeName, tags.className], color: 'var(--text)', fontWeight: '600' },
-  { tag: [tags.variableName, tags.propertyName, tags.attributeName], color: 'var(--text-2)' }
+  {
+    tag: [
+      tags.keyword,
+      tags.controlKeyword,
+      tags.definitionKeyword,
+      tags.moduleKeyword,
+      tags.operatorKeyword,
+      tags.modifier,
+      tags.self,
+      tags.meta,
+      tags.documentMeta,
+      tags.processingInstruction,
+      tags.annotation
+    ],
+    color: 'var(--accent)'
+  },
+  {
+    tag: [
+      tags.string,
+      tags.regexp,
+      tags.escape,
+      tags.character,
+      tags.attributeValue,
+      tags.url,
+      tags.special(tags.string)
+    ],
+    color: 'var(--ok)'
+  },
+  {
+    tag: [
+      tags.number,
+      tags.integer,
+      tags.float,
+      tags.bool,
+      tags.null,
+      tags.atom,
+      tags.unit,
+      tags.color,
+      tags.literal
+    ],
+    color: 'var(--warn)'
+  },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment, tags.quote],
+    color: 'var(--text-3)',
+    fontStyle: 'italic'
+  },
+  {
+    tag: [
+      tags.function(tags.variableName),
+      tags.function(tags.propertyName),
+      tags.heading,
+      tags.labelName,
+      tags.constant(tags.variableName)
+    ],
+    color: 'var(--text)',
+    fontWeight: '600'
+  },
+  {
+    tag: [tags.typeName, tags.className, tags.namespace, tags.macroName],
+    color: 'var(--text)',
+    fontWeight: '600'
+  },
+  // HTML / Vue / JSX 标签名和 CSS 元素选择器用暖色，和消息代码块的 hljs-tag 保持一致。
+  { tag: tags.tagName, color: 'var(--warn)' },
+  // 变量、字段和属性名压到二级文字色，让属性值和关键字更突出。
+  { tag: [tags.variableName, tags.propertyName, tags.attributeName], color: 'var(--text-2)' },
+  { tag: tags.operator, color: 'var(--text-2)' },
+  { tag: [tags.punctuation, tags.separator, tags.bracket, tags.angleBracket], color: 'var(--text-3)' },
+  { tag: tags.link, color: 'var(--accent)' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.inserted, color: 'var(--ok)' },
+  { tag: tags.deleted, color: 'var(--danger)' },
+  { tag: tags.changed, color: 'var(--warn)' },
+  { tag: tags.invalid, color: 'var(--danger)' }
 ])
 
 const theme = EditorView.theme({
   '&': { height: '100%', color: 'var(--text)', backgroundColor: 'var(--code-bg)' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--mono)', fontSize: '12px', lineHeight: '1.65' },
+  // 代码字号跟文档代码块一致；12px 在 Windows 中文环境里偏小，长文件阅读吃力。
+  '.cm-scroller': { fontFamily: 'var(--mono)', fontSize: 'var(--fs-body-sm)', lineHeight: '1.65' },
   '.cm-content': { padding: '8px 0', caretColor: 'var(--text)' },
   '.cm-line': { padding: '0 10px' },
   '.cm-gutters': {
@@ -119,6 +191,8 @@ type Props = {
   path: string
   /** 初次挂载时的文本；后续编辑不会再用它覆盖编辑器。 */
   text: string
+  /** 只读预览：保留行号、折叠、语法高亮和查找，但不接受输入也不抢焦点。 */
+  readOnly?: boolean
   wrap: boolean
   line?: number | null
   col?: number | null
@@ -140,6 +214,7 @@ type Props = {
 export const CodeEditor = memo(forwardRef<CodeEditorHandle, Props>(function CodeEditor({
   path,
   text,
+  readOnly = false,
   wrap,
   line = null,
   col = null,
@@ -183,28 +258,26 @@ export const CodeEditor = memo(forwardRef<CodeEditorHandle, Props>(function Code
           lineNumbers(),
           foldGutter(),
           codeFolding(),
-          highlightActiveLine(),
-          highlightActiveLineGutter(),
+          // 只读预览不显示当前行高亮，避免滚动时随便亮起一行让人误以为处于编辑态。
+          ...(readOnly ? [] : [highlightActiveLine(), highlightActiveLineGutter(), history(), indentOnInput()]),
           drawSelection(),
-          history(),
-          indentOnInput(),
           bracketMatching(),
           markers,
           keymap.of([
-            ...defaultKeymap,
-            ...historyKeymap,
+            ...(readOnly ? [] : [...defaultKeymap, ...historyKeymap, indentWithTab]),
             ...foldKeymap,
-            ...searchKeymap,
-            indentWithTab
+            ...searchKeymap
           ]),
           search({ top: true }),
           PHRASES,
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) onChangeRef.current(update.state.sliceDoc())
+            if (!readOnly && update.docChanged) onChangeRef.current(update.state.sliceDoc())
           }),
           Prec.highest(EditorView.domEventHandlers({
             keydown: (event, current) => {
-              if (matchesKeybindingAction('save-file', event)) {
+              if (!readOnly && matchesKeybindingAction('save-file', event)) {
                 event.preventDefault()
                 if (!event.repeat) onSaveRef.current(current.state.sliceDoc())
                 return true
@@ -226,14 +299,14 @@ export const CodeEditor = memo(forwardRef<CodeEditorHandle, Props>(function Code
     })
     editor.current = view
     const name = path.split(/[\\/]/).at(-1) ?? path
-    view.contentDOM.setAttribute('aria-label', `编辑 ${name}`)
-    view.contentDOM.setAttribute('aria-readonly', 'false')
+    view.contentDOM.setAttribute('aria-label', `${readOnly ? '预览' : '编辑'} ${name}`)
+    view.contentDOM.setAttribute('aria-readonly', String(readOnly))
 
-    // 恢复上次阅读位置；有行号请求时由 line 的 effect 再精确滚动。
+    // 恢复上次阅读位置；有行号请求时由 line 的 effect 再精确滚动。预览不抢焦点。
     const restore = requestAnimationFrame(() => {
       view.scrollDOM.scrollTop = scrollTop
       view.scrollDOM.scrollLeft = scrollLeft
-      view.focus()
+      if (!readOnly) view.focus()
     })
     let scrollFrame = 0
     const onViewScroll = () => {
@@ -248,7 +321,10 @@ export const CodeEditor = memo(forwardRef<CodeEditorHandle, Props>(function Code
     const resize = new ResizeObserver(() => view.requestMeasure())
     resize.observe(parent)
 
-    const description = LanguageDescription.matchFilename(languages, name)
+    const fallbackName = fallbackLanguageName(name)
+    const description =
+      LanguageDescription.matchFilename(languages, name) ??
+      (fallbackName ? languages.find((candidate) => candidate.name === fallbackName) : undefined)
     if (description) {
       void description.load().then((support) => {
         if (!disposed) view.dispatch({ effects: language.reconfigure(support) })
@@ -281,11 +357,16 @@ export const CodeEditor = memo(forwardRef<CodeEditorHandle, Props>(function Code
       const number = Math.max(1, Math.min(view.state.doc.lines, line))
       const lineInfo = view.state.doc.line(number)
       const anchor = lineInfo.from + Math.min(Math.max(0, (col ?? 1) - 1), lineInfo.length)
-      view.dispatch({
-        selection: { anchor },
-        effects: EditorView.scrollIntoView(anchor, { y: 'center' })
-      })
-      view.focus()
+      if (readOnly) {
+        // 只读预览只滚动到目标行，不改选区也不抢焦点。
+        view.dispatch({ effects: EditorView.scrollIntoView(anchor, { y: 'center' }) })
+      } else {
+        view.dispatch({
+          selection: { anchor },
+          effects: EditorView.scrollIntoView(anchor, { y: 'center' })
+        })
+        view.focus()
+      }
       onLineRevealedRef.current?.()
     })
     return () => cancelAnimationFrame(frame)

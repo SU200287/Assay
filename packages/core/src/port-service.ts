@@ -78,7 +78,7 @@ export class PortService {
       return { ports: ports.map((port) => ({ ...port, label: byFolder.get(folderOf(port))?.get(port.port) ?? null })), problem: null }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      return { ports: [], problem: message === 'unknown-method' ? '当前 daemon 不支持端口管理，请重启 Antumi daemon。' : `无法读取监听端口：${message}` }
+      return { ports: [], problem: message === 'unknown-method' ? '当前 daemon 不支持端口管理，请重启 Assay daemon。' : `无法读取监听端口：${message}` }
     }
   }
 

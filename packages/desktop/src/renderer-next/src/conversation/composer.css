@@ -5,7 +5,7 @@
   align-items: center;
   gap: 8px;
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-small);
 }
 
 .thread-unread-divider::before,
@@ -44,7 +44,7 @@
   overflow-wrap: break-word;
   margin: 0;
   padding: 0;
-  font-size: 15px;
+  font-size: var(--fs-body);
   line-height: 1.7;
   /* textarea 由浏览器重置为 normal/auto；镜像层跟随 body 的 letter-spacing 等字距会换行更早，导致光标错位。 */
   letter-spacing: normal;
@@ -93,10 +93,10 @@
   gap: 3px;
   margin: 0 2px;
   padding: 0 5px;
-  border-radius: 4px;
-  background: var(--fill);
-  color: var(--text-2);
-  font-size: 0.92em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fill) 82%, transparent);
+  color: var(--text-3);
+  font-size: 0.86em;
   line-height: 1.45;
   white-space: nowrap;
   vertical-align: baseline;
@@ -148,13 +148,13 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.02em;
 }
 
 .composer-menu-count {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   color: var(--text-3);
 }
 
@@ -180,7 +180,7 @@
 .composer-menu-group-title {
   padding: 5px 8px 3px;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -197,7 +197,7 @@
   background: transparent;
   color: var(--text-2);
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-small);
   text-align: left;
   cursor: pointer;
 }
@@ -216,7 +216,7 @@
   min-height: 17px;
   color: var(--text-3);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .composer-menu-item.is-active .composer-menu-glyph {
@@ -254,7 +254,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   line-height: 1.45;
 }
 
@@ -269,7 +269,7 @@
   color: var(--text-3);
   padding: 0 4px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 400;
 }
 
@@ -290,7 +290,7 @@
   gap: 8px;
   padding: 14px 12px;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .composer-menu-foot {
@@ -303,7 +303,7 @@
   border-top: 1px solid var(--border);
   background: var(--bg);
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
 }
 
 .composer-menu-hint,
@@ -330,7 +330,7 @@
   background: transparent;
   color: var(--danger);
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
 }
 
 .composer-error.turn-feedback {
@@ -353,7 +353,7 @@
   background: transparent;
   color: inherit;
   padding: 2px 8px;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   cursor: pointer;
 }
 
@@ -372,7 +372,7 @@
   background: transparent;
   color: inherit;
   padding: 0 2px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1;
   cursor: pointer;
   opacity: 0.7;
@@ -484,7 +484,7 @@
   color: var(--text-2);
   padding: 3px 7px;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-caption);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -515,14 +515,14 @@
   padding: 1px 6px;
   background: color-mix(in srgb, var(--warn) 14%, transparent);
   color: var(--warn);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-weight: 500;
 }
 
 .queued-pause-note {
   padding: 0 10px 6px;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   line-height: 1.4;
 }
 
@@ -541,7 +541,7 @@
 .composer-reply-icon {
   flex: none;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-small);
   line-height: 1.6;
 }
 
@@ -555,7 +555,7 @@
 
 .composer-reply-author {
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-caption);
   font-weight: 600;
 }
 
@@ -564,7 +564,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-small);
   line-height: 1.5;
 }
 
@@ -576,7 +576,7 @@
   border-radius: 4px;
   background: transparent;
   color: var(--text-3);
-  font-size: 14px;
+  font-size: var(--fs-body);
   line-height: 1;
   cursor: pointer;
 }
@@ -638,26 +638,77 @@
 }
 
 .main :is(.composer, .draft-composer):has(textarea:focus-visible) {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
-/* 底部控制区只保留信息本身：无边框、无箭头，hover 才出现轻背景。 */
+/* 底部控制区：次要选择器保持安静，只有带推理强度徽标的模型胶囊抬起一层。 */
 .composer-actions .composer-chip {
-  border: 0;
-  background: transparent;
-  padding: 4px 7px;
-  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  box-shadow: none;
+  transition:
+    background-color var(--motion-micro) ease,
+    border-color var(--motion-micro) ease,
+    color var(--motion-micro) ease,
+    box-shadow var(--motion-micro) ease;
 }
 .composer-actions .composer-chip:hover:not(:disabled) {
   background: var(--fill);
   color: var(--text);
 }
+/* 模型胶囊：白底薄片 + 内高光，承载推理强度徽标。 :has 让空态与实时态共用同一套 DOM。 */
+.composer-actions .composer-chip:has(.composer-effort-badge) {
+  padding: 0 8px 0 10px;
+  border-color: var(--border-2);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+}
+.composer-actions .composer-chip:has(.composer-effort-badge):hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* 推理强度徽标：圆点颜色跟随档位落在能量光谱上的位置。 */
+.composer-effort-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--effort-color, var(--energy-3)) 13%, transparent);
+  color: color-mix(in srgb, var(--effort-color, var(--energy-3)) 72%, var(--text));
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-base) ease,
+    color var(--motion-base) ease;
+}
+.composer-effort-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--effort-color, var(--energy-3));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--effort-color, var(--energy-3)) 70%, transparent);
+  transition:
+    background-color var(--motion-base) ease,
+    box-shadow var(--motion-base) ease;
+}
 
 /* Agent 菜单：图标 + 名字；当前项用赤陶短线，不再重复“交给 X”。 */
 .agent-option { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.agent-option strong { font-weight: 550; font-size: 12px; }
+.agent-option strong { font-weight: 550; font-size: var(--fs-small); }
 .select-menu-option-main { min-width: 0; }
 .composer-actions .select-menu { min-width: 188px; padding: 5px; border-radius: 10px; }
 .composer-actions .select-menu-option { padding: 7px 8px; border-radius: 7px; }
@@ -665,7 +716,7 @@
   background: var(--accent-bg);
   box-shadow: inset 2px 0 0 var(--accent);
 }
-.composer-actions .select-menu-option strong { font-size: 12px; }
+.composer-actions .select-menu-option strong { font-size: var(--fs-small); }
 
 /* 上下文刻度：只读 core 的真实数据，细环加一个百分比，作为安静的辅助信息。 */
 .composer-context {
@@ -700,7 +751,7 @@
 
 .composer-context-value {
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-caption);
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -746,12 +797,12 @@
   background: var(--surface-raised); box-shadow: var(--shadow-lg); color: var(--text);
 }
 .agent-handoff-head { display: flex; align-items: flex-start; gap: 11px; }
-.agent-handoff-head h2 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
-.agent-handoff-head p { margin: 3px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
-.agent-handoff-note { display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: 11px; }
+.agent-handoff-head h2 { margin: 0; font-size: var(--fs-body); letter-spacing: -0.01em; }
+.agent-handoff-head p { margin: 3px 0 0; color: var(--text-2); font-size: var(--fs-small); line-height: 1.5; }
+.agent-handoff-note { display: flex; flex-direction: column; gap: 6px; color: var(--text-2); font-size: var(--fs-caption); }
 .agent-handoff-note textarea {
   width: 100%; resize: vertical; border: 1px solid var(--border-2); border-radius: var(--radius);
-  background: var(--bg); color: var(--text); font: inherit; font-size: 12px; line-height: 1.55; padding: 8px 9px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-small); line-height: 1.55; padding: 8px 9px;
 }
 .agent-handoff-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
@@ -790,36 +841,240 @@
 .send-options button {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   width: 100%; border: 0; border-radius: 7px; background: transparent;
-  color: var(--text); padding: 7px 8px; font: inherit; font-size: 11.5px; text-align: left;
+  color: var(--text); padding: 7px 8px; font: inherit; font-size: var(--fs-small); text-align: left;
 }
 .send-options button:hover:not(:disabled) { background: var(--fill); }
 .send-options button:disabled { color: var(--text-3); cursor: not-allowed; }
-.send-options kbd { color: var(--text-3); font-family: var(--mono); font-size: 9.5px; }
+.send-options kbd { color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); }
 @media (prefers-reduced-motion: reduce) {
   .send-options { transition: none; }
 }
 
-/* Model menu: the effort chips sit under the model list, as Antumi's picker does. */
+/* 模型与推理强度：菜单是一张玻璃能量卡，推理强度用可拖拽的渐变滑轨。 */
+.select-menu.has-effort,
+.agent-picker-menu.has-effort {
+  width: 264px;
+  min-width: 264px;
+  max-width: min(288px, calc(100vw - 20px));
+  max-height: min(400px, 62vh);
+  padding: 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 16px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(24px) saturate(1.35);
+  box-shadow: var(--shadow-float), var(--inner-hi);
+}
+.select-menu.has-effort .select-menu-option {
+  border-radius: 8px;
+  padding: 5px 7px;
+}
+.select-menu.has-effort .select-menu-option small {
+  font-size: var(--fs-caption);
+  line-height: 1.3;
+}
+.select-menu.has-effort .select-menu-option strong {
+  font-size: var(--fs-small);
+}
 .select-menu-efforts {
-  margin-top: 4px; padding: 7px 4px 3px; border-top: 1px solid var(--border);
+  margin-top: 4px;
+  padding: 7px 4px 2px;
+  border-top: 1px solid var(--border);
 }
-.select-menu-efforts-label { padding: 0 4px 5px; color: var(--text-3); font-size: 9.5px; }
-.select-menu-efforts-chips { display: flex; flex-wrap: wrap; gap: 3px; }
-.select-menu-effort {
-  border: 1px solid var(--border); border-radius: 999px; background: transparent;
-  color: var(--text-2); padding: 3px 9px; font: inherit; font-size: 10px;
+
+/* 能量面板本体（原型见 design/prototypes/2026-12-18-energy-workbench.html）。 */
+.energy-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
-.select-menu-effort:hover { background: var(--fill); color: var(--text); }
-.select-menu-effort[aria-checked='true'] { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
-.composer-chip-effort { color: var(--text-3); font-size: 9.5px; white-space: nowrap; }
-.composer-send-preference { border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: 10px; padding: 3px 6px; }
+.energy-head {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding-top: 0;
+}
+.energy-title {
+  font-size: var(--fs-body);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  background: linear-gradient(90deg, var(--energy-1), var(--energy-2), var(--energy-3), var(--energy-4), var(--energy-5));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: filter var(--motion-base) ease;
+}
+.energy-title.is-default {
+  background: none;
+  color: var(--text-2);
+  -webkit-text-fill-color: var(--text-2);
+}
+.energy-title-en {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.energy-reset {
+  position: absolute;
+  right: 0;
+  top: -2px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+.energy-reset:hover { background: var(--fill); color: var(--text); }
+
+.energy-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  padding: 0 2px;
+}
+.energy-track {
+  --p: 0%;
+  --thumb-color: var(--energy-3);
+  position: relative;
+  flex: 1;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  touch-action: none;
+  cursor: pointer;
+  outline: none;
+}
+.energy-track:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.energy-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--fill-2);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 8%);
+  transform: translateY(-50%);
+  transition: height 160ms var(--ease-out);
+}
+.energy-track:hover .energy-rail,
+.energy-track.is-dragging .energy-rail { height: 11px; }
+.energy-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--energy-1), var(--energy-2) 25%, var(--energy-3) 50%, var(--energy-4) 75%, var(--energy-5));
+  clip-path: inset(0 calc(100% - var(--p)) 0 0 round 999px);
+  transition: clip-path var(--motion-base) var(--ease-out);
+}
+.energy-track.is-dragging .energy-fill { transition: none; }
+.energy-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.energy-ticks i {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 62%);
+  transform: translate(-50%, -50%);
+}
+.energy-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--p);
+  width: 20px;
+  height: 20px;
+  border: 1px solid rgb(0 0 0 / 10%);
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 28%, #ffffff, #eef0f4 72%);
+  box-shadow:
+    0 2px 7px rgb(0 0 0 / 20%),
+    0 0 0 3px color-mix(in srgb, var(--thumb-color) 20%, transparent),
+    0 0 14px 1px color-mix(in srgb, var(--thumb-color) 42%, transparent);
+  transform: translate(-50%, -50%);
+  transition:
+    left var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) ease,
+    transform 160ms var(--ease-out);
+  will-change: left;
+}
+.energy-track.is-dragging .energy-thumb {
+  transform: translate(-50%, -50%) scale(1.08);
+  transition: box-shadow 160ms ease, transform 160ms ease;
+}
+.energy-infinity {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border: 1px solid var(--border-2);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  line-height: 1;
+  transition:
+    color var(--motion-micro) ease,
+    border-color var(--motion-micro) ease,
+    background-color var(--motion-base) ease,
+    box-shadow var(--motion-base) ease,
+    transform var(--motion-micro) ease;
+}
+.energy-infinity:hover { border-color: var(--border-strong); color: var(--text); }
+.energy-infinity:active { transform: scale(0.94); }
+.energy-infinity[aria-pressed='true'] {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--energy-2), var(--energy-4) 55%, var(--energy-5));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 35%),
+    0 4px 14px color-mix(in srgb, var(--energy-4) 42%, transparent);
+}
+.energy-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  padding: 0 38px 0 2px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+.energy-desc {
+  min-height: 0;
+  margin: 6px 0 1px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+/* 旧的 .composer-chip-effort 仍被其他轻量位置引用时保持低调。 */
+.composer-chip-effort { color: var(--text-3); font-size: var(--fs-caption); white-space: nowrap; }
+.composer-send-preference { border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-caption); padding: 3px 6px; }
 .composer-send-preference:hover { color: var(--text); }
 
 /* 空输入时 Agent 建议的 ghost 入口；只是提示，不抢输入框焦点。 */
 .composer-suggestion {
   display: inline-flex; align-items: center; gap: 5px;
   max-width: 220px; padding: 3px 6px; border: 0; border-radius: 7px;
-  background: transparent; color: var(--text-3); font: inherit; font-size: 10.5px;
+  background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-caption);
   overflow: hidden; white-space: nowrap;
 }
 .composer-suggestion span { overflow: hidden; text-overflow: ellipsis; }
@@ -827,7 +1082,7 @@
 
 .send-separator { height: 1px; margin: 4px 2px; background: var(--border); }
 .send-options-note {
-  padding: 5px 8px 4px; color: var(--warn); font-size: 10px; line-height: 1.4;
+  padding: 5px 8px 4px; color: var(--warn); font-size: var(--fs-caption); line-height: 1.4;
 }
 
 /* 定时发送：从发送菜单打开后独立停留，不随 hover 菜单一起消失。 */
@@ -838,18 +1093,18 @@
   border: 1px solid var(--border-2); border-radius: var(--radius-lg);
   background: var(--surface-raised); box-shadow: var(--shadow-float); color: var(--text);
 }
-.schedule-send-head { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.schedule-send-head { display: flex; align-items: center; gap: 7px; font-size: var(--fs-small); }
 .schedule-send-head .grow { flex: 1; }
 .schedule-send-close {
   padding: 2px 4px; border: 0; border-radius: 6px; background: transparent;
-  color: var(--text-3); font-size: 15px; line-height: 1;
+  color: var(--text-3); font-size: var(--fs-body); line-height: 1;
 }
 .schedule-send-close:hover { background: var(--fill); color: var(--text); }
-.schedule-send-note { margin: 0; color: var(--text-3); font-size: 10.5px; line-height: 1.5; }
+.schedule-send-note { margin: 0; color: var(--text-3); font-size: var(--fs-caption); line-height: 1.5; }
 .schedule-send-modes { display: flex; gap: 4px; }
 .schedule-send-mode {
   flex: 1; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;
-  background: transparent; color: var(--text-2); font: inherit; font-size: 11px;
+  background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-caption);
 }
 .schedule-send-mode[aria-pressed='true'] {
   border-color: var(--accent); background: var(--accent-bg); color: var(--accent);
@@ -857,8 +1112,383 @@
 .schedule-send-time {
   box-sizing: border-box; width: 100%; padding: 7px 8px;
   border: 1px solid var(--border-2); border-radius: 8px;
-  background: var(--bg); color: var(--text); font: inherit; font-size: 11.5px;
+  background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-small);
 }
-.schedule-send-blocked { margin: 0; color: var(--warn); font-size: 10.5px; line-height: 1.5; }
+.schedule-send-blocked { margin: 0; color: var(--warn); font-size: var(--fs-caption); line-height: 1.5; }
 .schedule-send-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.schedule-send-actions .btn { padding: 5px 10px; font-size: 11px; }
+.schedule-send-actions .btn { padding: 5px 10px; font-size: var(--fs-caption); }
+
+/* ---------- 输入框舞台卡片、发送三态与运行态能量流光 ---------- */
+
+/* 能量流光：只用 @property 驱动锥形渐变角度，减少动态效果时整段动画停掉。 */
+@property --aura-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes composer-aura-spin {
+  to { --aura-angle: 360deg; }
+}
+
+body .main .composer {
+  padding: 14px 14px 10px 16px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-composer);
+  background: linear-gradient(180deg, var(--surface-raised), color-mix(in srgb, var(--surface-raised) 94%, var(--bg)));
+  box-shadow: var(--shadow-composer), var(--inner-hi);
+  transition: border-color var(--motion-base) ease, box-shadow var(--motion-base) ease;
+}
+body .main .composer:focus-within {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-composer), var(--inner-hi), 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+}
+/* 去掉文字区与工具行之间的硬分隔线，用留白和高度差分区。 */
+body .main .composer .composer-bar {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: 0;
+}
+body .main .composer .composer-actions { gap: 4px; }
+
+/* 运行中：一圈极细的锥形光谱沿输入框边缘缓慢流动。 */
+body .main .composer.is-running::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 1;
+  padding: 1.5px;
+  border-radius: calc(var(--radius-composer) + 1px);
+  background: conic-gradient(
+    from var(--aura-angle),
+    transparent 0 48%,
+    color-mix(in srgb, var(--energy-2) 75%, transparent) 65%,
+    var(--energy-3) 78%,
+    var(--energy-5) 88%,
+    transparent 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: composer-aura-spin 5s linear infinite;
+  pointer-events: none;
+}
+
+/* 上下文刻度改成更安静的细环，数值只在悬停时加深。 */
+body .main .composer .composer-context {
+  height: 28px;
+  gap: 5px;
+  margin: 0 2px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  color: var(--text-3);
+  transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+body .main .composer .composer-context:hover {
+  background: var(--fill);
+  color: var(--text-2);
+}
+body .main .composer .composer-context-ring { width: 15px; height: 15px; }
+body .main .composer .composer-context-value { font-size: var(--fs-caption); }
+
+/* 发送键三态：空态幽灵、就绪能量球、运行停止。 */
+body .main .composer .send {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  transition:
+    transform var(--motion-base) var(--ease-out),
+    background-color var(--motion-base) ease,
+    box-shadow var(--motion-base) ease,
+    color var(--motion-base) ease,
+    filter var(--motion-base) ease;
+}
+body .main .composer .send.is-empty {
+  background: transparent;
+  color: var(--text-3);
+}
+body .main .composer .send.is-empty:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text-2);
+}
+body .main .composer .send.is-ready,
+body .main .composer .send.is-sending {
+  background: linear-gradient(135deg, var(--energy-1), var(--energy-2) 38%, var(--energy-3) 66%, var(--energy-4) 86%, var(--energy-5));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 38%),
+    0 2px 6px rgb(0 0 0 / 16%),
+    0 6px 18px color-mix(in srgb, var(--energy-3) 38%, transparent);
+}
+body .main .composer .send.is-ready:hover:not(:disabled) {
+  transform: scale(1.05);
+  filter: brightness(1.06);
+}
+body .main .composer .send.is-ready:active:not(:disabled) { transform: scale(0.97); }
+body .main .composer .send.stop {
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%), inset 0 1px 0 rgb(255 255 255 / 18%);
+}
+body .main .composer .send.stop:hover:not(:disabled) { transform: scale(1.04); }
+
+/* 新会话草稿页沿用同一套舞台卡片与就绪能量球。 */
+body .main .draft-composer {
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-composer);
+  background: linear-gradient(180deg, var(--surface-raised), color-mix(in srgb, var(--surface-raised) 94%, var(--bg)));
+  box-shadow: var(--shadow-composer), var(--inner-hi);
+}
+body .main .draft-composer .send {
+  width: 32px;
+  height: 32px;
+  background: linear-gradient(135deg, var(--energy-1), var(--energy-2) 38%, var(--energy-3) 66%, var(--energy-4) 86%, var(--energy-5));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 38%),
+    0 2px 6px rgb(0 0 0 / 16%),
+    0 6px 18px color-mix(in srgb, var(--energy-3) 38%, transparent);
+}
+body .main .draft-composer .send:disabled {
+  background: var(--fill-2);
+  color: var(--text-3);
+  box-shadow: none;
+}
+body .main .draft-composer .composer-actions .composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body .main .composer.is-running::before { animation: none; }
+  .energy-fill,
+  .energy-thumb,
+  .energy-rail,
+  .energy-infinity,
+  body .main .composer .send {
+    transition: none;
+  }
+}
+
+/* 推理强度菜单相对整个输入框浮在上方，不压住正在编辑的文字。 */
+.composer .select-menu-wrap:has(.select-menu.has-effort) { position: static; }
+.composer .select-menu.has-effort {
+  right: 12px;
+  bottom: calc(100% + 12px);
+}
+/* 能量卡里当前模型只用轻底和色相勾，不再整行铺强调色。 */
+.composer-actions .select-menu.has-effort .select-menu-option[aria-selected='true'] {
+  background: var(--fill);
+  box-shadow: none;
+}
+.agent-picker-menu.has-effort .select-menu-option[aria-selected='true'] {
+  background: var(--fill);
+  box-shadow: none;
+}
+
+/* 次要会话设置收进模型卡底部：服务商与账号各占一行，工具栏只留 Agent / 模型 / 上下文 / 发送。 */
+.select-menu-footer {
+  margin-top: 6px;
+  padding: 8px 6px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.composer-secondary-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composer-secondary-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.composer-secondary-field select {
+  flex: 1;
+  min-width: 0;
+  max-width: 184px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+
+/* ---------- 输入框下方的权限模式选择 ---------- */
+.permission-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.permission-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: 180px;
+  padding: 0 8px 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  line-height: 1;
+  transition:
+    background-color var(--motion-micro) ease,
+    border-color var(--motion-micro) ease,
+    color var(--motion-micro) ease,
+    box-shadow var(--motion-micro) ease;
+}
+
+.permission-picker-trigger > svg:first-child {
+  flex: none;
+  color: var(--text-3);
+}
+
+.permission-picker-trigger:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.permission-picker-trigger[aria-expanded='true'] {
+  border-color: var(--border-2);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+}
+
+.permission-picker-trigger[data-mode='bypass'] > svg:first-child {
+  color: var(--warn);
+}
+
+.permission-picker-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.permission-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.permission-picker-chevron {
+  flex: none;
+  color: var(--text-3);
+  transition: transform var(--motion-micro) ease;
+}
+
+.permission-picker-trigger[aria-expanded='true'] .permission-picker-chevron {
+  transform: rotate(180deg);
+}
+
+.permission-picker-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 60;
+  width: 248px;
+  max-width: min(280px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px;
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(24px) saturate(1.35);
+  box-shadow: var(--shadow-float), var(--inner-hi);
+}
+
+.permission-picker-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+
+.permission-picker-option:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.permission-picker-option.is-selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text);
+}
+
+.permission-picker-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.permission-option-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.permission-option-main strong {
+  font-size: var(--fs-small);
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.permission-option-main span {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+}
+
+.permission-option-check {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.permission-picker-spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+}
+
+/* 新会话草稿页工具行：和实时会话采用同一组按钮高度与间距。 */
+.draft-composer .permission-picker-trigger {
+  height: 28px;
+}

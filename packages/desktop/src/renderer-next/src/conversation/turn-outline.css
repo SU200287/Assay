@@ -1,0 +1,138 @@
+/* 长回答大纲：贴在会话右上角的小按钮，悬停/聚焦或点击展开章节面板。 */
+.turn-outline {
+  position: absolute;
+  top: 64px;
+  right: 22px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.turn-outline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: var(--shadow-xs), var(--inner-hi);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  line-height: 1;
+  transition:
+    border-color var(--motion-micro) ease,
+    color var(--motion-micro) ease,
+    background-color var(--motion-micro) ease;
+}
+
+.turn-outline-toggle:hover,
+.turn-outline.is-open .turn-outline-toggle {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--text-2);
+}
+
+.turn-outline-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 236px;
+  max-height: min(44vh, 360px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 14px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(22px) saturate(1.3);
+  box-shadow: var(--shadow-float), var(--inner-hi);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-4px);
+  transition:
+    opacity 140ms ease,
+    transform var(--motion-base) var(--ease-out),
+    visibility 140ms ease;
+}
+
+.turn-outline:hover .turn-outline-panel,
+.turn-outline:focus-within .turn-outline-panel,
+.turn-outline.is-open .turn-outline-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.turn-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.turn-outline-head span {
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.turn-outline-item {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background-color var(--motion-micro) ease, color var(--motion-micro) ease;
+}
+
+.turn-outline-item[data-level='3'] {
+  padding-left: 18px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.turn-outline-item:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.turn-outline-item.is-active {
+  background: var(--fill);
+  color: var(--text);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-outline-panel,
+  .turn-outline-toggle,
+  .turn-outline-item {
+    transition: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .turn-outline {
+    top: 58px;
+    right: 14px;
+  }
+}
