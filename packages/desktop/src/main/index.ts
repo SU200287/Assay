@@ -1090,6 +1090,18 @@ async function removeUpdateLeftovers(): Promise<void> {
 
 ipcMain.handle('antumi:update-state', () => updater?.current() ?? null)
 ipcMain.handle('antumi:update-check', () => updater?.check())
+ipcMain.handle('antumi:update-download', () => updater?.downloadCurrent())
+ipcMain.handle('antumi:update-reveal', async () => {
+  const file = updater?.current().downloadedPath
+  if (!file) return null
+  try {
+    await stat(file)
+  } catch {
+    return null
+  }
+  shell.showItemInFolder(file)
+  return file
+})
 ipcMain.handle('antumi:update-install', (event, confirmed: unknown) => {
   if (event.sender !== mainWindow?.webContents) return
   const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)

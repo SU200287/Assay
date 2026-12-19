@@ -598,6 +598,21 @@ describe('AppUpdater', () => {
     expect(instance.current()).toMatchObject({ status: 'error', error: 'GitHub 404' })
   })
 
+  it('downloads on demand when installing is unavailable and reports the saved path', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const digest = `sha256:${createHash('sha256').update(payload).digest('hex')}`
+    const releases = [release('v0.19.5', {
+      assets: [{ name: 'Assay-0.19.5-macos-arm64.dmg', browser_download_url: 'https://example.com/a.dmg', size: 4, digest }]
+    })]
+    const { instance, dir } = updater(releases, payload, { blocked: 'read-only' })
+    await instance.check()
+    expect(instance.current()).toMatchObject({ status: 'available', canInstall: false, downloadedPath: null })
+    await instance.downloadCurrent()
+    const file = join(dir, 'downloads', 'Assay-0.19.5-macos-arm64.dmg')
+    expect(instance.current()).toMatchObject({ status: 'ready', canInstall: false, downloadedPath: file })
+    expect([...readFileSync(file)]).toEqual([...payload])
+  })
+
   it('skips a mirror that answers with HTML instead of GitHub data', async () => {
     const { instance } = updater([release('v0.19.5')], new Uint8Array(4), {
       mirrors: ['https://spam.example.com/'],

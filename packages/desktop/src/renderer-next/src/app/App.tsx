@@ -82,8 +82,7 @@ import { PASTE_AS_FILE_CHARS, holdPaste, keepHeldPastes, lostPastes } from '../c
 import './provider-picker.css'
 import '../ui/chrome.css'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
-import { openSettingsAt } from './settings-deeplink'
-import { updateOffered, useUpdate, useUpdateFeed } from './update-state'
+import { useUpdateFeed } from './update-state'
 
 // App 自身的菜单、抽屉、主题等本地状态变化很频繁；这些重组件各自订阅需要的 store，
 // 用 memo 包一层，避免父组件重渲染时连带重画整棵会话树、侧栏和右栏。
@@ -1573,10 +1572,8 @@ function Draft() {
 }
 
 export function App() {
-  // 应用更新状态由主进程推送；整个壳只订阅一次，状态栏和设置页共用。
+  // 应用更新状态由主进程推送；整个壳只订阅一次，右下角卡片、状态栏和设置页共用。
   useUpdateFeed()
-  const update = useUpdate((state) => state.state)
-  const announcedUpdate = useRef<string | null>(null)
   const view = useShell((state) => state.view)
   const draft = useShell((state) => state.draft)
   const theme = useShell((state) => state.theme)
@@ -1614,25 +1611,6 @@ export function App() {
     if (!rpc) return
     return rpc.on('browser.showTab', ({ tabId }) => openBrowserTab(tabId))
   }, [rpc])
-  // 发现新版本或后台下载完成时主动提示一次；同一版本不重复打扰，跳过的不提示。
-  useEffect(() => {
-    if (!update?.latest || !updateOffered(update)) return
-    if (update.status !== 'ready' && update.status !== 'available') return
-    if (announcedUpdate.current === update.latest.version) return
-    announcedUpdate.current = update.latest.version
-    notify(
-      update.status === 'ready'
-        ? `新版本 v${update.latest.version} 已下载，可安装并重启`
-        : `发现新版本 v${update.latest.version}`,
-      {
-        tone: 'info',
-        action: {
-          label: '查看',
-          run: () => openSettingsAt({ section: 'general', anchor: 'settings-update' })
-        }
-      }
-    )
-  }, [update, notify])
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
   const live = Boolean(active)
   const empty = coreStatus === 'connected' && !active && !draft

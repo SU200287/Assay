@@ -29,8 +29,26 @@ export function useUpdateFeed(): void {
   }, [])
 }
 
+// 右下角更新卡片：按版本和阶段记住被关闭的状态；主动检查更新时重新弹出。
+export const useUpdateCard = create<{ dismissed: string | null }>()(() => ({ dismissed: null }))
+
+export function updateCardKey(state: UpdateState | null): string | null {
+  if (!state?.latest || !updateOffered(state)) return null
+  const active = state.status === 'downloading' || state.status === 'ready' || state.status === 'installing'
+  return `${state.latest.version}:${active ? 'active' : 'notice'}`
+}
+
 export function checkForUpdate(): void {
+  useUpdateCard.setState({ dismissed: null })
   void window.antumi?.checkForUpdate?.().catch(() => {})
+}
+
+export function downloadUpdate(): void {
+  void window.antumi?.downloadUpdate?.().catch(() => {})
+}
+
+export function revealUpdate(): void {
+  void window.antumi?.revealUpdate?.().catch(() => {})
 }
 
 // Windows 安装前先释放空闲待命会话，减少安装被运行中会话挡住的机会；主进程仍会校验并返回阻塞项。

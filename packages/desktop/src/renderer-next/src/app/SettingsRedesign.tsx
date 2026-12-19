@@ -88,7 +88,9 @@ import type { UpdateState } from '../../../shared/app-update'
 import {
   RELEASES_PAGE,
   checkForUpdate,
+  downloadUpdate,
   installUpdate,
+  revealUpdate,
   setUpdateAutomatic,
   setUpdatePrerelease,
   skipUpdate,
@@ -1078,7 +1080,20 @@ function UpdateCard() {
               正在安装更新，应用将自动重启…
             </p>
           ) : null}
-          {state.status === 'ready' && state.automatic ? (
+          {state.downloadedPath ? (
+            <div className="sr-update-file">
+              <span>下载路径</span>
+              <button
+                type="button"
+                className="sr-update-path"
+                title="在资源管理器中显示"
+                onClick={revealUpdate}
+              >
+                {state.downloadedPath}
+              </button>
+            </div>
+          ) : null}
+          {state.status === 'ready' && state.canInstall && state.automatic ? (
             <p className="sr-note" role="status">
               已下载完成，下次启动时会自动安装；也可以现在安装并重启。
             </p>
@@ -1086,24 +1101,40 @@ function UpdateCard() {
           {!state.canInstall ? (
             <p className="sr-note">
               {bridge.platform === 'darwin'
-                ? '当前 App 所在位置不支持自动替换，请下载安装包手动安装。'
-                : '当前安装方式不支持自动安装，请下载安装包手动安装。'}
+                ? '当前 App 所在位置不支持自动替换，可下载安装包后手动安装。'
+                : '当前安装方式不支持自动安装，可下载安装包后手动运行。'}
             </p>
           ) : null}
           <div className="sr-update-actions">
-            {state.canInstall ? (
+            {state.status === 'installing' ? (
+              <button type="button" className="btn primary small" disabled>
+                正在安装…
+              </button>
+            ) : state.status === 'ready' ? (
+              state.canInstall ? (
+                <button type="button" className="btn primary small" onClick={() => installUpdate()}>
+                  安装并重启
+                </button>
+              ) : null
+            ) : state.status === 'error' && state.downloadedPath && state.canInstall ? (
+              <button type="button" className="btn primary small" onClick={() => installUpdate()}>
+                重试安装
+              </button>
+            ) : latest.download ? (
               <button
                 type="button"
                 className="btn primary small"
                 disabled={busy}
-                onClick={() => installUpdate()}
+                onClick={downloadUpdate}
               >
-                {state.status === 'error' ? '重试安装' : state.status === 'ready' ? '安装并重启' : '下载并安装'}
+                {state.status === 'error'
+                  ? '重试下载'
+                  : state.status === 'downloading'
+                    ? '下载中…'
+                    : state.status === 'checking'
+                      ? '检查中…'
+                      : '下载更新'}
               </button>
-            ) : latest.download ? (
-              <a className="btn primary small" href={latest.download} target="_blank" rel="noreferrer">
-                下载安装包
-              </a>
             ) : null}
             <a className="btn small" href={latest.page} target="_blank" rel="noreferrer">
               发布页

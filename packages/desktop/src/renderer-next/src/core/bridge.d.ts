@@ -24,6 +24,8 @@ declare global {
       appVersion?: () => Promise<unknown>
       updateState?: () => Promise<unknown>
       checkForUpdate?: () => Promise<unknown>
+      downloadUpdate?: () => Promise<unknown>
+      revealUpdate?: () => Promise<unknown>
       installUpdate?: (confirmed?: string[]) => Promise<unknown>
       skipUpdate?: (version: string | null) => Promise<unknown>
       setUpdateAutomatic?: (automatic: boolean) => Promise<unknown>

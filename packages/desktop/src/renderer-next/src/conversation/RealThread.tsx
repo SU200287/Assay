@@ -623,7 +623,6 @@ function ActivityGroupView({
   const autoCompact = (live || turnLive) && manual === null && !revealed && items.length > 3
   const shownItems = autoCompact ? items.slice(-2) : items
   const hiddenCount = items.length - shownItems.length
-  const hiddenDuration = hiddenCount > 0 ? durationLabel((items[hiddenCount]?.at ?? start) - start) : null
   // Running: say what the call under way does. Settled: like Antumi, just N steps and how long.
   const headline = live ? (running?.description || runSummary(tools)) : null
   return (
@@ -674,8 +673,7 @@ function ActivityGroupView({
               }}
             >
               <Icon name="chevron" size={11} />
-              已完成 {hiddenCount} 步
-              {hiddenDuration ? <span className="mono">{hiddenDuration}</span> : null}
+              展开更早的 {hiddenCount} 项
             </button>
           ) : null}
           {shownItems.map((item, index) => {
@@ -1323,12 +1321,15 @@ function StepNode({
   const active = todo.status === 'in_progress'
   // 用户手动展开/收起；null 时跟随自动策略，状态变化后恢复自动策略。
   const [manual, setManual] = useState<boolean | null>(null)
+  // 运行中步骤默认只展示最后两条活动，更早的折叠成「已完成 N 步」。
+  const [showAllChildren, setShowAllChildren] = useState(false)
   const autoOpen = stepAutoOpen(todo.status, turnLive, current)
   const previous = useRef(todo.status)
   useEffect(() => {
     if (previous.current === todo.status) return
     previous.current = todo.status
     setManual(null)
+    setShowAllChildren(false)
   }, [todo.status])
   const revealed = Boolean(reveal && items.some((item) => reveal.has(item.id)))
   useEffect(() => {
@@ -1344,6 +1345,10 @@ function StepNode({
   const subagents = tools.filter((tool) => toolLabel(tool.name, tool.display) === '子 Agent')
   const fanout = subagents.length >= 2
   const firstSubagent = fanout ? items.findIndex((item) => item.kind === 'tool' && subagents.some((agent) => agent.id === item.id)) : -1
+  const compactChildren =
+    open && !revealed && !showAllChildren && !fanout && items.length > 3 && (active || turnLive)
+  const hiddenCount = compactChildren ? items.length - 2 : 0
+  const shownItems = compactChildren ? items.slice(-2) : items
   return (
     <div className={`todo-step ${todo.status}`} data-step={index}>
       <button type="button" className="todo-step-head" aria-expanded={open} onClick={() => setManual(!open)}>
@@ -1353,14 +1358,23 @@ function StepNode({
         <span className="todo-step-main">
           <span className="todo-step-title">{active ? todo.activeForm ?? todo.content : todo.content}</span>
           {!open && summary ? <span className="todo-step-summary">{summary}</span> : null}
-          {active && !items.length ? <span className="todo-step-summary">正在开始…</span> : null}
         </span>
         {duration ? <span className="todo-step-time mono">{duration}</span> : null}
         {items.length ? <span className="todo-step-chev" aria-hidden="true">▾</span> : null}
       </button>
       {open && items.length ? (
         <div className="todo-step-children">
-          {items.map((item, position) => {
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              className="activity-earlier"
+              onClick={() => setShowAllChildren(true)}
+            >
+              <Icon name="chevron" size={11} />
+              展开更早的 {hiddenCount} 项
+            </button>
+          ) : null}
+          {shownItems.map((item, position) => {
             if (fanout && position === firstSubagent) {
               return (
                 <SubagentFanout
@@ -1380,8 +1394,8 @@ function StepNode({
                 key={item.stageId + ':' + item.id + ':' + item.revision}
                 item={item}
                 agent={agent}
-                connected={position < items.length - 1}
-                nextAt={items[position + 1]?.at}
+                connected={position < shownItems.length - 1}
+                nextAt={shownItems[position + 1]?.at}
                 revealed={reveal?.has(item.id) === true}
               />
             )

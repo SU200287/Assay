@@ -1042,3 +1042,116 @@ body .column .msg-user .msg-user-text {
     border-right-color: currentColor;
   }
 }
+
+/* ---------- 执行步骤里的活动列表：运行中收成最近两条，行距压紧到 28–30px ---------- */
+body .column .todo-step-children {
+  margin: 0 0 8px 22px;
+  padding-left: 4px;
+  gap: 5px;
+}
+
+body .column .todo-step-children .activity-timeline {
+  margin: 0;
+  gap: 5px;
+}
+
+body .column .todo-step-children .activity-item {
+  padding-left: 28px;
+}
+
+body .column .todo-step-children .activity-node {
+  top: 1px;
+  width: 20px;
+  height: 20px;
+}
+
+body .column .todo-step-children .activity-content .real-tool {
+  min-height: 26px;
+  padding: 3px 8px;
+}
+
+body .column .todo-step-children .activity-item.connected::before {
+  left: 9px;
+  top: 22px;
+  bottom: -8px;
+}
+
+body .column .activity-content .real-tool .tool-name {
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+body .column .activity-node[data-status='running'] {
+  animation: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 14%, transparent);
+}
+
+/* ---------- 过程时间线统一：一套对齐、一套字号、一套间距 ---------- */
+/* 步骤清单与工具组对齐到同一左边线，头部字号/高度一致。 */
+body .column .step-timeline-head {
+  padding: 0 4px 4px 4px;
+  min-height: 24px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  gap: 6px;
+}
+
+body .column .activity-group-head {
+  min-height: 24px;
+  padding: 3px 4px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+body .column .activity-group-summary {
+  color: var(--text-2);
+}
+
+body .column .todo-step-head {
+  padding: 3px 4px 4px;
+}
+
+body .column .todo-step-title {
+  font-size: var(--fs-body-sm);
+}
+
+body .column .activity-earlier {
+  margin: 0 0 0 2px;
+  padding: 2px 6px 2px 4px;
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+body .column .activity-earlier svg {
+  width: 10px;
+  height: 10px;
+  opacity: 0.8;
+}
+
+/* 过程块与回复之间不再画横线；贴紧成同一段工作流，重复的 Agent 头像行也收掉。 */
+body .column .assistant-block + .activity-group,
+body .column .assistant-block + .step-timeline,
+body .column .assistant-block + .real-tool-wrap {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: -8px;
+}
+
+body .column .thread-chunk > :is(.activity-group, .step-timeline, .real-tool-wrap) + .assistant-block {
+  margin-top: -9px;
+}
+
+body .column .thread-chunk > :is(.activity-group, .step-timeline, .real-tool-wrap) + .assistant-block > .assistant-head {
+  display: none;
+}
+
+body .column .thread-chunk > :is(.activity-group, .step-timeline, .real-tool-wrap) + :is(.activity-group, .step-timeline, .real-tool-wrap) {
+  margin-top: -8px;
+}
+
+/* 步骤清单顶部和底部收一点，不再像独立卡片塞在对话中间。 */
+body .column > .thread-chunk > .step-timeline,
+body .column > .thread-chunk > .activity-group {
+  margin-block: 0;
+}

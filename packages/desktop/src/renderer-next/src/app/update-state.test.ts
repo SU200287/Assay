@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UpdateState } from '../../../shared/app-update'
 import { CARD_UPDATE, rankSettingsSearch, resolveSettingsSearchTarget } from './settings-search'
-import { updateErrorText, updateOffered } from './update-state'
+import { updateCardKey, updateErrorText, updateOffered } from './update-state'
 
 function state(change: Partial<UpdateState> = {}): UpdateState {
   return {
@@ -10,6 +10,7 @@ function state(change: Partial<UpdateState> = {}): UpdateState {
     latest: { version: '0.23.0', notes: '', page: 'https://example.com', download: null },
     canInstall: true,
     progress: null,
+    downloadedPath: null,
     error: null,
     blockers: [],
     checkedAt: null,
@@ -28,6 +29,17 @@ describe('updateOffered', () => {
     expect(updateOffered(state({ skipped: '0.23.0' }))).toBe(false)
     expect(updateOffered(state({ status: 'downloading', skipped: '0.23.0', progress: 0.4 }))).toBe(true)
     expect(updateOffered(state({ status: 'installing', skipped: '0.23.0' }))).toBe(true)
+  })
+})
+
+describe('updateCardKey', () => {
+  it('shows the card for a new version and re-shows progress after download starts', () => {
+    expect(updateCardKey(null)).toBeNull()
+    expect(updateCardKey(state({ status: 'none', latest: null }))).toBeNull()
+    expect(updateCardKey(state())).toBe('0.23.0:notice')
+    expect(updateCardKey(state({ status: 'downloading', progress: 0.3 }))).toBe('0.23.0:active')
+    expect(updateCardKey(state({ status: 'ready', downloadedPath: 'C:/x/Assay-0.23.0.exe' }))).toBe('0.23.0:active')
+    expect(updateCardKey(state({ skipped: '0.23.0' }))).toBeNull()
   })
 })
 

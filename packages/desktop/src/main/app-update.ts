@@ -146,10 +146,11 @@ export class AppUpdater {
   private installing: Promise<void> | null = null
   private downloaded: string | null = null
   private downloadedAsset: string | null = null
+  private manualDownload: Promise<void> | null = null
   private currentRoute: Route | null = null
 
   constructor(private readonly options: UpdaterOptions) {
-    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
+    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, downloadedPath: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
   }
 
   // True when installation took over startup and will relaunch the application.
@@ -211,6 +212,25 @@ export class AppUpdater {
     this.set({ skipped: version })
   }
 
+  // Downloads the current installer on demand, even where this installation cannot apply it.
+  downloadCurrent(): Promise<void> {
+    this.manualDownload ??= this.downloadCurrentNow().finally(() => { this.manualDownload = null })
+    return this.manualDownload
+  }
+
+  private async downloadCurrentNow(): Promise<void> {
+    if (this.automaticRun) await this.automaticRun
+    const release = this.release
+    const asset = release && installerFor(release, this.options.platform, this.options.arch, this.options.linuxPackage)
+    if (!release || !asset || this.busy() || this.state.status === 'checking') return
+    try {
+      const file = await this.downloadRelease(release, asset)
+      this.set({ status: 'ready', progress: null, error: null, blockers: [], downloadedPath: file })
+    } catch (error) {
+      this.failed(error)
+    }
+  }
+
   install(confirmed?: readonly string[]): Promise<void> {
     this.installing ??= this.installNow(confirmed).finally(() => { this.installing = null })
     return this.installing
@@ -227,7 +247,7 @@ export class AppUpdater {
       || this.state.blockers.some((b) => !confirmed.includes(b.sessionId)))) return
     try {
       const file = await this.downloadRelease(release, asset)
-      this.set({ status: 'installing', progress: null, error: null, blockers: [] })
+      this.set({ status: 'installing', progress: null, error: null, blockers: [], downloadedPath: file })
       await this.options.install(file, versionOf(release), confirmed)
     } catch (error) {
       this.failed(error)
@@ -260,7 +280,7 @@ export class AppUpdater {
   private async downloadRelease(release: Release, asset: ReleaseAsset): Promise<string> {
     const file = join(this.options.downloads, asset.name)
     if (!this.hasDownload(asset)) {
-      this.set({ status: 'downloading', progress: 0, error: null, blockers: [] })
+      this.set({ status: 'downloading', progress: 0, error: null, blockers: [], downloadedPath: null })
       await this.download(asset, file)
       // A complete, verified installer survives quitting; partial files are never marked pending.
       if (asset.digest?.match(/^sha256:[0-9a-f]{64}$/)) {
@@ -271,6 +291,7 @@ export class AppUpdater {
       }
       this.downloaded = file
       this.downloadedAsset = JSON.stringify(asset)
+      this.set({ downloadedPath: file })
     }
     return file
   }
@@ -312,7 +333,7 @@ export class AppUpdater {
       if (`sha256:${hash.digest('hex')}` !== asset.digest) throw new Error('digest-mismatch')
       this.downloaded = file
       this.downloadedAsset = JSON.stringify(asset)
-      this.set({ status: 'ready' })
+      this.set({ status: 'ready', downloadedPath: file })
     } catch (error) {
       await rm(this.pendingFile, { force: true }).catch(() => {})
       if (this.release) this.failed(error)
@@ -320,7 +341,13 @@ export class AppUpdater {
   }
 
   private failed(error: unknown): void {
-    this.set({ status: 'error', progress: null, error: error instanceof Error ? error.message : String(error), blockers: error instanceof InstallBlocked ? error.blockers : [] })
+    this.set({
+      status: 'error',
+      progress: null,
+      error: error instanceof Error ? error.message : String(error),
+      blockers: error instanceof InstallBlocked ? error.blockers : [],
+      downloadedPath: this.downloaded
+    })
   }
 
   private hasDownload(asset: ReleaseAsset): boolean {
@@ -336,6 +363,7 @@ export class AppUpdater {
     this.set({
       status: asset && this.hasDownload(asset) ? 'ready' : 'available',
       canInstall,
+      downloadedPath: asset && this.hasDownload(asset) ? join(this.options.downloads, asset.name) : null,
       latest: { version: versionOf(release), notes: (release.body ?? '').slice(0, NOTES_LIMIT), page: release.html_url, download: asset ? this.assetUrl(asset) : null }
     })
   }
@@ -363,7 +391,13 @@ export class AppUpdater {
     } catch (error) {
       // A verified pending installer remains usable even when the network is unavailable.
       const asset = this.release && installerFor(this.release, this.options.platform, this.options.arch, this.options.linuxPackage)
-      this.set({ status: asset && this.hasDownload(asset) ? 'ready' : this.release ? 'available' : 'error', checkedAt: Date.now(), error: error instanceof Error ? error.message : String(error) })
+      const downloaded = asset && this.hasDownload(asset)
+      this.set({
+        status: downloaded ? 'ready' : this.release ? 'available' : 'error',
+        checkedAt: Date.now(),
+        error: error instanceof Error ? error.message : String(error),
+        downloadedPath: downloaded && asset ? join(this.options.downloads, asset.name) : this.downloaded
+      })
     }
   }
 

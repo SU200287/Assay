@@ -156,6 +156,8 @@ contextBridge.exposeInMainWorld('antumi', {
   },
   updateState: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-state'),
   checkForUpdate: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-check'),
+  downloadUpdate: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-download'),
+  revealUpdate: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-reveal'),
   installUpdate: (confirmed?: string[]): Promise<unknown> => ipcRenderer.invoke('antumi:update-install', confirmed),
   skipUpdate: (version: string | null): Promise<unknown> => ipcRenderer.invoke('antumi:update-skip', version),
   setUpdateAutomatic: (automatic: boolean): Promise<unknown> => ipcRenderer.invoke('antumi:update-automatic', automatic),

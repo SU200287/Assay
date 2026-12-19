@@ -15,6 +15,7 @@ import { AgentNotifications } from './app/AgentNotifications'
 import { startNotificationClicks } from './app/system-notifications'
 import { TaskBoard } from './app/TaskBoard'
 import { ToastHost } from './app/ToastHost'
+import { UpdateCard } from './app/UpdateCard'
 import { ConfirmHost } from './ui/ConfirmDialog'
 import { PromptHost } from './ui/PromptDialog'
 import { ProjectDialogHost } from './app/ProjectDialog'
@@ -110,6 +111,7 @@ function AssayRoot() {
       <AgentNotifications />
       <ConnectionNotice />
       <ToastHost />
+      <UpdateCard />
       <ConfirmHost />
       <PromptHost />
       <ProjectDialogHost />

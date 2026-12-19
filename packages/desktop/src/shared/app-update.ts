@@ -15,6 +15,8 @@ export const UpdateState = z.object({
   // Whether main can replace this packaged macOS app or Windows installation.
   canInstall: z.boolean(),
   progress: z.number().min(0).max(1).nullable(),
+  // 已下载并通过校验的安装包在本机的完整路径；没有时为 null。
+  downloadedPath: z.string().nullable().default(null),
   error: z.string().nullable(),
   // With error agents-running: the daemon sessions still running, for the user to deal with.
   blockers: z.array(z.object({ sessionId: z.string(), agent: AgentKind.optional() })),

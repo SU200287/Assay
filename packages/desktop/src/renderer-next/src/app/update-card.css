@@ -1,0 +1,144 @@
+/* 右下角更新卡片：固定浮在状态栏上方，窄窗时保留左右边距。 */
+.update-popup {
+  position: fixed;
+  right: 18px;
+  bottom: calc(4px + var(--status-h) + var(--status-gap) + 10px);
+  z-index: 58;
+  width: min(380px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-caption);
+}
+
+.update-popup-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.update-popup-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+.update-popup-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-popup-title strong {
+  color: var(--text);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.update-popup-title span {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.update-popup-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  line-height: 1;
+}
+
+.update-popup-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.update-popup-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.update-popup-progress progress {
+  flex: 1;
+  min-width: 100px;
+  height: 6px;
+}
+
+.update-popup-error {
+  margin: 0;
+  color: var(--danger);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.update-popup-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+}
+
+.update-popup-file > span {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.update-popup-path {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.update-popup-path:hover {
+  color: var(--text);
+}
+
+.update-popup-hint {
+  margin: 0;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+
+.update-popup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 600px) {
+  .update-popup {
+    right: 14px;
+    left: 14px;
+    width: auto;
+  }
+}

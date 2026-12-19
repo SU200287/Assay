@@ -722,6 +722,38 @@
   gap: 6px;
 }
 
+.sr-update-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: var(--radius-xs);
+  background: var(--fill);
+}
+
+.sr-update-file > span {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.sr-update-path {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.sr-update-path:hover {
+  color: var(--text);
+}
+
 .sr-update-progress {
   display: flex;
   align-items: center;
