@@ -67,6 +67,8 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # 手动安装前清理后台 daemon/core/MCP 进程，避免被“Assay 无法关闭”拦住。
+  include: installer.nsh
   artifactName: ${productName}-${version}-windows-${arch}.${ext}
 # AppImage runs without installing; the deb sets up chrome-sandbox, which Electron needs where
 # unprivileged user namespaces are off (Ubuntu 23.10 and later). Built on Linux: see bundle-backend.
