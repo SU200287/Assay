@@ -1113,6 +1113,10 @@ ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
   return updater?.setAutomatic(automatic)
 })
 ipcMain.handle('antumi:update-prerelease', (_event, prerelease: unknown) => updater?.setPrerelease(prerelease === true))
+ipcMain.handle('antumi:update-mirror', (_event, mirror: unknown) => {
+  if (typeof mirror !== 'string' || mirror.length > 4096) return
+  return updater?.setMirror(mirror)
+})
 
 // How often a daemon an update left running, busy at launch, is asked again whether it can go,
 // and a daemon that is gone is started again.

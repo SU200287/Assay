@@ -26,7 +26,9 @@ export const UpdateState = z.object({
   checkedAt: z.number().nullable(),
   automatic: z.boolean().default(true),
   prerelease: z.boolean(),
-  skipped: z.string().nullable()
+  skipped: z.string().nullable(),
+  // 用户自定义的镜像（换行或逗号分隔）；留空只使用内置镜像。
+  mirror: z.string().default('')
 })
 export type UpdateState = z.infer<typeof UpdateState>
 

@@ -19,6 +19,7 @@ function state(change: Partial<UpdateState> = {}): UpdateState {
     automatic: true,
     prerelease: false,
     skipped: null,
+    mirror: '',
     ...change
   }
 }

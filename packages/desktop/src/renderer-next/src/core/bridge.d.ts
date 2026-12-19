@@ -30,6 +30,7 @@ declare global {
       skipUpdate?: (version: string | null) => Promise<unknown>
       setUpdateAutomatic?: (automatic: boolean) => Promise<unknown>
       setUpdatePrerelease?: (prerelease: boolean) => Promise<unknown>
+      setUpdateMirror?: (mirror: string) => Promise<unknown>
       onUpdate?: (listener: (state: unknown) => void) => () => void
     }
   }

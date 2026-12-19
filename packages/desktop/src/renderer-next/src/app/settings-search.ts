@@ -342,6 +342,14 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     keywords: ['update', 'beta', 'prerelease', 'canary', '更新', '测试版', '预发布']
   },
   {
+    id: 'update-mirror',
+    sectionId: 'general',
+    cardId: CARD_UPDATE.id,
+    title: '自定义镜像',
+    description: '填写自己的 GitHub 代理镜像地址，多个用逗号分隔。',
+    keywords: ['update', 'mirror', 'proxy', '更新', '镜像', '代理', '加速']
+  },
+  {
     id: 'appearance-palette',
     sectionId: 'appearance',
     cardId: CARD_APPEARANCE_SCOPE.id,

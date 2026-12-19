@@ -75,6 +75,11 @@ export async function setUpdateAutomatic(automatic: boolean): Promise<void> {
   await window.antumi.setUpdateAutomatic(automatic)
 }
 
+export async function setUpdateMirror(mirror: string): Promise<void> {
+  if (!window.antumi?.setUpdateMirror) throw new Error('unsupported')
+  await window.antumi.setUpdateMirror(mirror)
+}
+
 // 状态栏与设置页是否要提示：有未跳过的新版本，或更新正在下载/安装。
 export function updateOffered(state: UpdateState | null): boolean {
   if (!state?.latest) return false

@@ -39,12 +39,18 @@ export const DEFAULT_MIRRORS = [
 ] as const
 type Route = { readonly kind: 'direct' } | { readonly kind: 'mirror'; readonly prefix: string }
 const REQUEST_TIMEOUT = 15_000
-const PROBE_TIMEOUT = 8_000
+const PROBE_TIMEOUT = 1_500
+const PROBE_BYTES = 256 * 1024
 const DOWNLOAD_IDLE_TIMEOUT = 30_000
 
 function normalizeMirror(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, '')
   return /^https?:\/\//i.test(trimmed) ? trimmed : ''
+}
+
+// Comma- or newline-separated custom mirrors; invalid entries are ignored.
+export function parseMirrors(value: string): string[] {
+  return value.split(/[\s,]+/).map(normalizeMirror).filter(Boolean)
 }
 
 // A mirror is a prefix proxy (https://mirror/ https://github.com/...) or a template with {url}
@@ -107,7 +113,12 @@ export class InstallBlocked extends Error {
   }
 }
 
-const Preferences = z.object({ automatic: z.boolean().catch(true), prerelease: z.boolean().catch(false), skipped: z.string().nullable().catch(null) })
+const Preferences = z.object({
+  automatic: z.boolean().catch(true),
+  prerelease: z.boolean().catch(false),
+  skipped: z.string().nullable().catch(null),
+  mirror: z.string().catch('')
+})
 type Preferences = z.infer<typeof Preferences>
 
 export type UpdaterOptions = {
@@ -150,7 +161,7 @@ export class AppUpdater {
   private currentRoute: Route | null = null
 
   constructor(private readonly options: UpdaterOptions) {
-    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, downloadedBytes: 0, totalBytes: null, downloadedPath: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true }
+    this.state = { current: options.current, status: 'idle', latest: null, canInstall: false, progress: null, downloadedBytes: 0, totalBytes: null, downloadedPath: null, error: null, blockers: [], checkedAt: null, prerelease: false, skipped: null, automatic: true, mirror: '' }
   }
 
   // True when installation took over startup and will relaunch the application.
@@ -210,6 +221,13 @@ export class AppUpdater {
   async skip(version: string | null): Promise<void> {
     await this.savePreferences({ skipped: version })
     this.set({ skipped: version })
+  }
+
+  async setMirror(mirror: string): Promise<void> {
+    const cleaned = mirror.trim()
+    await this.savePreferences({ mirror: cleaned })
+    this.set({ mirror: cleaned })
+    await this.check()
   }
 
   // Downloads the current installer on demand, even where this installation cannot apply it.
@@ -434,9 +452,12 @@ export class AppUpdater {
     }
   }
 
-  // Mirrors first, GitHub itself last; mirrors only carry GitHub URLs.
+  // Custom mirrors first, then built-ins, GitHub itself last; mirrors only carry GitHub URLs.
   private routeList(): Route[] {
-    const mirrors = [...new Set((this.options.mirrors ?? []).map(normalizeMirror).filter(Boolean))]
+    const mirrors = [...new Set([
+      ...parseMirrors(this.state.mirror),
+      ...(this.options.mirrors ?? []).map(normalizeMirror).filter(Boolean)
+    ])]
     const routes: Route[] = mirrors.map((prefix) => ({ kind: 'mirror', prefix }))
     routes.push({ kind: 'direct' })
     return routes
@@ -478,55 +499,53 @@ export class AppUpdater {
     })
   }
 
-  // First route to return a readable first chunk of the installer wins the probe.
-  private fastestRoute(asset: ReleaseAsset, routes: readonly Route[]): Promise<Route | null> {
-    if (routes.length <= 1) return Promise.resolve(routes[0] ?? null)
-    return new Promise((resolve) => {
-      const controllers = routes.map(() => new AbortController())
-      let settled = false
-      let failed = 0
-      const finish = (route: Route | null) => {
-        if (settled) return
-        settled = true
-        for (const controller of controllers) controller.abort()
-        resolve(route)
+  // Sample every route in parallel and pick the one with the highest measured throughput, not
+  // just the first packet: mirror latency and sustained speed often disagree.
+  private async fastestRoute(asset: ReleaseAsset, routes: readonly Route[]): Promise<Route | null> {
+    if (routes.length <= 1) return routes[0] ?? null
+    const measured = await Promise.all(routes.map(async (route) => {
+      try {
+        return { route, speed: await this.measureRoute(route, asset) }
+      } catch {
+        return null
       }
-      routes.forEach((route, index) => {
-        this.probeRoute(route, asset, controllers[index]!.signal).then(
-          () => finish(route),
-          () => {
-            failed += 1
-            if (failed === routes.length) finish(null)
-          }
-        )
-      })
-    })
+    }))
+    let best: { route: Route; speed: number } | null = null
+    for (const item of measured) {
+      if (item && (!best || item.speed > best.speed)) best = item
+    }
+    return best?.route ?? null
   }
 
-  private async probeRoute(route: Route, asset: ReleaseAsset, signal: AbortSignal): Promise<void> {
+  private async measureRoute(route: Route, asset: ReleaseAsset): Promise<number> {
     const controller = new AbortController()
-    const abort = () => controller.abort()
-    if (signal.aborted) controller.abort()
-    else signal.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT)
     timer.unref?.()
+    const started = Date.now()
+    let bytes = 0
     try {
       const response = await this.options.fetch(this.routeUrl(route, asset.browser_download_url), {
-        headers: { ...this.headers, range: 'bytes=0-65535' },
+        headers: { ...this.headers, range: `bytes=0-${PROBE_BYTES - 1}` },
         signal: controller.signal
       })
       if (!response.ok || !response.body) throw new Error('probe-failed')
       const reader = response.body.getReader()
       try {
-        const { value } = await reader.read()
-        if (!value || value.byteLength === 0) throw new Error('probe-failed')
+        while (bytes < PROBE_BYTES) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value) bytes += value.byteLength
+        }
       } finally {
         await reader.cancel().catch(() => {})
       }
+    } catch (error) {
+      // A route that stalls after sending some bytes still has a usable throughput sample.
+      if (bytes === 0) throw error
     } finally {
       clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
     }
+    return bytes / Math.max(1, Date.now() - started)
   }
 
   private routeUrl(route: Route, url: string): string {
@@ -713,7 +732,7 @@ export class AppUpdater {
     try {
       return Preferences.parse(JSON.parse(text))
     } catch {
-      return { automatic: true, prerelease: false, skipped: null }
+      return { automatic: true, prerelease: false, skipped: null, mirror: '' }
     }
   }
 

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { z } from 'zod'
 import { compareVersions, type UpdateState } from '../shared/app-update'
-import { AppUpdater, DEFAULT_MIRRORS, InstallBlocked, installerFor, isOwnInstaller, newestRelease, viaMirror, type Release, type UpdaterOptions } from './app-update'
+import { AppUpdater, DEFAULT_MIRRORS, InstallBlocked, installerFor, isOwnInstaller, newestRelease, parseMirrors, viaMirror, type Release, type UpdaterOptions } from './app-update'
 import { PRODUCT_NAME } from './app-identity'
 
 const release = (tag: string, change: Partial<Release> = {}): Release => ({
@@ -107,6 +107,7 @@ describe('mirrors', () => {
     expect(viaMirror('https://gh-proxy.com/', url)).toBe(`https://gh-proxy.com/${url}`)
     expect(viaMirror('https://mirror.example/api?url={url}', url)).toBe(`https://mirror.example/api?url=${encodeURIComponent(url)}`)
     expect(viaMirror('not-a-url', url)).toBe(url)
+    expect(parseMirrors('https://a.example/, https://b.example/\nbad-value')).toEqual(['https://a.example', 'https://b.example'])
     expect(DEFAULT_MIRRORS.length).toBeGreaterThan(1)
     for (const mirror of DEFAULT_MIRRORS) expect(mirror.startsWith('https://')).toBe(true)
   })
@@ -461,7 +462,7 @@ describe('AppUpdater', () => {
     const { instance, dir } = updater([], bytes)
     await Promise.all([instance.skip('0.19.5'), instance.setPrerelease(true), instance.setAutomatic(false)])
     await instance.check()
-    expect(JSON.parse(readFileSync(join(dir, 'update.json'), 'utf8'))).toEqual({ prerelease: true, skipped: '0.19.5', automatic: false })
+    expect(JSON.parse(readFileSync(join(dir, 'update.json'), 'utf8'))).toEqual({ prerelease: true, skipped: '0.19.5', automatic: false, mirror: '' })
   })
 
   it('cancels startup and repeating checks when stopped', async () => {
@@ -648,6 +649,26 @@ describe('AppUpdater', () => {
     })
     await instance.check()
     expect(instance.current()).toMatchObject({ status: 'available', latest: { version: '0.19.5' } })
+  })
+
+  it('reads and uses custom mirrors saved in preferences', async () => {
+    const payload = new Uint8Array([1, 2, 3, 4])
+    const digest = createHash('sha256').update(payload).digest('hex')
+    const assetName = 'Assay-0.19.5-macos-arm64.dmg'
+    const serve = async (url: string, init?: { headers?: Record<string, string> }) => {
+      if (url.startsWith('https://custom.example.com/')) {
+        const target = url.slice('https://custom.example.com/'.length)
+        if (target.endsWith('/releases.atom')) return new Response(feed('v0.19.5'))
+        if (target.endsWith('/SHA256SUMS')) return new Response(`${digest}  ${assetName}\n`)
+        if (target.endsWith(`/${assetName}`)) return new Response(payload)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      return new Response('', { status: 404 })
+    }
+    const { instance, dir } = updater([], new Uint8Array(0), { serve })
+    await instance.setMirror('https://custom.example.com/')
+    expect(instance.current()).toMatchObject({ status: 'ready', mirror: 'https://custom.example.com/' })
+    expect(JSON.parse(readFileSync(join(dir, 'update.json'), 'utf8')).mirror).toBe('https://custom.example.com/')
   })
 
   it('falls back to direct GitHub when every mirror is unavailable', async () => {

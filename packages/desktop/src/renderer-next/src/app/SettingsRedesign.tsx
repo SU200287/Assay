@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AGENT_KINDS,
   DEFAULT_ACCOUNT,
@@ -26,6 +26,7 @@ import {
 } from '@antumi/protocol'
 import { useCore, type CoreStatus } from '../core/core'
 import { Icon } from '../ui/Icon'
+import { BrandMark } from '../ui/BrandMark'
 import { FieldSelect } from '../ui/FieldSelect'
 import { UsageDashboard } from './UsageDashboard'
 import { PluginsPanel } from './PluginsPanel'
@@ -92,6 +93,7 @@ import {
   installUpdate,
   revealUpdate,
   setUpdateAutomatic,
+  setUpdateMirror,
   setUpdatePrerelease,
   skipUpdate,
   downloadProgressText,
@@ -581,10 +583,20 @@ function SettingsSearchResults({
 
 type JumpTarget = { readonly anchor: string; readonly nonce: number }
 
+// 设置页左侧导航按用途分组，顺序固定，便于肌肉记忆。
+const NAV_GROUPS: readonly { readonly label: string; readonly ids: readonly CategoryId[] }[] = [
+  { label: '界面', ids: ['appearance', 'shortcuts'] },
+  { label: '智能体', ids: ['agent', 'extensions'] },
+  { label: '自动化', ids: ['automation', 'usage'] },
+  { label: '系统', ids: ['general', 'diagnostics'] }
+]
+
 export function SettingsRedesign({ rpc, onClose }: { rpc: RpcConnection; onClose: () => void }) {
   const [activeId, setActiveId] = useState<CategoryId>('general')
   const [query, setQuery] = useState('')
   const [jump, setJump] = useState<JumpTarget | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const searchKey = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘F' : 'Ctrl F'
   // 动态实例在设置壳顶层读取，搜索不依赖当前打开的分类；加载失败也只影响动态条目。
   const dynamicLists = useSettingsDynamicLists(rpc)
   // 技能与插件同样由 core 拥有，和扩展卡片使用同一组 RPC / 事件。
@@ -706,6 +718,17 @@ export function SettingsRedesign({ rpc, onClose }: { rpc: RpcConnection; onClose
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose, query])
 
+  useEffect(() => {
+    const onFind = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return
+      event.preventDefault()
+      searchInput.current?.focus()
+      searchInput.current?.select()
+    }
+    window.addEventListener('keydown', onFind)
+    return () => window.removeEventListener('keydown', onFind)
+  }, [])
+
   const reopenOnboarding = () => {
     requestOnboarding()
     // 引导对话框由 App 挂载；先关掉设置，避免两层遮罩叠在一起。
@@ -715,96 +738,118 @@ export function SettingsRedesign({ rpc, onClose }: { rpc: RpcConnection; onClose
   return (
     <div className="settings-redesign-overlay" role="dialog" aria-modal="true" aria-label="设置" onClick={onClose}>
       <div className="settings-redesign" onClick={(event) => event.stopPropagation()}>
-        <header className="sr-topbar">
-          <div className="sr-title">
-            <strong>设置</strong>
-            <span>外观、智能体、扩展与自动化</span>
-          </div>
-          <div className="sr-search">
-            <Icon name="search" size={13} />
-            <input
-              type="search"
-              value={query}
-              placeholder="搜索设置项，如 Provider、MCP、主题"
-              aria-label="搜索设置项"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.stopPropagation()
-                  if (query.trim()) setQuery('')
-                  else onClose()
-                  return
-                }
-                if (event.key === 'Enter' && hits[0]) {
-                  event.preventDefault()
-                  jumpToHit(hits[0])
-                }
-              }}
-            />
-            {needle ? (
-              <button
-                type="button"
-                className="sr-search-clear"
-                aria-label="清除搜索"
-                onClick={() => setQuery('')}
-              >
-                清除
-              </button>
-            ) : null}
-          </div>
-          <button type="button" className="icon-btn sr-close" aria-label="关闭设置" onClick={onClose}>
-            ×
-          </button>
-        </header>
-
-        <div className="sr-body">
-          <aside className="sr-nav" aria-label="设置分类">
-            <nav className="sr-nav-list">
-              {visibleCategories.map((category) => (
-                <button
-                  key={category.id}
-                  type="button"
-                  className="sr-nav-item"
-                  aria-current={category.id === activeId ? 'page' : undefined}
-                  onClick={() => {
-                    setActiveId(category.id)
-                    if (needle) setQuery('')
-                  }}
-                >
-                  <Icon name={category.icon} size={14} />
-                  <span>{category.label}</span>
-                </button>
-              ))}
-            </nav>
-            <div className="sr-nav-foot">
-              <span>Assay</span>
-              <span>v{packageJson.version}</span>
+        <aside className="sr-rail" aria-label="设置分类">
+          <div className="sr-rail-head">
+            <div className="sr-brand">
+              <span className="sr-brand-mark" aria-hidden="true">
+                <BrandMark size={24} />
+              </span>
+              <div className="sr-brand-text">
+                <strong>设置</strong>
+                <span>Assay</span>
+              </div>
             </div>
-          </aside>
-
-          <main className="sr-content">
-            <label className="sr-cat-select">
-              <span>分类</span>
-              <select
-                value={activeId}
-                aria-label="设置分类"
-                onChange={(event) => {
-                  const chosen = CATEGORIES.find((category) => category.id === event.target.value)
-                  if (chosen) {
-                    setActiveId(chosen.id)
-                    if (needle) setQuery('')
+            <div className="sr-search">
+              <Icon name="search" size={13} />
+              <input
+                ref={searchInput}
+                type="search"
+                value={query}
+                placeholder="搜索设置项…"
+                aria-label="搜索设置项"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.stopPropagation()
+                    if (query.trim()) setQuery('')
+                    else onClose()
+                    return
+                  }
+                  if (event.key === 'Enter' && hits[0]) {
+                    event.preventDefault()
+                    jumpToHit(hits[0])
                   }
                 }}
-              >
-                {CATEGORIES.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+              {needle ? (
+                <button
+                  type="button"
+                  className="sr-search-clear"
+                  aria-label="清除搜索"
+                  onClick={() => setQuery('')}
+                >
+                  清除
+                </button>
+              ) : (
+                <kbd className="sr-search-key" aria-hidden="true">{searchKey}</kbd>
+              )}
+            </div>
+          </div>
 
-            <header className="sr-content-head" id={`settings-section-${activeId}`}>
+          <nav className="sr-nav-list">
+            {NAV_GROUPS.map((group) => {
+              const items = visibleCategories.filter((category) => group.ids.includes(category.id))
+              if (!items.length) return null
+              return (
+                <div className="sr-nav-group" key={group.label}>
+                  <div className="sr-nav-group-label">{group.label}</div>
+                  {items.map((category) => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      className="sr-nav-item"
+                      aria-current={category.id === activeId ? 'page' : undefined}
+                      onClick={() => {
+                        setActiveId(category.id)
+                        if (needle) setQuery('')
+                      }}
+                    >
+                      <Icon name={category.icon} size={15} />
+                      <span>{category.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )
+            })}
+          </nav>
+          <div className="sr-nav-foot">
+            <span>Assay</span>
+            <span>v{packageJson.version}</span>
+          </div>
+        </aside>
+
+        {/* 关闭按钮挂在弹窗本身，不随右侧内容滚动；右上角始终可点。 */}
+        <button type="button" className="icon-btn sr-close" aria-label="关闭设置" title="关闭（Esc）" onClick={onClose}>
+          ×
+        </button>
+
+        <main className="sr-content">
+          <label className="sr-cat-select">
+            <span>分类</span>
+            <select
+              value={activeId}
+              aria-label="设置分类"
+              onChange={(event) => {
+                const chosen = CATEGORIES.find((category) => category.id === event.target.value)
+                if (chosen) {
+                  setActiveId(chosen.id)
+                  if (needle) setQuery('')
+                }
+              }}
+            >
+              {CATEGORIES.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <header className="sr-content-head" id={`settings-section-${activeId}`}>
+            <span className="sr-content-icon" aria-hidden="true">
+              <Icon name={needle ? 'search' : active.icon} size={20} />
+            </span>
+            <div className="sr-content-head-text">
               {needle ? (
                 <>
                   <h2>搜索结果</h2>
@@ -820,7 +865,8 @@ export function SettingsRedesign({ rpc, onClose }: { rpc: RpcConnection; onClose
                   <p>{active.description}</p>
                 </>
               )}
-            </header>
+            </div>
+          </header>
 
             {needle ? (
               <>
@@ -862,8 +908,7 @@ export function SettingsRedesign({ rpc, onClose }: { rpc: RpcConnection; onClose
                 onReopenOnboarding={reopenOnboarding}
               />
             )}
-          </main>
-        </div>
+        </main>
       </div>
     </div>
   )
@@ -952,6 +997,13 @@ function UpdateCard() {
   const tasks = useCore((s) => s.tasks)
   const [automaticSaving, setAutomaticSaving] = useState(false)
   const [automaticError, setAutomaticError] = useState<string | null>(null)
+  const savedMirror = useUpdate((s) => s.state?.mirror ?? '')
+  const [mirrorText, setMirrorText] = useState('')
+  const [mirrorSaving, setMirrorSaving] = useState(false)
+  const [mirrorError, setMirrorError] = useState<string | null>(null)
+  useEffect(() => {
+    setMirrorText(savedMirror)
+  }, [savedMirror])
   const bridge = window.antumi
 
   const changeAutomatic = async (next: boolean) => {
@@ -963,6 +1015,18 @@ function UpdateCard() {
       setAutomaticError(reason instanceof Error ? reason.message : String(reason))
     } finally {
       setAutomaticSaving(false)
+    }
+  }
+
+  const saveMirror = async () => {
+    setMirrorSaving(true)
+    setMirrorError(null)
+    try {
+      await setUpdateMirror(mirrorText.trim())
+    } catch (reason) {
+      setMirrorError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setMirrorSaving(false)
     }
   }
 
@@ -1200,9 +1264,44 @@ function UpdateCard() {
           />
         }
       />
+      <SettingRow
+        id="update-mirror"
+        label="自定义镜像"
+        description="前缀代理（如 https://gh-proxy.com/）或带 {url} 的模板，多个用逗号分隔；留空只用内置镜像。下载前会并发测速，选最快的线路。"
+        control={
+          <span className="sr-update-mirror">
+            <input
+              className="real-input"
+              value={mirrorText}
+              placeholder="https://gh-proxy.com/"
+              aria-label="自定义镜像地址"
+              onChange={(event) => setMirrorText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void saveMirror()
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn small"
+              disabled={mirrorSaving || mirrorText.trim() === state.mirror || !bridge.setUpdateMirror}
+              onClick={() => void saveMirror()}
+            >
+              {mirrorSaving ? '保存中…' : '保存'}
+            </button>
+          </span>
+        }
+      />
+      {mirrorError ? (
+        <p className="sr-error" role="alert">
+          保存镜像失败：{mirrorError}
+        </p>
+      ) : null}
       <div className="sr-inset">
         <span>当前版本：v{state.current}</span>
-        <span>更新来源：GitHub Releases（SU200287/Assay）；内置多条镜像自动择优，全部不可用时回退 GitHub 直连，安装包仍按 SHA-256 校验。</span>
+        <span>更新来源：GitHub Releases（SU200287/Assay）；自定义与内置镜像并发测速择优，全部不可用时回退 GitHub 直连，安装包仍按 SHA-256 校验。</span>
       </div>
     </>
   )
@@ -1580,27 +1679,46 @@ function AppearanceCategory({ query }: { query: string }) {
       id: CARD_APPEARANCE_SCOPE.id,
       content: (
         <>
-          <div className="sr-palette-block" id="settings-row-appearance-palette">
-            <div className="sr-palette-heading">
-              <span className="sr-row-label">配色</span>
-              <p className="sr-row-desc">只覆盖颜色与能量光谱令牌，圆角、字体和间距不动；浅色与深色共用语义变量。</p>
+          <div className="sr-appearance-split">
+            <div className="sr-palette-block" id="settings-row-appearance-palette">
+              <div className="sr-palette-heading">
+                <span className="sr-row-label">配色</span>
+                <p className="sr-row-desc">只覆盖颜色与能量光谱令牌，圆角、字体和间距不动；浅色与深色共用语义变量。</p>
+              </div>
+              <div className="sr-palette-options" role="group" aria-label="配色">
+                {PALETTE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="sr-palette-option"
+                    aria-pressed={palette === option.value}
+                    onClick={() => setPalette(option.value)}
+                  >
+                    <span className="sr-palette-swatch" data-palette-swatch={option.value} aria-hidden="true" />
+                    <span className="sr-palette-copy">
+                      <strong>{option.label}</strong>
+                      <span>{option.description}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="sr-palette-options" role="group" aria-label="配色">
-              {PALETTE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  className="sr-palette-option"
-                  aria-pressed={palette === option.value}
-                  onClick={() => setPalette(option.value)}
-                >
-                  <span className="sr-palette-swatch" data-palette-swatch={option.value} aria-hidden="true" />
-                  <span className="sr-palette-copy">
-                    <strong>{option.label}</strong>
-                    <span>{option.description}</span>
-                  </span>
-                </button>
-              ))}
+            <div className="sr-appearance-preview" aria-label="外观实时预览">
+              <div className="sr-preview-head">
+                <span>实时预览</span>
+                <span>{PALETTE_OPTIONS.find((option) => option.value === palette)?.label ?? ''}</span>
+              </div>
+              <div className="sr-preview-window">
+                <div className="sr-preview-user">把权限切换放到输入框下面</div>
+                <div className="sr-preview-reply">
+                  <strong>已调整。</strong> 底部工具栏现在带权限选择，新会话默认也会沿用。
+                </div>
+                <div className="sr-preview-code">pnpm test · 通过</div>
+                <div className="sr-preview-composer">
+                  <span>描述改动，/ 命令，@ 文件</span>
+                  <i aria-hidden="true">↑</i>
+                </div>
+              </div>
             </div>
           </div>
           <SettingRow
@@ -2492,14 +2610,36 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
     </button>
   )
 
+  const readyAgents = statuses.filter((status) => status.availability === 'current' || status.availability === 'managed').length
+  const defaultPermissionLabel =
+    PERMISSION_SELECT_OPTIONS.find((option) => option.value === (defaultPermission ?? ''))?.label ?? '跟随 Agent 默认'
+
   // CLI 与 Provider 共用同一次刷新；账号列表也会跟着 core 推送更新。
   return (
-    <CategoryCards
-      categoryId="agent"
-      query={query}
-      cards={cards}
-      actionsById={{ [CARD_AGENT_CLI.id]: refresh, [CARD_PROVIDERS.id]: refresh }}
-    />
+    <>
+      {!query ? (
+        <div className="sr-overview-strip" aria-label="Agent 概览">
+          <div className="sr-overview-cell">
+            <span>已就绪 Agent</span>
+            <strong>{readyAgents}<small> / {AGENT_KINDS.length}</small></strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>模型服务商</span>
+            <strong>{providers.length}</strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>新会话默认权限</span>
+            <strong>{defaultPermissionLabel}</strong>
+          </div>
+        </div>
+      ) : null}
+      <CategoryCards
+        categoryId="agent"
+        query={query}
+        cards={cards}
+        actionsById={{ [CARD_AGENT_CLI.id]: refresh, [CARD_PROVIDERS.id]: refresh }}
+      />
+    </>
   )
 }
 
@@ -2535,6 +2675,7 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
   // MCP 配置只在 Agent 启动时下发；改过之后标记“待重启”，避免用户以为运行中的 Agent 已换配置。
   const [mcpRestart, setMcpRestart] = useState<Record<string, true>>({})
   const [skills, setSkills] = useState<SkillRepo[]>([])
+  const [extSection, setExtSection] = useState<'mcp' | 'skills' | 'plugins'>('mcp')
   // 展开某个仓库的技能清单，逐项启用；同一时间只展开一个，保持卡片紧凑。
   const [skillOpen, setSkillOpen] = useState<string | null>(null)
   const [skillUrl, setSkillUrl] = useState('')
@@ -3418,13 +3559,45 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
     }
   ]
 
+  const jumpToExtension = (section: 'mcp' | 'skills' | 'plugins') => {
+    setExtSection(section)
+    const target = document.getElementById(`settings-${section}`)
+    if (!target) return
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' })
+    target.classList.add('sr-jump-hit')
+    window.setTimeout(() => target.classList.remove('sr-jump-hit'), 1200)
+  }
+
   return (
-    <CategoryCards
-      categoryId="extensions"
-      query={query}
-      cards={cards}
-      actionsById={{
-        [CARD_MCP.id]: (
+    <>
+      {!query ? (
+        <div className="sr-ext-tabs" role="tablist" aria-label="扩展类型">
+          {([
+            { id: 'mcp' as const, label: 'MCP', count: mcpServers.length },
+            { id: 'skills' as const, label: '技能', count: skills.length },
+            { id: 'plugins' as const, label: '插件', count: null }
+          ]).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={extSection === tab.id}
+              className="sr-ext-tab"
+              onClick={() => jumpToExtension(tab.id)}
+            >
+              {tab.label}
+              {tab.count !== null ? <span className="sr-ext-tab-count">{tab.count}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <CategoryCards
+        categoryId="extensions"
+        query={query}
+        cards={cards}
+        actionsById={{
+          [CARD_MCP.id]: (
           <>
             <button
               type="button"
@@ -3452,18 +3625,19 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
             </button>
           </>
         ),
-        [CARD_SKILLS.id]: (
-          <button
-            type="button"
-            className="btn ghost small"
-            disabled={(!skillsSupported && !skillsLocalSupported) || loading || localSkillsLoading}
-            onClick={refreshAll}
-          >
-            {loading || localSkillsLoading ? '刷新中…' : '刷新'}
-          </button>
-        )
-      }}
-    />
+          [CARD_SKILLS.id]: (
+            <button
+              type="button"
+              className="btn ghost small"
+              disabled={(!skillsSupported && !skillsLocalSupported) || loading || localSkillsLoading}
+              onClick={refreshAll}
+            >
+              {loading || localSkillsLoading ? '刷新中…' : '刷新'}
+            </button>
+          )
+        }}
+      />
+    </>
   )
 }
 
@@ -3813,7 +3987,27 @@ function AutomationCategory({ rpc, query }: { rpc: RpcConnection; query: string 
     }
   ]
 
-  return <CategoryCards categoryId="automation" query={query} cards={cards} />
+  return (
+    <>
+      {!query ? (
+        <div className="sr-overview-strip" aria-label="自动化概览">
+          <div className="sr-overview-cell">
+            <span>等待中</span>
+            <strong>{openSchedules.length}</strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>已开始或已结束</span>
+            <strong>{settledSchedules.length}</strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>当前会话</span>
+            <strong>{activeId ? '已打开' : '未打开'}</strong>
+          </div>
+        </div>
+      ) : null}
+      <CategoryCards categoryId="automation" query={query} cards={cards} />
+    </>
+  )
 }
 
 function UsageCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
@@ -4016,5 +4210,27 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
     }
   ]
 
-  return <CategoryCards categoryId="diagnostics" query={query} cards={cards} />
+  return (
+    <>
+      {!query ? (
+        <div className="sr-overview-strip" aria-label="诊断概览">
+          <div className="sr-overview-cell">
+            <span>core 连接</span>
+            <strong>{CONNECTION_LABEL[status]}</strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>版本</span>
+            <strong>v{packageJson.version}</strong>
+          </div>
+          <div className="sr-overview-cell">
+            <span>已检测 Agent</span>
+            <strong>{statuses.length}</strong>
+          </div>
+        </div>
+      ) : null}
+      <div className="sr-diagnostics">
+        <CategoryCards categoryId="diagnostics" query={query} cards={cards} />
+      </div>
+    </>
+  )
 }
