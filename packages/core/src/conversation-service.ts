@@ -3037,12 +3037,15 @@ export class ConversationService {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       if (ref && this.checkSentRef(id, ref, 0, true)) return
-      const note = this.switchNote(id)
+      // 斜杠命令必须位于消息开头；前置的分支切换或协作说明会让命令变成普通文本，这类说明留到下一条普通消息。
+      const literalPrompt = how.retry?.literalSlashPrompt ?? isLiteralSlashPrompt(text, references)
+      const command = !literalPrompt && text.trimStart().startsWith('/')
+      const note = command ? null : this.switchNote(id)
       const literal = how.retry?.literalSlashPrompt
         ?? (note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
       const prefix = note && branchSwitchMessage(note, '')
       const switched = prefix && (!how.retry || !withoutDelegationWritingNote(text).startsWith(prefix)) ? prefix + text : text
-      const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
+      const message = how.writing?.length && !command ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
       const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // 停止结算期间写入的消息进入 core 的队列，停止结束后自动发送，不再报 chat-busy。

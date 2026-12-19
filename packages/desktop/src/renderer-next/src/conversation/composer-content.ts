@@ -1,4 +1,4 @@
-import { agentDescriptor, chatReferencesFor, conversationReference, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
+import { agentDescriptor, chatReferencesFor, conversationReference, hasLeadingChatReference, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
 
 const MAX_PROJECTS = 8
 // What a copy out of the input carries beside its text: the mentions in it.
@@ -147,6 +147,11 @@ export function writeMentionedText(value: MentionedText, agent: AgentKind): { te
 
 export function writeMentions(value: MentionedText, agent: AgentKind): string {
   return writeMentionedText(value, agent).text
+}
+
+// 斜杠命令必须位于消息开头；行首引用展开出的 / 路径是普通正文，不是命令。
+export function isSlashCommand(value: MentionedText): boolean {
+  return value.text.trim().startsWith('/') && !hasLeadingChatReference(value.text, value.mentions)
 }
 
 /** 把已展开的正文缩回输入框里的短名；排队消息取回编辑时用。 */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { caretOutside, fileTarget, insertMention, markedRuns, matchConversations, matchProjects, mentionBeside, mentionLabel, mentionQuery, mentionText, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './composer-content'
+import { caretOutside, fileTarget, insertMention, isSlashCommand, markedRuns, matchConversations, matchProjects, mentionBeside, mentionLabel, mentionQuery, mentionText, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './composer-content'
 import { conversationReference, type Conversation } from '@antumi/protocol'
 
 describe('mentionQuery', () => {
@@ -288,6 +288,22 @@ describe('a long paste kept as a file', () => {
     expect(mentionText(pasted, 'claude')).toBe(pasted.path)
     expect(mentionText(pasted, 'codex')).toBe(pasted.path)
     expect(mentionText({ ...pasted, path: '/Users/Jo Doe/p.txt' }, 'claude')).toBe('`/Users/Jo Doe/p.txt`')
+  })
+})
+
+describe('isSlashCommand', () => {
+  it('recognizes commands with arguments, with or without leading space', () => {
+    expect(isSlashCommand({ text: '/clear', mentions: [] })).toBe(true)
+    expect(isSlashCommand({ text: '  /goal 修好登录页', mentions: [] })).toBe(true)
+    expect(isSlashCommand({ text: '/plan 梳理需求', mentions: [] })).toBe(true)
+    expect(isSlashCommand({ text: '你好 /clear', mentions: [] })).toBe(false)
+  })
+
+  it('does not take a leading / reference or quoted text for a command', () => {
+    const ref = { start: 0, end: '/work/a.ts'.length, target: { kind: 'file' as const, path: '/work/a.ts', relative: null } }
+    expect(isSlashCommand({ text: '/work/a.ts 看一下', mentions: [ref] })).toBe(false)
+    expect(isSlashCommand({ text: '> /work/a.ts\n\n看一下', mentions: [] })).toBe(false)
+    expect(isSlashCommand({ text: '  /work/a.ts 看一下', mentions: [{ ...ref, start: 2, end: 12 }] })).toBe(false)
   })
 })
 

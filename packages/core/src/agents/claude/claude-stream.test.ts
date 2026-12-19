@@ -1126,17 +1126,44 @@ describe('ClaudeStream background tasks, as recorded', () => {
 })
 
 describe('ClaudeStream step reminder', () => {
-  it('keeps the step reminder on the wire and leaves it out of the chat log', () => {
+  const started = () => {
     const driver = new ClaudeStream('stage-1', { cwd: '/work/repo', extraDirs: [], resume: null, checklistNudge: true })
     const [init] = driver.due()
     driver.apply({ dir: 'out', at: 1, frame: init })
     driver.apply({ dir: 'in', at: 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init' } } })
     const [settings] = driver.due()
     driver.apply({ dir: 'out', at: 1, frame: settings })
-    const outgoing = driver.send('帮我看一下这个项目')
+    return driver
+  }
+
+  it('keeps the step reminder on the wire and leaves it out of the chat log', () => {
+    const outgoing = started().send('帮我看一下这个项目')
     expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining('TaskCreate') } })
     expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining('帮我看一下这个项目') } })
     expect(outgoing.logged).toMatchObject({ message: { content: '帮我看一下这个项目' } })
+  })
+
+  it.each([
+    '/clear',
+    '  /compact',
+    '/goal 修好登录页，直到测试通过',
+    '/compact 保留接口约定',
+    '/review-pr 12',
+    '/figma:figma-use 文字'
+  ])('leaves the step reminder off the slash command %s so the CLI still runs it', (command) => {
+    const outgoing = started().send(command)
+    expect(outgoing.wire).toMatchObject({ message: { content: command } })
+    expect(outgoing.logged).toMatchObject({ message: { content: command } })
+  })
+
+  it('still adds the reminder to a leading reference written with a slash, which is not a command', () => {
+    const text = '/work/repo/readme.md 看一下'
+    const references = [{ start: 0, end: '/work/repo/readme.md'.length, target: { kind: 'file' as const, path: '/work/repo/readme.md', relative: null } }]
+    const outgoing = started().send(text, [], references)
+    expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining('TaskCreate') } })
+    expect(outgoing.wire).toMatchObject({ message: { content: expect.stringContaining(text) } })
+    // 显式标记为普通正文时同样保持文本，不让 CLI 当命令执行。
+    expect(started().send('/goal 只是文字', [], [], true).wire).toMatchObject({ message: { content: expect.stringContaining('TaskCreate') } })
   })
 })
 

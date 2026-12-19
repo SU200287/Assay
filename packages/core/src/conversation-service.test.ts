@@ -2659,6 +2659,21 @@ describe('ConversationService', () => {
     await expect(service.switchBranch(created.id, root, 'refs/heads/main')).rejects.toMatchObject({ reason: 'repo-not-found' })
   })
 
+  it('keeps notes off a slash command and sends them with the next ordinary message', async () => {
+    const created = await service.create('claude', [])
+    service.recordGitChange(created.id, root, 'topic')
+    const userFrames = () => daemon.written(created.sessionId!).filter((frame) => typeof frame === 'object' && frame !== null && Reflect.get(frame, 'type') === 'user')
+    await service.send(created.id, '/goal 修好登录页，直到测试通过')
+    await settle()
+    expect(userFrames().at(-1)).toMatchObject({ message: { content: '/goal 修好登录页，直到测试通过' } })
+    // 分支说明没有丢，下一条普通消息会带上。
+    await service.send(created.id, '继续')
+    await settle()
+    expect(userFrames().at(-1)).toMatchObject({
+      message: { content: `（我切换了分支：${path.basename(root)} 现在在分支 topic。文件已经变了，需要时请重新读。）\n\n继续` }
+    })
+  })
+
   it('marks what its agent starts as the conversation\'s, to find a server the agent outlives', async () => {
     const created = await service.create('claude', [])
     expect(parseProcessOwner(daemon.spawns.at(-1)?.env?.[PROCESS_OWNER_ENV] ?? ''))

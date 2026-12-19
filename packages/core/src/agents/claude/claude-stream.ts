@@ -1,5 +1,5 @@
 import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
-import type { FileRewind, ModelMetering } from '@antumi/protocol'
+import type { ChatReference, FileRewind, ModelMetering } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
@@ -9,7 +9,7 @@ import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-cho
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
 import { AntumiRequests } from '../../antumi-requests'
-import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
+import { isLiteralSlashPrompt, messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
 import { ChatItems, clip, type UsageLimitHit } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
@@ -580,10 +580,15 @@ export class ClaudeStream implements ChatDriver {
 
   // The API takes an image's bytes in the message, before the text it asks about; the log keeps
   // the text alone, since the record names the images.
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
-    return this.userMessage(text, images, this.options.checklistNudge ?? process.env.ANTUMI_STEP_NUDGE !== '0')
+    // 斜杠命令只有位于消息开头才会被 CLI 识别；前缀提示会让 /clear、/goal 等命令变成普通文本交给模型。
+    // 引文或行首引用开头的 / 路径是普通正文，不是命令，仍加提示让它保持为文本。
+    const literal = literalSlashPrompt ?? isLiteralSlashPrompt(text, references)
+    const isCommand = !literal && text.trimStart().startsWith('/')
+    const nudge = !isCommand && (this.options.checklistNudge ?? process.env.ANTUMI_STEP_NUDGE !== '0')
+    return this.userMessage(text, images, nudge)
   }
 
   // The CLI takes a user message while a turn runs and works it in after the step under way.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { stepAutoOpen } from './step-timeline'
+import { settleStepStatuses, stepAutoOpen } from './step-timeline'
 
 describe('step auto open', () => {
   it('keeps the running step open', () => {
@@ -18,5 +18,25 @@ describe('step auto open', () => {
 
   it('keeps pending steps folded', () => {
     expect(stepAutoOpen('pending', true, true)).toBe(false)
+  })
+})
+
+describe('settle step statuses', () => {
+  it('keeps only the newest in_progress step active and treats earlier ones as completed', () => {
+    const settled = settleStepStatuses([
+      { status: 'completed' as const },
+      { status: 'in_progress' as const },
+      { status: 'in_progress' as const }
+    ])
+    expect(settled.map((todo) => todo.status)).toEqual(['completed', 'completed', 'in_progress'])
+  })
+
+  it('keeps a single active step and leaves pending steps untouched', () => {
+    const todos = [
+      { status: 'completed' as const },
+      { status: 'in_progress' as const },
+      { status: 'pending' as const }
+    ]
+    expect(settleStepStatuses(todos)).toEqual(todos)
   })
 })

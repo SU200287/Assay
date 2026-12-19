@@ -40,7 +40,7 @@ import {
   writeDraftContent,
   writeDraftQuotes
 } from './composer-draft'
-import { fileTarget, matchConversations, matchProjects, mentionLabel, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentionedText, type MentionTarget } from './composer-content'
+import { fileTarget, isSlashCommand, matchConversations, matchProjects, mentionLabel, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentionedText, type MentionTarget } from './composer-content'
 import { PASTE_AS_FILE_CHARS, attachmentFiles, keepPastedText, lostPastes } from './composer-files'
 import { forgetQueuedEditRecovery, readQueuedEditRecovery, rememberQueuedEditRecovery, type RecoveredQueuedEdit } from './queue-edit-recovery'
 import { takeQueuedForEdit } from './queue-edit'
@@ -102,7 +102,7 @@ import { rememberChatDefaults } from '../app/chat-defaults'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import { quoteBlockOf, withQuotes, type ReplyQuote } from './message-quote'
 import { chineseDurationLabel, chineseElapsedLabel, durationLabel, elapsedLabel } from './duration-text'
-import { stepAutoOpen } from './step-timeline'
+import { settleStepStatuses, stepAutoOpen } from './step-timeline'
 import {
   imageMarkerLabel,
   insertImageMarkers,
@@ -1215,8 +1215,10 @@ function StepTimeline({
   onStopSubagent?: (itemId: string) => Promise<void>
 }) {
   const total = item.todos.length
+  // 同一时刻只允许一个进行中步骤；更早仍被标成 in_progress 的按已完成显示。
+  const settledTodos = settleStepStatuses(item.todos)
   // Steps appear only once they start: a pending step is still the plan's future, not progress.
-  const visible = item.todos
+  const visible = settledTodos
     .map((todo, index) => ({ todo, index }))
     .filter(({ todo }) => todo.status !== 'pending')
   // `turnLive` is scoped to the turn still under way; an unfinished-looking status from an older
@@ -4422,7 +4424,9 @@ export function RealThread() {
     )
     const trimmed = expanded.text.trim()
     const leadingTrim = expanded.text.length - expanded.text.trimStart().length
-    const quotePrefix = replyQuotes.length
+    // 斜杠命令必须位于消息开头才会被 Agent 识别；引用块不能挡在命令前面，斜杠命令本身也不带引用。
+    const command = isSlashCommand({ text: expanded.text, mentions: expanded.references })
+    const quotePrefix = !command && replyQuotes.length
       ? `${replyQuotes.map(quoteBlockOf).join('\n\n')}\n\n`
       : ''
     const sendText = quotePrefix + trimmed
