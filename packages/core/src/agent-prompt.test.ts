@@ -1,7 +1,7 @@
 import { relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@antumi/protocol'
-import { agentCallsNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, withoutStartNote } from './agent-prompt'
+import { agentCallsNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, timeContextNote, withoutStartNote } from './agent-prompt'
 import { memoryNote } from './agent-memory-note'
 import { PLAN_NOTE } from './plan-replies'
 import { MEMORY_NOTE_TOOL } from '@antumi/protocol'
@@ -15,6 +15,26 @@ const workspace: Workspace = {
   entries: [{ name: 'app', source: '/code/app', dir: '/wt/app', branch: 'antumi/b-use', base: 'antumi/a-add', startRef: null, start: null, topLevel: '/code/app', created: true, reference: false }],
   repos: []
 }
+
+describe('time context note', () => {
+  it('states local time, weekday, zone and offset, and elapsed time since the last message', () => {
+    const now = new Date(2026, 11, 21, 10, 40, 0)
+    const note = timeContextNote(now, now.getTime() - 2 * 60 * 60 * 1000)
+    expect(note).toContain('当前时间：2026-12-21 10:40')
+    expect(note).toContain('周一')
+    expect(note).toContain('UTC+08:00')
+    expect(note).toContain('2.0 小时')
+    expect(note).toContain('按这个时区理解')
+    expect(timeContextNote(now)).not.toContain('距上一条消息')
+    expect(timeContextNote(now, now.getTime() - 45_000)).toContain('45 秒')
+  })
+
+  it('is stripped from imported prompts together with the other start notes', () => {
+    const note = timeContextNote(new Date(2026, 11, 21, 10, 40, 0), null)
+    expect(withoutStartNote(`${note}\n\n用户的问题`)).toBe('用户的问题')
+    expect(withoutStartNote(`用户的问题\n\n${note}`)).toBe(`用户的问题\n\n${note}`)
+  })
+})
 
 describe('knowledge base instructions', () => {
   it('keeps the Obsidian format for explicit and legacy vaults', () => {

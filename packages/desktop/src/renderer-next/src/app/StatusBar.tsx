@@ -4,6 +4,7 @@ import { useCore } from '../core/core'
 import { useShell } from './store'
 import { openBrowserTab } from '../dock/browser-focus'
 import { Icon } from '../ui/Icon'
+import { CopyButton } from '../ui/CopyButton'
 import { AgentMark, DeepSeekMark } from '../ui/AgentMark'
 import { openSettingsAt } from './settings-deeplink'
 import { formatBytes, updateOffered, useUpdate } from './update-state'
@@ -414,18 +415,7 @@ export function StatusBar() {
               >
                 标记已交班
               </button>
-              <button
-                type="button"
-                className="btn small ghost"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(shiftDigest.summary).then(
-                    () => useShell.getState().notify('已复制交班摘要'),
-                    () => useShell.getState().notify('复制失败，请手动复制摘要')
-                  )
-                }}
-              >
-                复制摘要
-              </button>
+              <CopyButton text={shiftDigest.summary} label="复制摘要" className="btn small ghost" />
               <span className="shift-spacer" />
               {shiftDigest.recommendedAgent ? (
                 <span className="shift-recommend">建议优先：{agentDescriptor(shiftDigest.recommendedAgent).label}</span>

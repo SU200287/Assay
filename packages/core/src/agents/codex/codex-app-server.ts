@@ -1203,7 +1203,7 @@ export class CodexAppServer implements ChatDriver {
         // interrupted message then leaves no empty item behind.
         const id = `m:${delta.data.itemId}`
         if (!this.items.get(id)) this.items.put({ id, kind: 'assistant', text: '', streaming: true }, at)
-        this.items.append(id, delta.data.delta)
+        this.items.append(id, delta.data.delta, at)
         return
       }
       case 'thread/settings/updated': {

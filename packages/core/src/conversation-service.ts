@@ -33,7 +33,7 @@ import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE } from './agent-prompt'
+import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, timeContextNote, UNATTENDED_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -48,6 +48,7 @@ import { WireLog } from './wire-log'
 import { ConversationTitles, deriveConversationTitle, type TitleGenerator } from './conversation-titles'
 import { conversationRoute, decideRoute, providerLaunch, sameRoute, type RouteDecision } from './conversation-route'
 import type { ModelProviderStore } from './model-providers'
+import type { FeedbackRef, MessageFeedback, MessageFeedbackPut } from '@antumi/protocol'
 import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import type { ProviderLaunch } from './provider-launch'
 import type { QuickProvider } from './quick-request'
@@ -220,6 +221,10 @@ export class ConversationService {
   setDelegationAvailable(available: (id: string) => boolean): void { this.delegationAvailable = available }
   private callCleanup: ((id: string) => Promise<void>) | null = null
   setCallCleanup(cleanup: (id: string) => Promise<void>): void { this.callCleanup = cleanup }
+  // Long-running goals watch chat activity (to continue after a turn settles) and direct user
+  // messages (to re-arm after a restart); main wires this to GoalService.
+  private goalHooks: { activity(id: string): void; userMessage(id: string): void } | null = null
+  setGoalHooks(hooks: NonNullable<ConversationService['goalHooks']>): void { this.goalHooks = hooks }
   // Refuses a start or a message the conversation may not take now. byUser: the user's own doing,
   // which a delegated member editing the same directories does not hold off; it then answers with
   // who edits where, for the note the message carries (AgentProfileService.guard).
@@ -230,6 +235,7 @@ export class ConversationService {
   private promptSuggestions = false
   private userBrowser: boolean | undefined
   private userTodos = true
+  private backgroundCompaction = false
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -380,6 +386,7 @@ export class ConversationService {
         const current = this.store.get(conversationId)
         if (current) this.changed(current)
         this.observeTurnWorkspaceActivity(conversationId)
+        this.goalHooks?.activity(conversationId)
       },
       offset: (stageId, end) => this.store.setChatOffset(stageId, end),
       // A stage on a provider reports the provider's limits, not the agent's account's; any other,
@@ -418,6 +425,18 @@ export class ConversationService {
 
   setUserTodos(enabled: boolean): void {
     this.userTodos = enabled
+  }
+
+  // Read at each start, like the other launch-time switches. Idle agents are let go so the next
+  // message resumes with the new setting instead of keeping the old command for half an hour.
+  setBackgroundCompaction(enabled: boolean): void {
+    if (enabled === this.backgroundCompaction) return
+    this.backgroundCompaction = enabled
+    // Release every idle chat now rather than waiting for the usual 30-minute idle sweep.
+    for (const id of this.chats.allIdle()) {
+      if (this.launching.has(id)) continue
+      void this.stop(id).catch((error: unknown) => console.error('[antumi-core] releasing an idle chat agent failed', error))
+    }
   }
 
   setTitleNaming(mode: NonNullable<ChatSettings['titleNaming']>): void { this.titles.setMode(mode) }
@@ -581,6 +600,41 @@ export class ConversationService {
     return directory
   }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
+
+  // Feedback on finalized assistant replies. It never enters the chat log, the model context or
+  // the agent's input; only this conversation's own stored rows change.
+  listFeedback(id: string): MessageFeedback[] {
+    this.get(id)
+    return this.store.listFeedback(id)
+  }
+
+  putFeedback(input: MessageFeedbackPut): MessageFeedback {
+    this.get(input.conversationId)
+    const item = this.chatItem(input.conversationId, input.stageId, input.itemId)
+    if (!item || item.kind !== 'assistant' || item.streaming) {
+      throw new Rejection('feedback-not-available', '只能给已经完成的助手回复反馈；这条回复不在了或还在输出')
+    }
+    const existing = this.store.getFeedback(input.conversationId, input.stageId, input.itemId)
+    const now = Date.now()
+    const note = input.note?.trim() ?? ''
+    const feedback: MessageFeedback = {
+      conversationId: input.conversationId,
+      stageId: input.stageId,
+      itemId: input.itemId,
+      rating: input.rating,
+      category: input.rating === 'negative' ? (input.category ?? null) : null,
+      note: input.rating === 'negative' && note.length > 0 ? note : null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now
+    }
+    this.store.saveFeedback(feedback)
+    return feedback
+  }
+
+  deleteFeedback(input: FeedbackRef): void {
+    this.get(input.conversationId)
+    this.store.deleteFeedback(input.conversationId, input.stageId, input.itemId)
+  }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing
   // that, what the chat shows it saying before the turn ended. Empty when it said nothing.
@@ -2211,6 +2265,7 @@ export class ConversationService {
       ...(userMcp.length ? { userMcp } : {}),
       ...(this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
+      backgroundCompaction: this.backgroundCompaction,
       ...(knowledgeBase ? { knowledgeBase } : {}),
       ...(skills ? { skills } : {}),
       ...nativeMemory,
@@ -2459,6 +2514,7 @@ export class ConversationService {
       notes.push(teamCallsNote(tool))
     }
     if (memory) notes.push(memory)
+    notes.push(timeContextNote(new Date(), this.store.lastMessageAt(conversation.id)))
     return notes.filter(Boolean).join('\n\n')
   }
 
@@ -3010,6 +3066,7 @@ export class ConversationService {
   async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void, deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
+    if (byUser) this.goalHooks?.userMessage(id)
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
     if (adapterOf(conversation.agent).turns?.serialized) {
@@ -3023,6 +3080,7 @@ export class ConversationService {
   async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[], deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
+    this.goalHooks?.userMessage(id)
     this.squadGuard?.(conversation, false)
     return this.sendNow(id, text, imageIds, { strict: true, deliveryAttempt }, ref, references)
   }

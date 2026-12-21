@@ -6,7 +6,10 @@ vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => process
 
 import { HostError } from '../browser/host-error'
 import {
+  WindowsComputerProvider,
+  actionCoordinateSpace,
   assertSystemShortcutAllowed,
+  mapCoordinatePoint,
   mapMonitor,
   mapRuntimeError,
   mapSnapshot,
@@ -126,5 +129,181 @@ describe('Windows computer-use mapping', () => {
     expect(operationTool({ kind: 'click', x: 1, y: 2 })).toBe('click')
     expect(operationTool({ kind: 'hotkey', key: 'Ctrl+S' })).toBe('hotkey')
     expect(operationTool({ kind: 'setValue', elementIndex: 1, value: 'x' })).toBe('set_value')
+  })
+
+  it('maps screenshot pixels and relative coordinates into window pixels', () => {
+    const reference = { windowWidth: 400, windowHeight: 300, screenshot: { width: 200, height: 150, scale: 0.5 } }
+    expect(mapCoordinatePoint('screenshot', 100, 75, reference)).toEqual({ x: 200, y: 150 })
+    expect(mapCoordinatePoint('relative', 500, 250, reference)).toEqual({ x: 200, y: 75 })
+    expect(mapCoordinatePoint('relative', 999, 999, reference)).toEqual({ x: 399, y: 299 })
+    expect(mapCoordinatePoint('window', 12, 34, reference)).toEqual({ x: 12, y: 34 })
+    expect(() => mapCoordinatePoint('screenshot', 200, 10, reference)).toThrow(HostError)
+    expect(() => mapCoordinatePoint('screenshot', 10, 10, { ...reference, screenshot: null })).toThrow(HostError)
+    expect(() => mapCoordinatePoint('relative', 10.5, 10, reference)).toThrow(HostError)
+    expect(actionCoordinateSpace({ kind: 'click', x: 1, y: 2 })).toBe('screenshot')
+    expect(actionCoordinateSpace({ kind: 'click', x: 1, y: 2, coordinateSpace: 'relative' })).toBe('relative')
+    expect(actionCoordinateSpace({ kind: 'click', elementIndex: 1 })).toBeNull()
+  })
+})
+
+describe('WindowsComputerProvider snapshot and coordinate contract', () => {
+  const rawSnapshot = (id = 's1') => ({
+    ok: true,
+    snapshot: {
+      app: { name: 'notepad', bundleId: 'notepad', pid: 42 },
+      windowId: 7,
+      windowTitle: 'Untitled - Notepad',
+      windowBounds: { x: 10, y: 20, width: 400, height: 300 },
+      snapshotId: id,
+      treeLines: ['0 document "Text editor"', '1 button "Save"'],
+      elements: [
+        { index: 0, localizedControlType: 'document', name: 'Text editor', runtimeId: [1], isDisabled: false, frame: { x: 0, y: 0, width: 400, height: 300 } },
+        { index: 1, localizedControlType: 'button', name: 'Save', runtimeId: [2], isDisabled: false, frame: { x: 10, y: 10, width: 80, height: 30 } }
+      ],
+      screenshotBase64: 'AAAA',
+      screenshotFormat: 'png',
+      screenshotWidth: 200,
+      screenshotHeight: 150,
+      screenshotScale: 0.5
+    }
+  })
+
+  function fakeProvider(actionResponse: (operation: Record<string, unknown>) => Record<string, unknown> = () => ({
+    ok: true,
+    action: { path: 'accessibility', actionName: 'Invoke', fallbackReason: null, delivery: 'background' }
+  })) {
+    const calls: Record<string, unknown>[] = []
+    const provider = new WindowsComputerProvider('C:\\fake-runtime.ps1', () => ({
+      request: async (operation: Record<string, unknown>) => {
+        calls.push(operation)
+        if (operation.tool === 'get_app_state') {
+          const raw = rawSnapshot('s1')
+          if (operation.noScreenshot === true) {
+            delete (raw.snapshot as Record<string, unknown>).screenshotBase64
+            delete (raw.snapshot as Record<string, unknown>).screenshotWidth
+            delete (raw.snapshot as Record<string, unknown>).screenshotHeight
+          }
+          return raw
+        }
+        return actionResponse(operation)
+      },
+      dispose() {}
+    }))
+    return { provider, calls }
+  }
+
+  it('binds an element action to the latest snapshot and rejects stale ids', async () => {
+    const { provider, calls } = fakeProvider()
+    await provider.snapshot({ app: 'notepad' })
+    const result = await provider.action({
+      app: 'notepad',
+      snapshotId: 's1',
+      observe: 'none',
+      action: { kind: 'click', elementIndex: 1 }
+    })
+    expect(result.snapshot).toBeUndefined()
+    expect(calls.at(-1)).toMatchObject({ tool: 'click', element: { index: 1, runtimeId: [2] }, observe: 'none' })
+    await expect(provider.action({
+      app: 'notepad',
+      snapshotId: 'old',
+      action: { kind: 'click', elementIndex: 1 }
+    })).rejects.toMatchObject({ reason: 'stale_snapshot' })
+    await expect(provider.action({
+      app: 'notepad',
+      action: { kind: 'click', elementIndex: 1 }
+    })).rejects.toMatchObject({ reason: 'snapshot_required' })
+    await expect(provider.action({
+      app: 'notepad',
+      action: { kind: 'drag', fromElementIndex: 0, toElementIndex: 1 }
+    })).rejects.toMatchObject({ reason: 'snapshot_required' })
+  })
+
+  it('converts screenshot coordinates for the sidecar and records the window reference', async () => {
+    const { provider, calls } = fakeProvider()
+    await provider.snapshot({ app: 'notepad' })
+    await provider.action({
+      app: 'notepad',
+      snapshotId: 's1',
+      observe: 'none',
+      action: { kind: 'click', x: 100, y: 75, coordinateSpace: 'screenshot' }
+    })
+    expect(calls.at(-1)).toMatchObject({
+      tool: 'click',
+      x: 200,
+      y: 150,
+      referenceWindowWidth: 400,
+      referenceWindowHeight: 300,
+      observe: 'none'
+    })
+    await provider.action({
+      app: 'notepad',
+      snapshotId: 's1',
+      action: { kind: 'scroll', x: 500, y: 250, direction: 'down', coordinateSpace: 'relative' }
+    })
+    expect(calls.at(-1)).toMatchObject({ x: 200, y: 75, referenceWindowWidth: 400, referenceWindowHeight: 300 })
+    await provider.action({
+      app: 'notepad',
+      action: { kind: 'click', x: 30, y: 40, coordinateSpace: 'window' }
+    })
+    expect(calls.at(-1)).toMatchObject({ x: 30, y: 40 })
+  })
+
+  it('requires a fresh screenshot for screenshot coordinates and accepts window coordinates without one', async () => {
+    const { provider } = fakeProvider()
+    await provider.snapshot({ app: 'notepad', noScreenshot: true })
+    await expect(provider.action({
+      app: 'notepad',
+      snapshotId: 's1',
+      action: { kind: 'click', x: 10, y: 10 }
+    })).rejects.toMatchObject({ reason: 'screenshot_required' })
+    await expect(provider.action({ app: 'notepad', action: { kind: 'click', x: 10, y: 10, coordinateSpace: 'relative' } }))
+      .rejects.toMatchObject({ reason: 'snapshot_required' })
+    await expect(provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'click', x: 10, y: 10, coordinateSpace: 'relative' } }))
+      .resolves.toBeDefined()
+    await expect(provider.action({ app: 'notepad', snapshotId: 'old', action: { kind: 'click', x: 10, y: 10 } }))
+      .rejects.toMatchObject({ reason: 'stale_snapshot' })
+    await expect(provider.action({ app: 'notepad', action: { kind: 'click', x: 10, y: 10, coordinateSpace: 'window' } }))
+      .resolves.toBeDefined()
+  })
+
+  it('passes hover, hold, drag options and scroll deltas to the sidecar', async () => {
+    const { provider, calls } = fakeProvider()
+    await provider.snapshot({ app: 'notepad' })
+    await provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'mouseMove', elementIndex: 1 } })
+    expect(calls.at(-1)).toMatchObject({ tool: 'mouse_move', element: { index: 1, runtimeId: [2] } })
+    await provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'mouseMove', x: 100, y: 75 } })
+    expect(calls.at(-1)).toMatchObject({ tool: 'mouse_move', x: 200, y: 150 })
+    await provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'click', x: 100, y: 75, holdMs: 800 } })
+    expect(calls.at(-1)).toMatchObject({ tool: 'click', x: 200, y: 150, hold_ms: 800 })
+    await provider.action({
+      app: 'notepad',
+      snapshotId: 's1',
+      action: { kind: 'drag', fromX: 10, fromY: 20, toX: 30, toY: 40, mouseButton: 'right', durationMs: 400, steps: 20 }
+    })
+    expect(calls.at(-1)).toMatchObject({
+      tool: 'drag',
+      from_x: 20,
+      from_y: 40,
+      to_x: 60,
+      to_y: 80,
+      mouse_button: 'right',
+      drag_duration_ms: 400,
+      drag_steps: 20
+    })
+    await provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'scroll', x: 10, y: 20, deltaLinesY: 3 } })
+    expect(calls.at(-1)).toMatchObject({ tool: 'scroll', x: 20, y: 40, delta_lines_y: 3 })
+    expect(operationTool({ kind: 'mouseMove', x: 1, y: 2 })).toBe('mouse_move')
+    expect(actionCoordinateSpace({ kind: 'mouseMove', x: 1, y: 2 })).toBe('screenshot')
+  })
+
+  it('replaces the cached snapshot when an action observes the interface', async () => {
+    const { provider } = fakeProvider(() => ({ ...rawSnapshot('s2'), action: { path: 'accessibility', actionName: 'Invoke', fallbackReason: null } }))
+    await provider.snapshot({ app: 'notepad' })
+    const observed = await provider.action({ app: 'notepad', snapshotId: 's1', observe: 'tree', action: { kind: 'click', elementIndex: 0 } })
+    expect(observed.snapshot?.id).toBe('s2')
+    await expect(provider.action({ app: 'notepad', snapshotId: 's1', action: { kind: 'click', elementIndex: 0 } }))
+      .rejects.toMatchObject({ reason: 'stale_snapshot' })
+    await expect(provider.action({ app: 'notepad', snapshotId: 's2', action: { kind: 'click', elementIndex: 0 } }))
+      .resolves.toBeDefined()
   })
 })

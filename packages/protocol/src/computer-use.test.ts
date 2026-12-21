@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ComputerActionParams,
+  ComputerActionResult,
   ComputerAuditEntry,
   ComputerCapabilities,
   ComputerSnapshotParams,
@@ -72,6 +73,31 @@ describe('computer-use protocol', () => {
       app: 'notepad',
       action: { kind: 'click', x: 10, y: 20 },
       allowedMonitors: ['\\\\.\\DISPLAY1']
+    }).success).toBe(true)
+  })
+
+  it('accepts coordinate spaces, snapshot ids and on-demand observation', () => {
+    expect(ComputerActionParams.safeParse({
+      app: 'notepad',
+      snapshotId: 'snap-1',
+      observe: 'none',
+      action: { kind: 'click', x: 10, y: 20, coordinateSpace: 'screenshot' }
+    }).success).toBe(true)
+    expect(ComputerActionParams.safeParse({
+      app: 'notepad',
+      action: { kind: 'drag', fromX: 0, fromY: 0, toX: 999, toY: 999, coordinateSpace: 'relative' }
+    }).success).toBe(true)
+    expect(ComputerActionParams.safeParse({
+      app: 'notepad',
+      action: { kind: 'click', x: 10, y: 20, coordinateSpace: 'screen' }
+    }).success).toBe(false)
+    expect(ComputerActionParams.safeParse({
+      app: 'notepad',
+      observe: 'always',
+      action: { kind: 'key', key: 'Return' }
+    }).success).toBe(false)
+    expect(ComputerActionResult.safeParse({
+      action: { path: 'accessibility', actionName: 'Invoke', fallbackReason: null }
     }).success).toBe(true)
   })
 

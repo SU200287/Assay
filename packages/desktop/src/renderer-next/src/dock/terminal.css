@@ -690,3 +690,94 @@
 .terminal-setting-check input {
   accent-color: var(--accent);
 }
+
+/* 终端链接悬停预览：固定定位在指针附近，悬停到卡片上时可滚动和点击重试/打开。 */
+.terminal-link-preview {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 22%);
+  font-size: var(--fs-caption);
+  line-height: 1.45;
+}
+
+.terminal-link-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.terminal-link-preview-site {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-link-preview-state {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2, var(--bg));
+  color: var(--text-2);
+}
+
+.terminal-link-preview-state.open { color: var(--success, var(--accent)); }
+.terminal-link-preview-state.merged { color: var(--accent); }
+.terminal-link-preview-state.closed { color: var(--danger); }
+
+.terminal-link-preview-title {
+  color: var(--text);
+  font-size: var(--fs-body-sm, var(--fs-caption));
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.terminal-link-preview-desc,
+.terminal-link-preview-loading,
+.terminal-link-preview-error {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.terminal-link-preview-error { color: var(--danger); }
+
+.terminal-link-preview-meta,
+.terminal-link-preview-actions,
+.terminal-link-preview-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.terminal-link-preview-meta { color: var(--text-2); }
+.terminal-link-preview-meta .add { color: var(--success, var(--accent)); }
+.terminal-link-preview-meta .del { color: var(--danger); }
+
+.terminal-link-preview-foot {
+  min-width: 0;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--text-3);
+}
+
+.terminal-link-preview-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

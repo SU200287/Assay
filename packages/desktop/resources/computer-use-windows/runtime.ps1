@@ -49,13 +49,18 @@ Add-Type -AssemblyName System.Windows.Forms
 
 Add-Type -ReferencedAssemblies @(
     'System.dll',
+    'WindowsBase',
     [System.Drawing.Bitmap].Assembly.Location,
     [Windows.Automation.AutomationElement].Assembly.Location,
     [Windows.Automation.AutomationIdentifier].Assembly.Location
 ) -TypeDefinition @"
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Automation;
 
 public static class OrcaDesktopWin32 {
     // Default proxy discovery needs a typed caller before PowerShell's dynamic stack frames.
@@ -789,22 +794,18 @@ public static class OrcaDesktopWin32 {
         return region;
     }
 
-    public static void SendModifiedClick(byte[] modifiers, uint mouseDown, uint mouseUp) {
+    public static void SendModifiedClick(byte[] modifiers, uint mouseDown, uint mouseUp, int holdMs) {
         const uint keyboardInput = 1;
         const uint mouseInput = 0;
         const uint keyUp = 0x0002;
-        var inputs = new List<INPUT>();
+        var press = new List<INPUT>();
         foreach (var modifier in modifiers) {
-            inputs.Add(KeyboardInput(keyboardInput, modifier, 0));
+            press.Add(KeyboardInput(keyboardInput, modifier, 0));
         }
-        inputs.Add(MouseInput(mouseInput, mouseDown));
-        inputs.Add(MouseInput(mouseInput, mouseUp));
-        for (var index = modifiers.Length - 1; index >= 0; index--) {
-            inputs.Add(KeyboardInput(keyboardInput, modifiers[index], keyUp));
-        }
-        var values = inputs.ToArray();
-        var sent = SendInput((uint)values.Length, values, Marshal.SizeOf(typeof(INPUT)));
-        if (sent != (uint)values.Length) {
+        press.Add(MouseInput(mouseInput, mouseDown));
+        var pressValues = press.ToArray();
+        var sent = SendInput((uint)pressValues.Length, pressValues, Marshal.SizeOf(typeof(INPUT)));
+        if (sent != (uint)pressValues.Length) {
             var releases = new List<INPUT>();
             releases.Add(MouseInput(mouseInput, mouseUp));
             for (var index = modifiers.Length - 1; index >= 0; index--) {
@@ -814,6 +815,40 @@ public static class OrcaDesktopWin32 {
             SendInput((uint)releaseValues.Length, releaseValues, Marshal.SizeOf(typeof(INPUT)));
             throw new InvalidOperationException("SendInput did not complete the modified click");
         }
+        if (holdMs > 0) { System.Threading.Thread.Sleep(holdMs); }
+        var up = new List<INPUT>();
+        up.Add(MouseInput(mouseInput, mouseUp));
+        for (var index = modifiers.Length - 1; index >= 0; index--) {
+            up.Add(KeyboardInput(keyboardInput, modifiers[index], keyUp));
+        }
+        var upValues = up.ToArray();
+        if (SendInput((uint)upValues.Length, upValues, Marshal.SizeOf(typeof(INPUT))) != (uint)upValues.Length) {
+            throw new InvalidOperationException("SendInput did not complete the modified click release");
+        }
+    }
+
+    // Foreground key events through SendInput (scancode + extended-key flag), not SendKeys.
+    public static bool SendVirtualKey(int virtualKey, bool down) {
+        const uint keyboardInput = 1;
+        const uint keyUp = 0x0002;
+        const uint extended = 0x0001;
+        byte vk = (byte)(virtualKey & 0xff);
+        uint scan = MapVirtualKey(vk, 0) & 0xff;
+        uint flags = down ? 0u : keyUp;
+        if (IsOrcaExtendedKey(vk)) { flags |= extended; }
+        INPUT input = new INPUT {
+            type = keyboardInput,
+            data = new INPUTUNION {
+                keyboard = new KEYBDINPUT { virtualKey = vk, scanCode = (ushort)scan, flags = flags }
+            }
+        };
+        INPUT[] values = new INPUT[] { input };
+        return SendInput(1, values, Marshal.SizeOf(typeof(INPUT))) == 1;
+    }
+
+    private static bool IsOrcaExtendedKey(byte vk) {
+        if (vk >= 0x21 && vk <= 0x28) { return true; }
+        return vk == 0x2D || vk == 0x2E || vk == 0x5B || vk == 0x5C || vk == 0x5D || vk == 0x90 || vk == 0xA3 || vk == 0xA5 || vk == 0x2C || vk == 0x91 || vk == 0x2F;
     }
 
     private static INPUT KeyboardInput(uint type, byte virtualKey, uint flags) {
@@ -1001,6 +1036,517 @@ public static class OrcaDesktopWin32 {
         var buffer = new System.Text.StringBuilder(256);
         GetClassName(hwnd, buffer, buffer.Capacity);
         return buffer.ToString() == "ApplicationFrameWindow";
+    }
+
+    // ---------- UIA tree capture ----------
+    // PowerShell walked the tree with one COM call per property (and again per element lookup).
+    // The capture below reads each node through one CacheRequest and does traversal/lookup in
+    // compiled code; the PowerShell layer keeps only post-processing that touches plain strings.
+
+    public class OrcaFrame {
+        public double x { get; set; }
+        public double y { get; set; }
+        public double width { get; set; }
+        public double height { get; set; }
+    }
+
+    public class OrcaElementRecord {
+        public int index { get; set; }
+        public int[] runtimeId { get; set; }
+        public string automationId { get; set; }
+        public string name { get; set; }
+        public string controlType { get; set; }
+        public string localizedControlType { get; set; }
+        public string className { get; set; }
+        public string value { get; set; }
+        public bool isSelected { get; set; }
+        public bool isDisabled { get; set; }
+        public long nativeWindowHandle { get; set; }
+        public OrcaFrame frame { get; set; }
+        public string[] actions { get; set; }
+    }
+
+    public class OrcaTruncation {
+        public bool truncated { get; set; }
+        public int maxNodes { get; set; }
+        public int maxDepth { get; set; }
+        public bool maxDepthReached { get; set; }
+    }
+
+    public class OrcaTreeResult {
+        public OrcaElementRecord[] elements { get; set; }
+        public string[] lines { get; set; }
+        public OrcaTruncation truncation { get; set; }
+    }
+
+    private class OrcaUiaNode {
+        public AutomationElement Element { get; set; }
+        public int[] RuntimeId { get; set; }
+        public bool RuntimeIdOk { get; set; }
+        public string Name { get; set; }
+        public string ControlType { get; set; }
+        public string LocalizedControlType { get; set; }
+        public string AutomationId { get; set; }
+        public string ClassName { get; set; }
+        public string Value { get; set; }
+        public bool IsEnabled { get; set; }
+        public bool IsSelected { get; set; }
+        public long NativeWindowHandle { get; set; }
+        public bool HasBounds { get; set; }
+        public double BoundsX { get; set; }
+        public double BoundsY { get; set; }
+        public double BoundsWidth { get; set; }
+        public double BoundsHeight { get; set; }
+        public string[] Actions { get; set; }
+    }
+
+    private static readonly string[] OrcaSensitiveTerms = new string[] {
+        "password", "passcode", "passphrase", "secret", "one-time code", "one-time password", "verification code", "recovery code"
+    };
+
+    private static bool OrcaIsSensitiveNode(string localizedControlType, string controlType, string name, string automationId, string className, bool isPassword) {
+        if (isPassword) { return true; }
+        string haystack = Regex.Replace(((localizedControlType ?? "") + " " + (controlType ?? "") + " " + (name ?? "") + " " + (automationId ?? "") + " " + (className ?? "")), @"\s+", " ").ToLowerInvariant();
+        foreach (string term in OrcaSensitiveTerms) {
+            if (haystack.Contains(term)) { return true; }
+        }
+        return Regex.IsMatch(haystack, @"(^|[^a-z0-9])pin([^a-z0-9]|$)");
+    }
+
+    private static bool OrcaIsEditClass(string className) {
+        return !string.IsNullOrEmpty(className) && Regex.IsMatch(className, @"^(?:WindowsForms\d+\.)?(?:Edit|RichEdit\w*)(?:\.|$)", RegexOptions.IgnoreCase);
+    }
+
+    private static string OrcaTrimValue(string value, int limit) {
+        if (value == null) { return ""; }
+        if (value.Length > limit) { return value.Substring(0, limit) + "..."; }
+        return value;
+    }
+
+    private static OrcaUiaNode ReadOrcaNode(AutomationElement element, int textLimit, int[] runtimeId, bool runtimeIdOk) {
+        CacheRequest request = new CacheRequest();
+        request.AutomationElementMode = AutomationElementMode.Full;
+        request.Add(AutomationElement.NameProperty);
+        request.Add(AutomationElement.ControlTypeProperty);
+        request.Add(AutomationElement.LocalizedControlTypeProperty);
+        request.Add(AutomationElement.AutomationIdProperty);
+        request.Add(AutomationElement.ClassNameProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(AutomationElement.IsPasswordProperty);
+        request.Add(AutomationElement.NativeWindowHandleProperty);
+        request.Add(AutomationElement.BoundingRectangleProperty);
+        request.Add(ValuePattern.Pattern);
+        request.Add(RangeValuePattern.Pattern);
+        request.Add(SelectionItemPattern.Pattern);
+        request.Add(ExpandCollapsePattern.Pattern);
+        request.Add(InvokePattern.Pattern);
+        request.Add(TogglePattern.Pattern);
+        request.Add(ScrollPattern.Pattern);
+        request.Add(ScrollItemPattern.Pattern);
+        AutomationElement cached = element;
+        try { cached = element.GetUpdatedCache(request); } catch { cached = element; }
+
+        OrcaUiaNode node = new OrcaUiaNode();
+        node.Element = cached;
+        node.RuntimeId = runtimeId ?? new int[0];
+        node.RuntimeIdOk = runtimeIdOk;
+        try { node.Name = cached.Current.Name ?? ""; } catch { node.Name = ""; }
+        try {
+            ControlType controlType = cached.Current.ControlType;
+            node.ControlType = controlType == null ? "" : (controlType.ProgrammaticName ?? "");
+        } catch { node.ControlType = ""; }
+        try { node.LocalizedControlType = cached.Current.LocalizedControlType ?? ""; } catch { node.LocalizedControlType = ""; }
+        try { node.AutomationId = cached.Current.AutomationId ?? ""; } catch { node.AutomationId = ""; }
+        try { node.ClassName = cached.Current.ClassName ?? ""; } catch { node.ClassName = ""; }
+        try { node.IsEnabled = cached.Current.IsEnabled; } catch { node.IsEnabled = false; }
+        bool isPassword = false;
+        try { isPassword = cached.Current.IsPassword; } catch { isPassword = false; }
+        try { node.NativeWindowHandle = (long)cached.Current.NativeWindowHandle; } catch { node.NativeWindowHandle = 0; }
+        try {
+            Rect bounds = cached.Current.BoundingRectangle;
+            if (!bounds.IsEmpty) {
+                node.HasBounds = true;
+                node.BoundsX = bounds.X;
+                node.BoundsY = bounds.Y;
+                node.BoundsWidth = bounds.Width;
+                node.BoundsHeight = bounds.Height;
+            }
+        } catch { node.HasBounds = false; }
+
+        ValuePattern valuePattern = null;
+        try { valuePattern = cached.GetCachedPattern(ValuePattern.Pattern) as ValuePattern; } catch { }
+        RangeValuePattern rangePattern = null;
+        try { rangePattern = cached.GetCachedPattern(RangeValuePattern.Pattern) as RangeValuePattern; } catch { }
+        SelectionItemPattern selectionItem = null;
+        try { selectionItem = cached.GetCachedPattern(SelectionItemPattern.Pattern) as SelectionItemPattern; } catch { }
+        ExpandCollapsePattern expandPattern = null;
+        try { expandPattern = cached.GetCachedPattern(ExpandCollapsePattern.Pattern) as ExpandCollapsePattern; } catch { }
+        InvokePattern invokePattern = null;
+        try { invokePattern = cached.GetCachedPattern(InvokePattern.Pattern) as InvokePattern; } catch { }
+        TogglePattern togglePattern = null;
+        try { togglePattern = cached.GetCachedPattern(TogglePattern.Pattern) as TogglePattern; } catch { }
+        ScrollPattern scrollPattern = null;
+        try { scrollPattern = cached.GetCachedPattern(ScrollPattern.Pattern) as ScrollPattern; } catch { }
+        ScrollItemPattern scrollItemPattern = null;
+        try { scrollItemPattern = cached.GetCachedPattern(ScrollItemPattern.Pattern) as ScrollItemPattern; } catch { }
+
+        node.IsSelected = false;
+        if (selectionItem != null) { try { node.IsSelected = selectionItem.Current.IsSelected; } catch { node.IsSelected = false; } }
+
+        bool sensitive = OrcaIsSensitiveNode(node.LocalizedControlType, node.ControlType, node.Name, node.AutomationId, node.ClassName, isPassword);
+        string value = "";
+        if (sensitive) {
+            value = "[redacted]";
+        } else if (valuePattern != null) {
+            try { value = valuePattern.Current.Value ?? ""; } catch { value = ""; }
+        }
+        if (value.Length == 0 && rangePattern != null) {
+            try { value = ((double)rangePattern.Current.Value).ToString(CultureInfo.InvariantCulture); } catch { }
+        }
+        if (value.Length == 0 && node.NativeWindowHandle != 0 && OrcaIsEditClass(node.ClassName)) {
+            try {
+                string edit = GetEditText(new IntPtr(node.NativeWindowHandle), textLimit + 1);
+                if (edit != null) { value = edit; }
+            } catch { }
+        }
+        node.Value = OrcaTrimValue(value, textLimit);
+
+        List<string> actions = new List<string>();
+        HashSet<string> seenActions = new HashSet<string>();
+        if (invokePattern != null) { if (seenActions.Add("Invoke")) { actions.Add("Invoke"); } }
+        if (togglePattern != null) { if (seenActions.Add("Toggle")) { actions.Add("Toggle"); } }
+        if (selectionItem != null) { if (seenActions.Add("Select")) { actions.Add("Select"); } }
+        if (scrollPattern != null) { if (seenActions.Add("Scroll")) { actions.Add("Scroll"); } }
+        if (valuePattern != null) { if (seenActions.Add("SetValue")) { actions.Add("SetValue"); } }
+        if (rangePattern != null) {
+            bool writable = false;
+            try { writable = !rangePattern.Current.IsReadOnly; } catch { writable = false; }
+            if (writable && seenActions.Add("SetValue")) { actions.Add("SetValue"); }
+        }
+        if (expandPattern != null) {
+            ExpandCollapseState state = ExpandCollapseState.LeafNode;
+            try { state = expandPattern.Current.ExpandCollapseState; } catch { }
+            if (state == ExpandCollapseState.Collapsed) { if (seenActions.Add("Expand")) { actions.Add("Expand"); } }
+            else if (state == ExpandCollapseState.Expanded) { if (seenActions.Add("Collapse")) { actions.Add("Collapse"); } }
+            else if (state == ExpandCollapseState.PartiallyExpanded) {
+                if (seenActions.Add("Expand")) { actions.Add("Expand"); }
+                if (seenActions.Add("Collapse")) { actions.Add("Collapse"); }
+            }
+        }
+        if (scrollItemPattern != null) { if (seenActions.Add("ScrollToVisible")) { actions.Add("ScrollToVisible"); } }
+        node.Actions = actions.ToArray();
+        return node;
+    }
+
+    private static string JoinOrcaRuntimeId(int[] runtimeId) {
+        if (runtimeId == null) { return ""; }
+        string[] parts = new string[runtimeId.Length];
+        for (int i = 0; i < runtimeId.Length; i++) { parts[i] = runtimeId[i].ToString(CultureInfo.InvariantCulture); }
+        return string.Join(".", parts);
+    }
+
+    private static string FormatOrcaSnapshotText(string text) {
+        if (string.IsNullOrWhiteSpace(text)) { return ""; }
+        return Regex.Replace(text, @"\s+", " ").Trim();
+    }
+
+    private static string FormatOrcaValueSegment(string roleKey, string title, string value) {
+        string clean = FormatOrcaSnapshotText(value);
+        if (string.IsNullOrWhiteSpace(clean) || clean == title) { return ""; }
+        if (roleKey == "heading" && Regex.IsMatch(clean, @"^\d+$")) { return ""; }
+        if (roleKey == "text" || roleKey == "edit" || roleKey == "document" || roleKey == "scroll bar" || roleKey == "progress bar") {
+            return " " + clean;
+        }
+        return ", Value: " + clean;
+    }
+
+    private static bool TestOrcaSuppressChildren(string roleKey, string title, string value, string summary) {
+        bool hasCompactLabel = !string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(FormatOrcaSnapshotText(value)) || !string.IsNullOrWhiteSpace(FormatOrcaSnapshotText(summary));
+        if (!hasCompactLabel) { return false; }
+        return roleKey == "button" || roleKey == "check box" || roleKey == "combo box" || roleKey == "heading" || roleKey == "hyperlink" ||
+            roleKey == "link" || roleKey == "menu item" || roleKey == "radio button" || roleKey == "tab item";
+    }
+
+    private static string[] MeaningfulOrcaActions(string[] actions) {
+        List<string> list = new List<string>();
+        if (actions == null) { return list.ToArray(); }
+        foreach (string action in actions) {
+            if (action != "Invoke" && action != "ScrollToVisible" && action != "ShowMenu") { list.Add(action); }
+        }
+        return list.ToArray();
+    }
+
+    private class OrcaTreeCapture {
+        private readonly double frameX;
+        private readonly double frameY;
+        private readonly int maxNodes;
+        private readonly int maxDepth;
+        private readonly int textLimit;
+        private readonly bool compactBrowserTabs;
+        private readonly List<OrcaElementRecord> records = new List<OrcaElementRecord>();
+        private readonly List<string> lines = new List<string>();
+        private readonly HashSet<string> seen = new HashSet<string>();
+        private readonly Dictionary<string, OrcaUiaNode> nodeCache = new Dictionary<string, OrcaUiaNode>();
+        private readonly OrcaTruncation truncation;
+        private int nextIndex;
+
+        public OrcaTreeCapture(double frameX, double frameY, int maxNodes, int maxDepth, int textLimit, bool compactBrowserTabs) {
+            this.frameX = frameX;
+            this.frameY = frameY;
+            this.maxNodes = maxNodes;
+            this.maxDepth = maxDepth;
+            this.textLimit = textLimit;
+            this.compactBrowserTabs = compactBrowserTabs;
+            this.truncation = new OrcaTruncation();
+            this.truncation.truncated = false;
+            this.truncation.maxNodes = maxNodes;
+            this.truncation.maxDepth = maxDepth;
+            this.truncation.maxDepthReached = false;
+        }
+
+        public OrcaTreeResult Capture(AutomationElement root) {
+            VisitNode(root, 0);
+            OrcaTreeResult result = new OrcaTreeResult();
+            result.elements = records.ToArray();
+            result.lines = lines.ToArray();
+            result.truncation = truncation;
+            return result;
+        }
+
+        private OrcaUiaNode Node(AutomationElement element) {
+            int[] runtimeId;
+            bool runtimeIdOk = true;
+            try { runtimeId = element.GetRuntimeId(); } catch { runtimeId = new int[0]; runtimeIdOk = false; }
+            if (runtimeId == null) { runtimeId = new int[0]; }
+            string key = null;
+            if (runtimeIdOk && runtimeId.Length > 0) {
+                key = JoinOrcaRuntimeId(runtimeId);
+                OrcaUiaNode found;
+                if (nodeCache.TryGetValue(key, out found)) { return found; }
+            }
+            OrcaUiaNode node = ReadOrcaNode(element, textLimit, runtimeId, runtimeIdOk);
+            if (key != null) { nodeCache[key] = node; }
+            return node;
+        }
+
+        private List<AutomationElement> Children(AutomationElement element) {
+            List<AutomationElement> children = new List<AutomationElement>();
+            try {
+                AutomationElementCollection found = element.FindAll(TreeScope.Children, Condition.TrueCondition);
+                for (int i = 0; i < found.Count; i++) { children.Add(found[i]); }
+            } catch { }
+            return children;
+        }
+
+        private void VisitChildren(List<AutomationElement> children, int depth) {
+            for (int i = 0; i < children.Count; i++) {
+                if (records.Count >= maxNodes || depth > maxDepth) {
+                    truncation.truncated = true;
+                    if (depth > maxDepth) { truncation.maxDepthReached = true; }
+                    lines.Add(new string('\t', depth) + "... " + (children.Count - i).ToString(CultureInfo.InvariantCulture) + " more not shown (snapshot limit)");
+                    return;
+                }
+                VisitNode(children[i], depth);
+            }
+        }
+
+        private void VisitNode(AutomationElement element, int depth) {
+            OrcaUiaNode node = Node(element);
+            string identity = node.RuntimeIdOk ? JoinOrcaRuntimeId(node.RuntimeId) : Guid.NewGuid().ToString();
+            if (!seen.Add(identity)) { return; }
+            OrcaElementRecord record = new OrcaElementRecord();
+            record.index = nextIndex;
+            record.runtimeId = node.RuntimeId;
+            record.automationId = node.AutomationId ?? "";
+            record.name = node.Name ?? "";
+            record.controlType = node.ControlType ?? "";
+            record.localizedControlType = node.LocalizedControlType ?? "";
+            record.className = node.ClassName ?? "";
+            record.value = node.Value ?? "";
+            record.isSelected = node.IsSelected;
+            record.isDisabled = !node.IsEnabled;
+            record.nativeWindowHandle = node.NativeWindowHandle;
+            record.actions = node.Actions ?? new string[0];
+            record.frame = null;
+            if (node.HasBounds && !double.IsNaN(node.BoundsX) && !double.IsNaN(node.BoundsY) && !double.IsNaN(node.BoundsWidth) && !double.IsNaN(node.BoundsHeight) &&
+                !double.IsInfinity(node.BoundsX) && !double.IsInfinity(node.BoundsY) && !double.IsInfinity(node.BoundsWidth) && !double.IsInfinity(node.BoundsHeight) &&
+                node.BoundsWidth > 0 && node.BoundsHeight > 0) {
+                OrcaFrame frame = new OrcaFrame();
+                frame.x = node.BoundsX - frameX;
+                frame.y = node.BoundsY - frameY;
+                frame.width = node.BoundsWidth;
+                frame.height = node.BoundsHeight;
+                record.frame = frame;
+            }
+
+            List<AutomationElement> children = Children(node.Element);
+            string[] meaningfulActions = MeaningfulOrcaActions(record.actions);
+            string title = string.IsNullOrWhiteSpace(record.name) ? record.automationId : record.name;
+            string role = string.IsNullOrWhiteSpace(record.localizedControlType) ? record.controlType : record.localizedControlType;
+            string roleKey = role.ToLowerInvariant();
+            string genericSummary = null;
+            bool genericRole = roleKey == "pane" || roleKey == "group" || roleKey == "custom" || roleKey == "unknown";
+            if (genericRole && string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(record.value)) {
+                string[] snippets = TextSnippets(node, 8, 4);
+                if (snippets.Length >= 2 && PlainTextSubtree(node, 4)) { genericSummary = string.Join(" ", snippets); }
+            }
+            if (genericRole && string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(record.value) && meaningfulActions.Length == 0 && genericSummary == null && children.Count <= 1) {
+                VisitChildren(children, depth);
+                return;
+            }
+
+            records.Add(record);
+            nextIndex++;
+
+            string traits = record.isDisabled ? " (disabled)" : "";
+            string line = (record.index.ToString(CultureInfo.InvariantCulture) + " " + role + traits + " " + FormatOrcaSnapshotText(title)).TrimEnd();
+            line += FormatOrcaValueSegment(roleKey, title, record.value);
+            if (!string.IsNullOrWhiteSpace(genericSummary) && genericSummary != title) {
+                line += ", Text: " + FormatOrcaSnapshotText(genericSummary);
+            } else if (roleKey == "row" || roleKey == "data item" || roleKey == "list item") {
+                string rowSummary = string.Join(" ", TextSnippets(node, 6, 3));
+                if (!string.IsNullOrWhiteSpace(rowSummary) && rowSummary != title) {
+                    line += ", Text: " + FormatOrcaSnapshotText(rowSummary);
+                }
+            }
+            if (meaningfulActions.Length > 0) {
+                line += ", Secondary Actions: " + string.Join(", ", meaningfulActions);
+            }
+            lines.Add(new string('\t', depth) + line);
+
+            if (!string.IsNullOrWhiteSpace(genericSummary) || TestOrcaSuppressChildren(roleKey, title, record.value, genericSummary ?? "")) { return; }
+            int childLineStart = lines.Count;
+            VisitChildren(children, depth + 1);
+            if (compactBrowserTabs) { CompressBrowserTabs(records, lines, childLineStart, depth + 1); }
+        }
+
+        private string[] TextSnippets(OrcaUiaNode start, int limit, int depthLimit) {
+            List<string> values = new List<string>();
+            HashSet<string> seenValues = new HashSet<string>();
+            VisitText(start, 0, limit, depthLimit, values, seenValues);
+            return values.ToArray();
+        }
+
+        private void VisitText(OrcaUiaNode node, int depth, int limit, int depthLimit, List<string> values, HashSet<string> seenValues) {
+            if (values.Count >= limit || depth > depthLimit) { return; }
+            string role = node.LocalizedControlType ?? "";
+            if (Regex.IsMatch(role, "text|link|label", RegexOptions.IgnoreCase)) {
+                string[] raws = new string[] { node.Name, node.Value };
+                foreach (string raw in raws) {
+                    string value = Regex.Replace(raw ?? "", @"\s+", " ").Trim();
+                    if (value.Length > 0 && seenValues.Add(value)) {
+                        if (value.Length > 80) { value = value.Substring(0, 80) + "..."; }
+                        values.Add(value);
+                        if (values.Count >= limit) { return; }
+                    }
+                }
+            }
+            List<AutomationElement> children = Children(node.Element);
+            foreach (AutomationElement child in children) {
+                VisitText(Node(child), depth + 1, limit, depthLimit, values, seenValues);
+                if (values.Count >= limit) { return; }
+            }
+        }
+
+        private bool PlainTextSubtree(OrcaUiaNode start, int depthLimit) {
+            bool sawText = false;
+            bool allowed = VisitPlainText(start, 0, depthLimit, ref sawText);
+            return allowed && sawText;
+        }
+
+        private bool VisitPlainText(OrcaUiaNode node, int depth, int depthLimit, ref bool sawText) {
+            if (depth > depthLimit) { return false; }
+            string roleKey = (node.LocalizedControlType ?? "").ToLowerInvariant();
+            if (!(roleKey == "pane" || roleKey == "group" || roleKey == "custom" || roleKey == "unknown" || roleKey == "text" || roleKey == "link" || roleKey == "image")) { return false; }
+            if (Regex.IsMatch(roleKey, "text|link")) { sawText = true; }
+            if (MeaningfulOrcaActions(node.Actions).Length > 0) { return false; }
+            List<AutomationElement> children = Children(node.Element);
+            foreach (AutomationElement child in children) {
+                if (!VisitPlainText(Node(child), depth + 1, depthLimit, ref sawText)) { return false; }
+            }
+            return true;
+        }
+    }
+
+    private static bool IsDirectBrowserTabLine(string line, int depth) {
+        string indent = new string('\t', depth);
+        if (!line.StartsWith(indent, StringComparison.Ordinal)) { return false; }
+        string text = line.Substring(indent.Length);
+        if (text.StartsWith("\t", StringComparison.Ordinal)) { return false; }
+        return Regex.IsMatch(text, @"^\d+ (page tab|tab item|tab)($|[ \(,])", RegexOptions.IgnoreCase);
+    }
+
+    private static int? RenderedElementIndex(string line, int depth) {
+        string text = line.Substring(new string('\t', depth).Length);
+        Match match = Regex.Match(text, @"^(\d+)");
+        if (!match.Success) { return null; }
+        int parsed;
+        if (!int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed)) { return null; }
+        return parsed;
+    }
+
+    private static bool IsActiveBrowserTabLine(string line, int depth, Dictionary<int, OrcaElementRecord> byIndex) {
+        if (line.Contains("(selected")) { return true; }
+        int? recordIndex = RenderedElementIndex(line, depth);
+        if (!recordIndex.HasValue || !byIndex.ContainsKey(recordIndex.Value)) { return false; }
+        OrcaElementRecord record = byIndex[recordIndex.Value];
+        return record.isSelected || FormatOrcaSnapshotText(record.value) == "1";
+    }
+
+    private static void CompressBrowserTabs(List<OrcaElementRecord> records, List<string> lines, int startLine, int depth) {
+        List<int> tabLineIndexes = new List<int>();
+        for (int lineIndex = startLine; lineIndex < lines.Count; lineIndex++) {
+            if (IsDirectBrowserTabLine(lines[lineIndex], depth)) { tabLineIndexes.Add(lineIndex); }
+        }
+        if (tabLineIndexes.Count < 10) { return; }
+        Dictionary<int, OrcaElementRecord> byIndex = new Dictionary<int, OrcaElementRecord>();
+        foreach (OrcaElementRecord record in records) { byIndex[record.index] = record; }
+        HashSet<int> active = new HashSet<int>();
+        foreach (int lineIndex in tabLineIndexes) {
+            if (IsActiveBrowserTabLine(lines[lineIndex], depth, byIndex)) { active.Add(lineIndex); }
+        }
+        if (active.Count == 0) { return; }
+        HashSet<int> omitted = new HashSet<int>();
+        int omittedCount = 0;
+        int insertionIndex = tabLineIndexes[0];
+        for (int i = tabLineIndexes.Count - 1; i >= 0; i--) {
+            int lineIndex = tabLineIndexes[i];
+            if (active.Contains(lineIndex)) { continue; }
+            int? recordIndex = RenderedElementIndex(lines[lineIndex], depth);
+            if (recordIndex.HasValue) { omitted.Add(recordIndex.Value); }
+            lines.RemoveAt(lineIndex);
+            omittedCount++;
+        }
+        if (omittedCount <= 0) { return; }
+        for (int recordIndex = records.Count - 1; recordIndex >= 0; recordIndex--) {
+            if (omitted.Contains(records[recordIndex].index)) { records.RemoveAt(recordIndex); }
+        }
+        lines.Insert(insertionIndex, new string('\t', depth) + "... " + omittedCount.ToString(CultureInfo.InvariantCulture) + " inactive browser tabs omitted");
+    }
+
+    public static OrcaTreeResult CaptureTree(AutomationElement root, double frameX, double frameY, int maxNodes, int maxDepth, int textLimit, bool compactBrowserTabs) {
+        OrcaTreeCapture capture = new OrcaTreeCapture(frameX, frameY, maxNodes, maxDepth, textLimit, compactBrowserTabs);
+        return capture.Capture(root);
+    }
+
+    // Element lookup used to run FindAll(Descendants) in PowerShell and compare runtime ids one by one.
+    public static AutomationElement FindOrcaElementByRuntimeId(AutomationElement root, int[] runtimeId) {
+        if (root == null) { return null; }
+        try {
+            AutomationElementCollection descendants = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            for (int i = 0; i < descendants.Count; i++) {
+                AutomationElement candidate = descendants[i];
+                int[] candidateId;
+                try { candidateId = candidate.GetRuntimeId(); } catch { continue; }
+                if (candidateId == null || runtimeId == null || candidateId.Length != runtimeId.Length) { continue; }
+                bool same = true;
+                for (int j = 0; j < candidateId.Length; j++) {
+                    if (candidateId[j] != runtimeId[j]) { same = false; break; }
+                }
+                if (same) { return candidate; }
+            }
+        } catch { }
+        return null;
     }
 }
 "@
@@ -1939,298 +2485,21 @@ function Get-OrcaExpandCollapseActions($Element) {
     @()
 }
 
-function Get-OrcaActions($Element, $Patterns = $null) {
-    if ($null -eq $Patterns) { $Patterns = @($Element.GetSupportedPatterns()) }
-    $actions = New-Object System.Collections.Generic.List[string]
-    foreach ($pattern in $Patterns) {
-        $name = [string]$pattern.ProgrammaticName
-        if ($name -like "InvokePatternIdentifiers.Pattern") { $actions.Add("Invoke") }
-        elseif ($name -like "TogglePatternIdentifiers.Pattern") { $actions.Add("Toggle") }
-        elseif ($name -like "SelectionItemPatternIdentifiers.Pattern") { $actions.Add("Select") }
-        elseif ($name -like "ScrollPatternIdentifiers.Pattern") { $actions.Add("Scroll") }
-        elseif ($name -like "ValuePatternIdentifiers.Pattern") { $actions.Add("SetValue") }
-        elseif ($name -like "RangeValuePatternIdentifiers.Pattern") { if (Test-OrcaRangeValueWritable $Element) { $actions.Add("SetValue") } }
-        elseif ($name -like "ExpandCollapsePatternIdentifiers.Pattern") { foreach ($action in @(Get-OrcaExpandCollapseActions $Element)) { $actions.Add($action) } }
-        elseif ($name -like "ScrollItemPatternIdentifiers.Pattern") { $actions.Add("ScrollToVisible") }
-    }
-    @($actions | Select-Object -Unique)
-}
-
-function Get-OrcaMeaningfulActions($Actions) {
-    $noisy = @("Invoke", "ScrollToVisible", "ShowMenu")
-    @($Actions | Where-Object { $noisy -notcontains $_ })
-}
-
-function Format-OrcaSnapshotText([string]$Text) {
-    if ([string]::IsNullOrWhiteSpace($Text)) { return "" }
-    (($Text -replace "\s+", " ").Trim())
-}
-
-function Format-OrcaValueSegment([string]$RoleKey, [string]$Title, [string]$Value) {
-    $clean = Format-OrcaSnapshotText $Value
-    if ([string]::IsNullOrWhiteSpace($clean) -or $clean -eq $Title) { return "" }
-    if ($RoleKey -eq "heading" -and $clean -match "^\d+$") { return "" }
-    if ($RoleKey -in @("text", "edit", "document", "scroll bar", "progress bar")) {
-        return " $clean"
-    }
-    ", Value: $clean"
-}
-
-function Test-OrcaSuppressChildren([string]$RoleKey, [string]$Title, [string]$Value, [string]$Summary) {
-    $hasCompactLabel = -not [string]::IsNullOrWhiteSpace($Title) -or -not [string]::IsNullOrWhiteSpace((Format-OrcaSnapshotText $Value)) -or -not [string]::IsNullOrWhiteSpace((Format-OrcaSnapshotText $Summary))
-    $hasCompactLabel -and $RoleKey -in @(
-        "button",
-        "check box",
-        "combo box",
-        "heading",
-        "hyperlink",
-        "link",
-        "menu item",
-        "radio button",
-        "tab item"
-    )
-}
-
-function Get-OrcaTextSnippets($Element, [int]$Limit = 6, [int]$MaxDepth = 3) {
-    $values = New-Object System.Collections.Generic.List[string]
-    $seen = New-Object System.Collections.Generic.HashSet[string]
-
-    function Visit-OrcaText($Node, [int]$Depth) {
-        if ($values.Count -ge $Limit -or $Depth -gt $MaxDepth) { return }
-        $role = try { [string]$Node.Current.LocalizedControlType } catch { "" }
-        if ($role -match "text|link|label") {
-            foreach ($raw in @((Get-OrcaProperty $Node "Name"), (Get-OrcaValueText $Node))) {
-                $value = (($raw -replace "\s+", " ").Trim())
-                if (-not [string]::IsNullOrWhiteSpace($value) -and $seen.Add($value)) {
-                    if ($value.Length -gt 80) { $value = $value.Substring(0, 80) + "..." }
-                    $values.Add($value)
-                    if ($values.Count -ge $Limit) { return }
-                }
-            }
-        }
-        try {
-            $children = $Node.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
-            for ($i = 0; $i -lt $children.Count; $i++) {
-                Visit-OrcaText $children.Item($i) ($Depth + 1)
-                if ($values.Count -ge $Limit) { return }
-            }
-        } catch {}
-    }
-
-    Visit-OrcaText $Element 0
-    @($values.ToArray())
-}
-
-function Test-OrcaPlainTextSubtree($Element, [int]$MaxDepth = 4) {
-    $script:sawOrcaText = $false
-    $allowed = @("pane", "group", "custom", "unknown", "text", "link", "image")
-
-    function Visit-OrcaPlainText($Node, [int]$Depth) {
-        if ($Depth -gt $MaxDepth) { return $false }
-        $role = try { [string]$Node.Current.LocalizedControlType } catch { "" }
-        $roleKey = $role.ToLowerInvariant()
-        if ($allowed -notcontains $roleKey) { return $false }
-        if ($roleKey -match "text|link") { $script:sawOrcaText = $true }
-        if (@(Get-OrcaMeaningfulActions @(Get-OrcaActions $Node)).Count -gt 0) { return $false }
-        try {
-            $children = $Node.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
-            for ($i = 0; $i -lt $children.Count; $i++) {
-                if (-not (Visit-OrcaPlainText $children.Item($i) ($Depth + 1))) { return $false }
-            }
-        } catch {}
-        return $true
-    }
-
-    (Visit-OrcaPlainText $Element 0) -and $script:sawOrcaText
-}
-
-function New-OrcaElementRecord($Element, [int]$Index, $WindowFrame) {
-    $controlType = try { [string]$Element.Current.ControlType.ProgrammaticName } catch { "" }
-    $nativeWindowHandle = try { [int64]$Element.Current.NativeWindowHandle } catch { 0 }
-    $className = Get-OrcaProperty $Element "ClassName"
-    $patterns = @($Element.GetSupportedPatterns())
-    $value = Get-OrcaValueText $Element
-    if ([string]::IsNullOrEmpty($value) -and $patterns -contains [Windows.Automation.RangeValuePattern]::Pattern) {
-        $value = Get-OrcaRangeValueText $Element
-    }
-    if ([string]::IsNullOrEmpty($value) -and $nativeWindowHandle -ne 0 -and (Test-OrcaEditClass $className)) {
-        $value = Get-OrcaEditValueText ([IntPtr]$nativeWindowHandle)
-    }
-    [pscustomobject]@{
-        index = $Index
-        runtimeId = @(Get-OrcaRuntimeId $Element)
-        automationId = Get-OrcaProperty $Element "AutomationId"
-        name = Get-OrcaProperty $Element "Name"
-        controlType = $controlType
-        localizedControlType = Get-OrcaProperty $Element "LocalizedControlType"
-        className = $className
-        value = $value
-        isSelected = Test-OrcaElementSelected $Element
-        isDisabled = Test-OrcaElementDisabled $Element
-        nativeWindowHandle = $nativeWindowHandle
-        frame = Get-OrcaElementFrame $Element $WindowFrame
-        actions = @(Get-OrcaActions $Element $patterns)
-    }
-}
-
 function Test-OrcaElementDisabled($Element) {
     try { return -not [bool]$Element.Current.IsEnabled } catch { return $false }
 }
 
-function Test-OrcaElementSelected($Element) {
-    try {
-        $pattern = $Element.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)
-        return [bool]$pattern.Current.IsSelected
-    } catch {
-        return $false
+function Render-OrcaTree($RootElement, $WindowFrame, [bool]$CompactBrowserTabs = $false, [int]$MaxNodesLimit = 0, [int]$MaxDepthLimit = 0) {
+    $frameX = if ($null -ne $WindowFrame) { [double]$WindowFrame.x } else { 0.0 }
+    $frameY = if ($null -ne $WindowFrame) { [double]$WindowFrame.y } else { 0.0 }
+    $nodeLimit = if ($MaxNodesLimit -gt 0) { $MaxNodesLimit } else { $MaxNodes }
+    $depthLimit = if ($MaxDepthLimit -gt 0) { $MaxDepthLimit } else { $MaxDepth }
+    $captured = [OrcaDesktopWin32]::CaptureTree($RootElement, $frameX, $frameY, $nodeLimit, $depthLimit, $TextLimit, [bool]$CompactBrowserTabs)
+    [pscustomobject]@{
+        elements = @($captured.elements)
+        lines = @($captured.lines)
+        truncation = $captured.truncation
     }
-}
-
-function Render-OrcaTree($RootElement, $WindowFrame, [bool]$CompactBrowserTabs = $false) {
-    $records = New-Object System.Collections.Generic.List[object]
-    $lines = New-Object System.Collections.Generic.List[string]
-    $seen = New-Object System.Collections.Generic.HashSet[string]
-    $truncation = [pscustomobject]@{
-        truncated = $false
-        maxNodes = $MaxNodes
-        maxDepth = $MaxDepth
-        maxDepthReached = $false
-    }
-    # Tab compaction shrinks records mid-walk, so $records.Count would reuse retained indexes.
-    $nextIndex = [ref]0
-
-    function Visit-OrcaChildren($Children, [int]$Depth) {
-        for ($i = 0; $i -lt $Children.Count; $i++) {
-            if ($records.Count -ge $MaxNodes -or $Depth -gt $MaxDepth) {
-                $truncation.truncated = $true
-                if ($Depth -gt $MaxDepth) { $truncation.maxDepthReached = $true }
-                # Marks where the walk stopped, so the agent can read that parent's subtree by index.
-                $lines.Add(("`t" * $Depth) + "... $($Children.Count - $i) more not shown (snapshot limit)")
-                return
-            }
-            Visit-OrcaNode $Children.Item($i) $Depth
-        }
-    }
-
-    function Visit-OrcaNode($Node, [int]$Depth) {
-        $identity = try { (@($Node.GetRuntimeId()) -join ".") } catch { [Guid]::NewGuid().ToString() }
-        if (-not $seen.Add($identity)) { return }
-
-        $record = New-OrcaElementRecord $Node $nextIndex.Value $WindowFrame
-        $children = @()
-        try {
-            $children = @($Node.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition))
-        } catch {}
-        $meaningfulActions = @(Get-OrcaMeaningfulActions $record.actions)
-        $title = if ([string]::IsNullOrWhiteSpace($record.name)) { $record.automationId } else { $record.name }
-        $role = if ([string]::IsNullOrWhiteSpace($record.localizedControlType)) { $record.controlType } else { $record.localizedControlType }
-        $roleKey = $role.ToLowerInvariant()
-        $genericSummary = $null
-        if (($roleKey -in @("pane", "group", "custom", "unknown")) -and [string]::IsNullOrWhiteSpace($title) -and [string]::IsNullOrWhiteSpace($record.value)) {
-            $snippets = @(Get-OrcaTextSnippets $Node 8 4)
-            if ($snippets.Count -ge 2 -and (Test-OrcaPlainTextSubtree $Node)) {
-                $genericSummary = ($snippets -join " ")
-            }
-        }
-        if (($roleKey -in @("pane", "group", "custom", "unknown")) -and [string]::IsNullOrWhiteSpace($title) -and [string]::IsNullOrWhiteSpace($record.value) -and $meaningfulActions.Count -eq 0 -and $null -eq $genericSummary -and $children.Count -le 1) {
-            Visit-OrcaChildren $children $Depth
-            return
-        }
-
-        $records.Add($record)
-        $nextIndex.Value++
-
-        $traits = if ($record.isDisabled) { " (disabled)" } else { "" }
-        $line = "$($record.index) $role$traits $(Format-OrcaSnapshotText $title)".TrimEnd()
-        $line += Format-OrcaValueSegment $roleKey $title $record.value
-        if (-not [string]::IsNullOrWhiteSpace($genericSummary) -and $genericSummary -ne $title) {
-            $line += ", Text: " + (Format-OrcaSnapshotText $genericSummary)
-        } elseif ($roleKey -in @("row", "data item", "list item")) {
-            $rowSummary = @((Get-OrcaTextSnippets $Node 6 3)) -join " "
-            if (-not [string]::IsNullOrWhiteSpace($rowSummary) -and $rowSummary -ne $title) {
-                $line += ", Text: " + (Format-OrcaSnapshotText $rowSummary)
-            }
-        }
-        if ($meaningfulActions.Count -gt 0) {
-            $line += ", Secondary Actions: " + ($meaningfulActions -join ", ")
-        }
-        $lines.Add(("`t" * $Depth) + $line)
-
-        if (-not [string]::IsNullOrWhiteSpace($genericSummary) -or (Test-OrcaSuppressChildren $roleKey $title $record.value $genericSummary)) { return }
-        $childLineStart = $lines.Count
-        Visit-OrcaChildren $children ($Depth + 1)
-        if ($CompactBrowserTabs) {
-            Compress-OrcaRenderedBrowserTabs $records $lines $childLineStart ($Depth + 1)
-        }
-    }
-
-    Visit-OrcaNode $RootElement 0
-    [pscustomobject]@{ elements = @($records.ToArray()); lines = @($lines.ToArray()); truncation = $truncation }
-}
-
-function Compress-OrcaRenderedBrowserTabs($Records, $Lines, [int]$StartLine, [int]$Depth) {
-    $tabLineIndexes = New-Object System.Collections.Generic.List[int]
-    for ($lineIndex = $StartLine; $lineIndex -lt $Lines.Count; $lineIndex++) {
-        if (Test-OrcaDirectRenderedBrowserTabLine ([string]$Lines[$lineIndex]) $Depth) {
-            $tabLineIndexes.Add($lineIndex)
-        }
-    }
-    if ($tabLineIndexes.Count -lt 10) { return }
-
-    $recordsByIndex = @{}
-    foreach ($record in @($Records.ToArray())) {
-        $recordsByIndex[[int]$record.index] = $record
-    }
-    $activeLineIndexes = New-Object System.Collections.Generic.HashSet[int]
-    foreach ($lineIndex in $tabLineIndexes) {
-        if (Test-OrcaActiveRenderedBrowserTabLine ([string]$Lines[$lineIndex]) $Depth $recordsByIndex) {
-            [void]$activeLineIndexes.Add($lineIndex)
-        }
-    }
-    if ($activeLineIndexes.Count -eq 0) { return }
-
-    $omittedRecordIndexes = New-Object System.Collections.Generic.HashSet[int]
-    $omittedCount = 0
-    $insertionIndex = $tabLineIndexes[0]
-    for ($i = $tabLineIndexes.Count - 1; $i -ge 0; $i--) {
-        $lineIndex = $tabLineIndexes[$i]
-        if ($activeLineIndexes.Contains($lineIndex)) { continue }
-        $recordIndex = Get-OrcaRenderedElementIndex ([string]$Lines[$lineIndex]) $Depth
-        if ($null -ne $recordIndex) {
-            [void]$omittedRecordIndexes.Add([int]$recordIndex)
-        }
-        $Lines.RemoveAt($lineIndex)
-        $omittedCount++
-    }
-    if ($omittedCount -le 0) { return }
-    for ($recordIndex = $Records.Count - 1; $recordIndex -ge 0; $recordIndex--) {
-        if ($omittedRecordIndexes.Contains([int]$Records[$recordIndex].index)) {
-            $Records.RemoveAt($recordIndex)
-        }
-    }
-    $Lines.Insert($insertionIndex, (("`t" * $Depth) + "... $omittedCount inactive browser tabs omitted"))
-}
-
-function Test-OrcaDirectRenderedBrowserTabLine([string]$Line, [int]$Depth) {
-    $indent = "`t" * $Depth
-    if (-not $Line.StartsWith($indent)) { return $false }
-    $text = $Line.Substring($indent.Length)
-    if ($text.StartsWith("`t")) { return $false }
-    $text -match "^\d+ (page tab|tab item|tab)($|[ \(,])"
-}
-
-function Test-OrcaActiveRenderedBrowserTabLine([string]$Line, [int]$Depth, $RecordsByIndex) {
-    if ($Line.Contains("(selected")) { return $true }
-    $recordIndex = Get-OrcaRenderedElementIndex $Line $Depth
-    if ($null -eq $recordIndex -or -not $RecordsByIndex.ContainsKey([int]$recordIndex)) { return $false }
-    $record = $RecordsByIndex[[int]$recordIndex]
-    [bool]$record.isSelected -or (Format-OrcaSnapshotText $record.value) -eq "1"
-}
-
-function Get-OrcaRenderedElementIndex([string]$Line, [int]$Depth) {
-    $text = $Line.Substring(("`t" * $Depth).Length)
-    if ($text -match "^(\d+)") { return [int]$Matches[1] }
-    $null
 }
 
 function ConvertTo-OrcaImageBytes([System.Drawing.Image]$Image, [string]$Format) {
@@ -2369,7 +2638,7 @@ function Get-OrcaScreenshot($ScreenshotRequest, $WindowFrame, [IntPtr]$WindowHan
     }
 }
 
-function New-OrcaSnapshot([string]$Query, $ScreenshotRequest, $WindowId = $null, $WindowIndex = $null, [bool]$RestoreWindow = $false, $TreeRoot = $null, $AllowedMonitors = $null) {
+function New-OrcaSnapshot([string]$Query, $ScreenshotRequest, $WindowId = $null, $WindowIndex = $null, [bool]$RestoreWindow = $false, $TreeRoot = $null, $AllowedMonitors = $null, [int]$MaxNodesLimit = 0, [int]$MaxDepthLimit = 0) {
     $process = Find-OrcaProcess $Query
     $handle = Resolve-OrcaTargetWindow $process $WindowId $WindowIndex $AllowedMonitors
     # Root first: its hang probe must run before ShowWindow, which blocks on a hung window.
@@ -2384,7 +2653,7 @@ function New-OrcaSnapshot([string]$Query, $ScreenshotRequest, $WindowId = $null,
             throw "stale element: element $($TreeRoot.index) is gone; run get-app-state again and use a fresh element index"
         }
     }
-    $tree = Render-OrcaTree $walkRoot $windowFrame (Test-OrcaBrowserProcess $process)
+    $tree = Render-OrcaTree $walkRoot $windowFrame (Test-OrcaBrowserProcess $process) $MaxNodesLimit $MaxDepthLimit
     $windowTitle = [OrcaDesktopWin32]::GetWindowTitle($handle)
     $screen = Get-OrcaWindowScreenInfo $handle
     # 密码页的截图会直接暴露已保存的凭据；树仍可读，其中敏感字段的值已脱敏。
@@ -2686,18 +2955,12 @@ function Test-OrcaSameRuntimeId($Left, $Right) {
 
 function Find-OrcaElement($RootElement, $Record) {
     if ($null -eq $Record) { return $null }
-    if ($Record.index -eq 0) { return $RootElement }
-
+    if ([int]$Record.index -eq 0) { return $RootElement }
     try {
-        $descendants = $RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
-        for ($i = 0; $i -lt $descendants.Count; $i++) {
-            $candidate = $descendants.Item($i)
-            if (Test-OrcaSameRuntimeId @($candidate.GetRuntimeId()) @($Record.runtimeId)) {
-                return $candidate
-            }
-        }
-    } catch {}
-    $null
+        return [OrcaDesktopWin32]::FindOrcaElementByRuntimeId($RootElement, [int[]]@($Record.runtimeId))
+    } catch {
+        return $null
+    }
 }
 
 # Why: UI Automation's Invoke and Toggle focus a WinForms button first, which activates its background window;
@@ -3181,7 +3444,7 @@ function Send-OrcaBackgroundMouseMessage([IntPtr]$WindowHandle, [uint32]$Message
 }
 
 # 后台点击：向目标子窗口发送 WM_MOUSEMOVE/WM_*BUTTONDOWN/WM_*BUTTONUP，客户端坐标，绝不移动真实鼠标。
-function Send-OrcaBackgroundMouseClick([IntPtr]$WindowHandle, [int]$ScreenX, [int]$ScreenY, [string]$Button, [int]$Count, [string]$Modifiers) {
+function Send-OrcaBackgroundMouseClick([IntPtr]$WindowHandle, [int]$ScreenX, [int]$ScreenY, [string]$Button, [int]$Count, [string]$Modifiers, [int]$HoldMs = -1) {
     if (-not [string]::IsNullOrWhiteSpace($Modifiers)) {
         throw "background_unavailable: a click with modifiers needs the real keyboard, which would leave the background; nothing was sent. Ask the user before retrying with --restore-window."
     }
@@ -3196,12 +3459,13 @@ function Send-OrcaBackgroundMouseClick([IntPtr]$WindowHandle, [int]$ScreenX, [in
         "middle" { $down = 0x0207; $up = 0x0208; $double = 0x0209; $state = 0x0010 }
         default { throw "unsupported mouse button: $Button" }
     }
+    $hold = if ($HoldMs -ge 0) { $HoldMs } else { 25 }
     Send-OrcaBackgroundMouseMessage $WindowHandle 0x0200 $client[0] $client[1] 0
     for ($i = 0; $i -lt $Count; $i++) {
         # 第二次按下发送 WM_*BUTTONDBLCLK，应用才会按双击处理。
         $pressMessage = if ($i -eq 0) { $down } else { $double }
         Send-OrcaBackgroundMouseMessage $WindowHandle $pressMessage $client[0] $client[1] $state
-        Start-Sleep -Milliseconds 25
+        Start-Sleep -Milliseconds $hold
         Send-OrcaBackgroundMouseMessage $WindowHandle $up $client[0] $client[1] 0
         if ($i + 1 -lt $Count) { Start-Sleep -Milliseconds 35 }
     }
@@ -3210,30 +3474,39 @@ function Send-OrcaBackgroundMouseClick([IntPtr]$WindowHandle, [int]$ScreenX, [in
 }
 
 # 后台拖拽：按住消息 + 多次移动消息 + 松开消息，全部发往起点控件，坐标始终是它的客户端坐标。
-function Send-OrcaBackgroundDrag([IntPtr]$WindowHandle, [double]$FromX, [double]$FromY, [double]$ToX, [double]$ToY) {
+function Send-OrcaBackgroundDrag([IntPtr]$WindowHandle, [double]$FromX, [double]$FromY, [double]$ToX, [double]$ToY, [string]$Button = "left", [int]$Steps = 0, [double]$DurationMs = 0) {
     $start = [OrcaDesktopWin32]::ScreenToClientPoint($WindowHandle, [int][Math]::Round($FromX), [int][Math]::Round($FromY))
     if ($null -eq $start) {
         throw "background_unavailable: the drag source no longer exists; nothing was sent"
     }
+    $buttonName = if ([string]::IsNullOrWhiteSpace($Button)) { "left" } else { $Button.ToLowerInvariant() }
+    switch ($buttonName) {
+        "left" { $down = 0x0201; $up = 0x0202; $moveState = 0x0001 }
+        "right" { $down = 0x0204; $up = 0x0205; $moveState = 0x0002 }
+        "middle" { $down = 0x0207; $up = 0x0208; $moveState = 0x0010 }
+        default { throw "unsupported mouse button: $Button" }
+    }
+    $stepCount = if ($Steps -gt 0) { $Steps } else { 12 }
+    $delay = if ($DurationMs -gt 0) { [Math]::Max(0, [int][Math]::Round($DurationMs / $stepCount)) } else { 20 }
     Send-OrcaBackgroundMouseMessage $WindowHandle 0x0200 $start[0] $start[1] 0
     Start-Sleep -Milliseconds 50
-    Send-OrcaBackgroundMouseMessage $WindowHandle 0x0201 $start[0] $start[1] 0x0001
+    Send-OrcaBackgroundMouseMessage $WindowHandle $down $start[0] $start[1] $moveState
     try {
-        for ($step = 1; $step -le 12; $step++) {
-            $screenX = [int][Math]::Round($FromX + (($ToX - $FromX) * $step / 12))
-            $screenY = [int][Math]::Round($FromY + (($ToY - $FromY) * $step / 12))
+        for ($step = 1; $step -le $stepCount; $step++) {
+            $screenX = [int][Math]::Round($FromX + (($ToX - $FromX) * $step / $stepCount))
+            $screenY = [int][Math]::Round($FromY + (($ToY - $FromY) * $step / $stepCount))
             $client = [OrcaDesktopWin32]::ScreenToClientPoint($WindowHandle, $screenX, $screenY)
             if ($null -eq $client) {
                 throw "background_unavailable: the drag source disappeared mid-drag; re-snapshot before retrying"
             }
-            Send-OrcaBackgroundMouseMessage $WindowHandle 0x0200 $client[0] $client[1] 0x0001
-            Start-Sleep -Milliseconds 20
+            Send-OrcaBackgroundMouseMessage $WindowHandle 0x0200 $client[0] $client[1] $moveState
+            Start-Sleep -Milliseconds $delay
         }
     } finally {
         # 即使中途失败也补发松开消息，避免目标一直停在按下状态。
         $end = [OrcaDesktopWin32]::ScreenToClientPoint($WindowHandle, [int][Math]::Round($ToX), [int][Math]::Round($ToY))
         if ($null -eq $end) { $end = $start }
-        try { [void][OrcaDesktopWin32]::PostMouse($WindowHandle, 0x0202, $end[0], $end[1], 0) } catch {}
+        try { [void][OrcaDesktopWin32]::PostMouse($WindowHandle, $up, $end[0], $end[1], 0) } catch {}
     }
 }
 
@@ -3268,7 +3541,7 @@ function New-OrcaInputEvidence([IntPtr]$ForegroundBefore, $CursorBefore, $Cursor
     }
 }
 
-function Send-OrcaMouseClick([int]$ScreenX, [int]$ScreenY, [string]$Button, [int]$Count, [string]$Modifiers) {
+function Send-OrcaMouseClick([int]$ScreenX, [int]$ScreenY, [string]$Button, [int]$Count, [string]$Modifiers, [int]$HoldMs = -1) {
     [void][OrcaDesktopWin32]::SetCursorPos($ScreenX, $ScreenY)
     $buttonName = if ([string]::IsNullOrWhiteSpace($Button)) { "left" } else { $Button.ToLowerInvariant() }
     switch ($buttonName) {
@@ -3280,11 +3553,13 @@ function Send-OrcaMouseClick([int]$ScreenX, [int]$ScreenY, [string]$Button, [int
 
     $modifierKeys = @(Get-OrcaClickModifierVirtualKeys $Modifiers)
     $clickCount = Get-OrcaPositiveInteger $Count "click_count"
+    $hold = if ($HoldMs -ge 0) { $HoldMs } else { 35 }
     if ($modifierKeys.Count -eq 0) {
         for ($i = 0; $i -lt $clickCount; $i++) {
             [OrcaDesktopWin32]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
-            Start-Sleep -Milliseconds 35
+            Start-Sleep -Milliseconds $hold
             [OrcaDesktopWin32]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
+            if ($i + 1 -lt $clickCount) { Start-Sleep -Milliseconds 35 }
         }
         return
     }
@@ -3292,31 +3567,53 @@ function Send-OrcaMouseClick([int]$ScreenX, [int]$ScreenY, [string]$Button, [int
         [OrcaDesktopWin32]::SendModifiedClick(
             [byte[]]$modifierKeys,
             [uint32]$down,
-            [uint32]$up
+            [uint32]$up,
+            $hold
         )
         if ($i + 1 -lt $clickCount) { Start-Sleep -Milliseconds 35 }
     }
 }
 
-function Send-OrcaDrag($From, $To) {
+function Send-OrcaDrag($From, $To, [string]$Button = "left", [int]$Steps = 0, [double]$DurationMs = 0, [string]$Modifiers = "") {
     $startX = [int]$From.x
     $startY = [int]$From.y
     $endX = [int]$To.x
     $endY = [int]$To.y
+    $buttonName = if ([string]::IsNullOrWhiteSpace($Button)) { "left" } else { $Button.ToLowerInvariant() }
+    switch ($buttonName) {
+        "left" { $down = $MouseEvents.LeftDown; $up = $MouseEvents.LeftUp }
+        "right" { $down = $MouseEvents.RightDown; $up = $MouseEvents.RightUp }
+        "middle" { $down = $MouseEvents.MiddleDown; $up = $MouseEvents.MiddleUp }
+        default { throw "unsupported mouse button: $Button" }
+    }
+    $modifierKeys = @(Get-OrcaClickModifierVirtualKeys $Modifiers)
+    $stepCount = if ($Steps -gt 0) { $Steps } else { 12 }
+    $delay = if ($DurationMs -gt 0) { [Math]::Max(0, [int][Math]::Round($DurationMs / $stepCount)) } else { 20 }
     [void][OrcaDesktopWin32]::SetCursorPos($startX, $startY)
     # 让目标先处理 hover，再按下；否则部分列表/画布会忽略紧接着的拖拽。
     Start-Sleep -Milliseconds 50
-    [OrcaDesktopWin32]::mouse_event($MouseEvents.LeftDown, 0, 0, 0, [UIntPtr]::Zero)
+    $heldModifiers = @()
     try {
-        for ($step = 1; $step -le 12; $step++) {
-            $x = [int][Math]::Round($startX + (($endX - $startX) * $step / 12))
-            $y = [int][Math]::Round($startY + (($endY - $startY) * $step / 12))
-            [void][OrcaDesktopWin32]::SetCursorPos($x, $y)
-            Start-Sleep -Milliseconds 20
+        foreach ($vk in $modifierKeys) {
+            if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$vk, $true)) { throw "SendInput did not hold the drag modifier" }
+            $heldModifiers += [int]$vk
+        }
+        [OrcaDesktopWin32]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+        try {
+            for ($step = 1; $step -le $stepCount; $step++) {
+                $x = [int][Math]::Round($startX + (($endX - $startX) * $step / $stepCount))
+                $y = [int][Math]::Round($startY + (($endY - $startY) * $step / $stepCount))
+                [void][OrcaDesktopWin32]::SetCursorPos($x, $y)
+                Start-Sleep -Milliseconds $delay
+            }
+        } finally {
+            # 任何中断都必须抬起按键，避免把用户的鼠标留在按下状态。
+            [OrcaDesktopWin32]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
         }
     } finally {
-        # 任何中断都必须抬起左键，避免把用户的鼠标留在按下状态。
-        [OrcaDesktopWin32]::mouse_event($MouseEvents.LeftUp, 0, 0, 0, [UIntPtr]::Zero)
+        for ($i = $heldModifiers.Count - 1; $i -ge 0; $i--) {
+            [void][OrcaDesktopWin32]::SendVirtualKey([int]$heldModifiers[$i], $false)
+        }
     }
 }
 
@@ -3431,7 +3728,18 @@ function Assert-OrcaStillFocused([IntPtr]$WindowHandle) {
 
 function Send-OrcaKey([IntPtr]$WindowHandle, [string]$Key) {
     Assert-OrcaStillFocused $WindowHandle
-    [System.Windows.Forms.SendKeys]::SendWait((ConvertTo-OrcaSendKeysKey $Key))
+    $spec = Get-OrcaKeySpec $Key
+    $shiftHeld = $false
+    if ($spec.shifted) {
+        if (-not [OrcaDesktopWin32]::SendVirtualKey(0x10, $true)) { throw "SendInput did not hold Shift" }
+        $shiftHeld = $true
+    }
+    try {
+        if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$spec.vk, $true)) { throw "SendInput did not press the key" }
+        if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$spec.vk, $false)) { throw "SendInput did not release the key" }
+    } finally {
+        if ($shiftHeld) { [void][OrcaDesktopWin32]::SendVirtualKey(0x10, $false) }
+    }
 }
 
 function Get-OrcaModifierVirtualKey([string]$Modifier) {
@@ -3454,72 +3762,30 @@ function Get-OrcaClickModifierVirtualKeys([string]$Modifiers) {
     @($parts | ForEach-Object { Get-OrcaModifierVirtualKey $_ })
 }
 
-function ConvertTo-OrcaSendKeysHotkey([string]$KeySpec) {
-    $parts = @($KeySpec.Split("+") | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    if ($parts.Count -eq 0) { throw "Unsupported key: $KeySpec" }
-    $key = $parts[$parts.Count - 1]
-    $prefix = ""
-    if ($parts.Count -gt 1) {
-        # SendKeys adds Shift for an uppercase letter, turning Ctrl+A into Ctrl+Shift+A.
-        if ($key.Length -eq 1) { $key = $key.ToLowerInvariant() }
-        foreach ($modifier in $parts[0..($parts.Count - 2)]) {
-            $prefix += ConvertTo-OrcaSendKeysModifier $modifier
-        }
-    }
-    $prefix + (ConvertTo-OrcaSendKeysKey $key)
-}
-
 function Send-OrcaHotkey([IntPtr]$WindowHandle, [string]$KeySpec) {
-    $keys = ConvertTo-OrcaSendKeysHotkey $KeySpec
     Assert-OrcaStillFocused $WindowHandle
-    [System.Windows.Forms.SendKeys]::SendWait($keys)
-}
-
-function ConvertTo-OrcaSendKeysText([string]$Text) {
-    $builder = New-Object System.Text.StringBuilder
-    foreach ($character in $Text.ToCharArray()) {
-        $value = [string]$character
-        if ($value -eq "`r") { continue }
-        if ($value -eq "`n") { [void]$builder.Append("{ENTER}"); continue }
-        if ("+^%~(){}[]".Contains($value)) {
-            [void]$builder.Append("{").Append($value).Append("}")
-        } else {
-            [void]$builder.Append($value)
+    $parts = @($KeySpec.Split("+") | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($parts.Count -lt 2) { throw "Unsupported hotkey: $KeySpec" }
+    $key = [string]$parts[$parts.Count - 1]
+    if ($key.Length -eq 1) { $key = $key.ToLowerInvariant() }
+    $spec = Get-OrcaKeySpec $key
+    $modifierKeys = @($parts[0..($parts.Count - 2)] | ForEach-Object { Get-OrcaModifierVirtualKey $_ })
+    $held = @()
+    try {
+        foreach ($vk in $modifierKeys) {
+            if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$vk, $true)) { throw "SendInput did not hold the hotkey modifier" }
+            $held += [int]$vk
         }
-    }
-    $builder.ToString()
-}
-
-function ConvertTo-OrcaSendKeysKey([string]$Key) {
-    switch ($Key.ToLowerInvariant()) {
-        { $_ -in @("return", "enter") } { return "{ENTER}" }
-        "tab" { return "{TAB}" }
-        { $_ -in @("escape", "esc") } { return "{ESC}" }
-        "backspace" { return "{BACKSPACE}" }
-        "delete" { return "{DELETE}" }
-        "space" { return " " }
-        "left" { return "{LEFT}" }
-        "up" { return "{UP}" }
-        "right" { return "{RIGHT}" }
-        "down" { return "{DOWN}" }
-        "home" { return "{HOME}" }
-        "end" { return "{END}" }
-        { $_ -in @("pageup", "page_up") } { return "{PGUP}" }
-        { $_ -in @("pagedown", "page_down") } { return "{PGDN}" }
-        "insert" { return "{INSERT}" }
-        default {
-            if ($Key.Length -eq 1) { return (ConvertTo-OrcaSendKeysText $Key) }
-            throw "Unsupported key: $Key"
+        if ($spec.shifted -and ($held -notcontains 0x10)) {
+            if (-not [OrcaDesktopWin32]::SendVirtualKey(0x10, $true)) { throw "SendInput did not hold Shift" }
+            $held += 0x10
         }
-    }
-}
-
-function ConvertTo-OrcaSendKeysModifier([string]$Modifier) {
-    switch ($Modifier.ToLowerInvariant()) {
-        { $_ -in @("ctrl", "control", "cmdorctrl", "commandorcontrol") } { return "^" }
-        "shift" { return "+" }
-        { $_ -in @("alt", "option") } { return "%" }
-        default { throw "Unsupported modifier: $Modifier" }
+        if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$spec.vk, $true)) { throw "SendInput did not press the hotkey" }
+        if (-not [OrcaDesktopWin32]::SendVirtualKey([int]$spec.vk, $false)) { throw "SendInput did not release the hotkey" }
+    } finally {
+        for ($i = $held.Count - 1; $i -ge 0; $i--) {
+            [void][OrcaDesktopWin32]::SendVirtualKey([int]$held[$i], $false)
+        }
     }
 }
 
@@ -3618,8 +3884,46 @@ function Send-OrcaPasteText([IntPtr]$WindowHandle, [string]$Text) {
     }
 }
 
+function Invoke-OrcaSelectText($Element, [int]$Index, [string]$Text, [string]$SelectionType) {
+    $pattern = $null
+    if (-not $Element.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+        throw "element $Index does not support text selection (no TextPattern)"
+    }
+    $range = $pattern.DocumentRange.FindText($Text, $false, $false)
+    if ($null -eq $range) {
+        throw "text_not_found: the text was not found in element $Index; read a fresh snapshot and match the field text exactly"
+    }
+    $mode = if ([string]::IsNullOrWhiteSpace($SelectionType)) { "text" } else { $SelectionType.ToLowerInvariant() }
+    switch ($mode) {
+        "text" { }
+        "cursor_before" { [void]$range.MoveEndpointByRange([Windows.Automation.Text.TextPatternRangeEndpoint]::End, $range, [Windows.Automation.Text.TextPatternRangeEndpoint]::Start) }
+        "cursor_after" { [void]$range.MoveEndpointByRange([Windows.Automation.Text.TextPatternRangeEndpoint]::Start, $range, [Windows.Automation.Text.TextPatternRangeEndpoint]::End) }
+        default { throw "unsupported selection_type: $SelectionType" }
+    }
+    $range.Select()
+    $selection = @($pattern.GetSelection())
+    if ($selection.Count -eq 0) { throw "selection_failed: element $Index reported no selection after selecting" }
+    $actual = [string]$selection[0].GetText(-1)
+    if ($mode -eq "text") {
+        if ($actual -cne $Text) { throw "selection_mismatch: element $Index selected '$actual' instead of '$Text'" }
+    } elseif ($actual.Length -ne 0) {
+        throw "selection_mismatch: element $Index did not collapse the caret as requested"
+    }
+    [pscustomobject]@{ state = "verified"; property = "selection"; reason = $null }
+}
+
+function Assert-OrcaWindowReference($WindowFrame, $ReferenceWidth, $ReferenceHeight) {
+    if ($null -eq $ReferenceWidth -or $null -eq $ReferenceHeight) { return }
+    $width = if ($null -ne $WindowFrame) { [double]$WindowFrame.width } else { 0 }
+    $height = if ($null -ne $WindowFrame) { [double]$WindowFrame.height } else { 0 }
+    if ([Math]::Abs($width - [double]$ReferenceWidth) -gt 1 -or [Math]::Abs($height - [double]$ReferenceHeight) -gt 1) {
+        throw "window_changed: the target window was resized after the snapshot; take a new computer_snapshot before sending input"
+    }
+}
+
 function Invoke-OrcaOperation($Operation) {
-    $screenshotRequest = if ([bool]$Operation.noScreenshot) { $null } else { Get-OrcaScreenshotRequest $Operation }
+    $observe = if ($null -eq $Operation.observe -or [string]::IsNullOrWhiteSpace([string]$Operation.observe)) { "" } else { [string]$Operation.observe }
+    $screenshotRequest = if ([bool]$Operation.noScreenshot -or $observe -in @("none", "tree")) { $null } else { Get-OrcaScreenshotRequest $Operation }
     if ($Operation.tool -eq "handshake") {
         return [pscustomobject]@{ ok = $true; capabilities = Get-OrcaHandshake }
     }
@@ -3634,7 +3938,7 @@ function Invoke-OrcaOperation($Operation) {
         return Invoke-OrcaLaunchApp $Operation
     }
     if ($Operation.tool -eq "get_app_state") {
-        return [pscustomobject]@{ ok = $true; snapshot = New-OrcaSnapshot $Operation.app $screenshotRequest $Operation.windowId $Operation.windowIndex ([bool]$Operation.restoreWindow) $Operation.root $Operation.allowedMonitors }
+        return [pscustomobject]@{ ok = $true; snapshot = New-OrcaSnapshot $Operation.app $screenshotRequest $Operation.windowId $Operation.windowIndex ([bool]$Operation.restoreWindow) $Operation.root $Operation.allowedMonitors ([int]$Operation.max_nodes) ([int]$Operation.max_depth) }
     }
 
     $process = Find-OrcaProcess $Operation.app
@@ -3648,6 +3952,7 @@ function Invoke-OrcaOperation($Operation) {
     }
     $restoreWindow = [bool]$Operation.restoreWindow
     $windowFrame = if ($null -ne $Operation.windowBounds) { $Operation.windowBounds } else { Get-OrcaWindowFrame $handle $root }
+    Assert-OrcaWindowReference $windowFrame $Operation.referenceWindowWidth $Operation.referenceWindowHeight
     $element = Find-OrcaElement $root $Operation.element
     $fromElement = Find-OrcaElement $root $Operation.fromElement
     $toElement = Find-OrcaElement $root $Operation.toElement
@@ -3676,6 +3981,7 @@ function Invoke-OrcaOperation($Operation) {
             $clickCount = Get-OrcaPositiveInteger $Operation.click_count "click_count"
             $button = if ([string]::IsNullOrWhiteSpace([string]$Operation.mouse_button)) { "left" } else { ([string]$Operation.mouse_button).ToLowerInvariant() }
             if ($button -notin @("left", "right", "middle")) { throw "unsupported mouse button: $($Operation.mouse_button)" }
+            $holdMs = if ($null -eq $Operation.hold_ms) { -1 } else { [int]$Operation.hold_ms }
             [void](Get-OrcaClickModifierVirtualKeys $Operation.modifiers)
             if ($null -ne $element -and (Test-OrcaElementDisabled $element)) {
                 throw "element_not_enabled: element $($Operation.element.index) is disabled, so no input was sent; do what enables it first, then run get-app-state and retry once its line no longer lists disabled"
@@ -3705,7 +4011,7 @@ function Invoke-OrcaOperation($Operation) {
                 # 默认后台路径：只向目标窗口发鼠标消息，不激活窗口、不移动真实鼠标。
                 $target = Get-OrcaBackgroundTargetWindow $element $handle ([int]$process.Id) $point.x $point.y
                 $cursorBeforeMessage = Get-OrcaCursorPosition
-                Send-OrcaBackgroundMouseClick $target ([int][Math]::Round($point.x)) ([int][Math]::Round($point.y)) $button $clickCount $Operation.modifiers
+                Send-OrcaBackgroundMouseClick $target ([int][Math]::Round($point.x)) ([int][Math]::Round($point.y)) $button $clickCount $Operation.modifiers $holdMs
                 $cursorAfterMessage = Get-OrcaCursorPosition
                 $action = [pscustomobject]@{
                     path = "synthetic"
@@ -3720,14 +4026,61 @@ function Invoke-OrcaOperation($Operation) {
                 break
             }
             $windowFrame = Restore-OrcaPointerWindow $process $handle $root
+            Assert-OrcaWindowReference $windowFrame $Operation.referenceWindowWidth $Operation.referenceWindowHeight
             $point = Get-OrcaPointerPoint $element $Operation.element $Operation.x $Operation.y "x" "y" $windowFrame
             $cursor = Get-OrcaCursorPosition
             try {
-                Send-OrcaMouseClick $point.x $point.y $button $clickCount $Operation.modifiers
+                Send-OrcaMouseClick $point.x $point.y $button $clickCount $Operation.modifiers $holdMs
             } finally {
                 Restore-OrcaCursorPosition $cursor
             }
             $action = [pscustomobject]@{ path = "synthetic"; actionName = $null; fallbackReason = "actionUnsupported" }
+            $forcedDelivery = "foreground"
+        }
+        "mouse_move" {
+            Assert-OrcaElementFound $element $Operation.element
+            $point = $null
+            if ($validatePointsBeforeRaise) {
+                $point = Get-OrcaPointerPoint $element $Operation.element $Operation.x $Operation.y "x" "y" $windowFrame
+            }
+            if (-not $restoreWindow) {
+                if ($null -eq $point) {
+                    throw "background_unavailable: the target window is minimized, so no hover point can be resolved; nothing was sent. Ask the user before retrying with --restore-window."
+                }
+                $target = Get-OrcaBackgroundTargetWindow $element $handle ([int]$process.Id) $point.x $point.y
+                $client = [OrcaDesktopWin32]::ScreenToClientPoint($target, [int][Math]::Round($point.x), [int][Math]::Round($point.y))
+                if ($null -eq $client) {
+                    throw "background_unavailable: the target window no longer exists; nothing was sent"
+                }
+                $cursorBeforeMessage = Get-OrcaCursorPosition
+                if (-not [OrcaDesktopWin32]::PostMouse($target, 0x0200, $client[0], $client[1], 0)) {
+                    throw "background_unavailable: the target window rejected a background hover message; nothing was sent"
+                }
+                $cursorAfterMessage = Get-OrcaCursorPosition
+                $action = [pscustomobject]@{
+                    path = "synthetic"
+                    actionName = "mouseMove"
+                    fallbackReason = $null
+                    verification = [pscustomobject]@{ state = "unverified"; reason = "background_message" }
+                }
+                $action | Add-Member -NotePropertyName backgroundEvidence -NotePropertyValue (
+                    New-OrcaInputEvidence $foregroundBefore $cursorBeforeMessage $cursorAfterMessage
+                )
+                $forcedDelivery = "background"
+                break
+            }
+            $windowFrame = Restore-OrcaPointerWindow $process $handle $root
+            Assert-OrcaWindowReference $windowFrame $Operation.referenceWindowWidth $Operation.referenceWindowHeight
+            $point = Get-OrcaPointerPoint $element $Operation.element $Operation.x $Operation.y "x" "y" $windowFrame
+            [void][OrcaDesktopWin32]::SetCursorPos([int][Math]::Round($point.x), [int][Math]::Round($point.y))
+            Start-Sleep -Milliseconds 60
+            # 悬停需要保留指针位置：马上还原会触发 leave，菜单和 tooltip 会消失。
+            $action = [pscustomobject]@{
+                path = "synthetic"
+                actionName = "mouseMove"
+                fallbackReason = $null
+                verification = [pscustomobject]@{ state = "unverified"; reason = "synthetic_input" }
+            }
             $forcedDelivery = "foreground"
         }
         "perform_secondary_action" {
@@ -3738,26 +4091,35 @@ function Invoke-OrcaOperation($Operation) {
             $action = [pscustomobject]@{ path = "accessibility"; actionName = $Operation.action; fallbackReason = $null }
         }
         "scroll" {
-            $pages = Get-OrcaPositiveNumber $Operation.pages "pages"
-            $delta = 120 * [int][Math]::Ceiling($pages)
-            $mouseEvent = $MouseEvents.Wheel
-            if ($Operation.direction -eq "down") {
-                $delta = -1 * $delta
-            } elseif ($Operation.direction -eq "left") {
-                $mouseEvent = $MouseEvents.HorizontalWheel
-                $delta = -1 * $delta
-            } elseif ($Operation.direction -eq "right") {
-                $mouseEvent = $MouseEvents.HorizontalWheel
-            } elseif ($Operation.direction -ne "up") {
-                throw "unsupported scroll direction: $($Operation.direction)"
+            $deltaX = if ($null -ne $Operation.delta_lines_x) { [int]$Operation.delta_lines_x } else { 0 }
+            $deltaY = if ($null -ne $Operation.delta_lines_y) { [int]$Operation.delta_lines_y } else { 0 }
+            $precise = ($deltaX -ne 0 -or $deltaY -ne 0)
+            $direction = if ($null -ne $Operation.direction) { [string]$Operation.direction } else { "" }
+            $pages = 0.0
+            $vertical = 0
+            $horizontal = 0
+            if ($precise) {
+                # 一个滚轮刻度是 120；正数向上/向左，与 Windows 的 WHEEL_DELTA / HorizontalWheel 方向一致。
+                $vertical = 120 * $deltaY
+                $horizontal = 120 * $deltaX
+            } else {
+                $pages = Get-OrcaPositiveNumber $Operation.pages "pages"
+                $scale = [int][Math]::Ceiling($pages)
+                if ($direction -eq "down") { $vertical = -120 * $scale }
+                elseif ($direction -eq "up") { $vertical = 120 * $scale }
+                elseif ($direction -eq "left") { $horizontal = -120 * $scale }
+                elseif ($direction -eq "right") { $horizontal = 120 * $scale }
+                else { throw "unsupported scroll direction: $($Operation.direction)" }
             }
             Assert-OrcaElementFound $element $Operation.element
             $scrollTarget = $element
             if ($null -eq $Operation.element) {
-                $at = Get-OrcaPointerPoint $null $null $Operation.x $Operation.y "x" "y" $windowFrame
-                $scrollTarget = Find-OrcaScrollContainerAt $root $at.x $at.y ($Operation.direction -in @("up", "down"))
+                $at = if ($validatePointsBeforeRaise) { Get-OrcaPointerPoint $null $null $Operation.x $Operation.y "x" "y" $windowFrame } else { $null }
+                if ($null -ne $at) {
+                    $scrollTarget = Find-OrcaScrollContainerAt $root $at.x $at.y ($vertical -ne 0)
+                }
             }
-            if (Invoke-OrcaScrollPattern $scrollTarget $root $process $Operation.direction $pages) {
+            if (-not $precise -and $null -ne $scrollTarget -and (Invoke-OrcaScrollPattern $scrollTarget $root $process $direction $pages)) {
                 $action = [pscustomobject]@{ path = "accessibility"; actionName = "scroll"; fallbackReason = $null }
                 break
             }
@@ -3771,11 +4133,14 @@ function Invoke-OrcaOperation($Operation) {
                     throw "background_unavailable: the target window is minimized, so no scroll point can be resolved; nothing was sent. Ask the user before retrying with --restore-window."
                 }
                 $target = Get-OrcaBackgroundTargetWindow $element $handle ([int]$process.Id) $point.x $point.y
-                $horizontal = $Operation.direction -in @("left", "right")
-                $wheelDelta = if ($Operation.direction -in @("up", "right")) { 120 } else { -120 }
                 $cursorBeforeMessage = Get-OrcaCursorPosition
-                for ($i = 0; $i -lt [int][Math]::Ceiling($pages); $i++) {
-                    Send-OrcaBackgroundWheel $target ([int][Math]::Round($point.x)) ([int][Math]::Round($point.y)) $horizontal $wheelDelta
+                $sx = [int][Math]::Round($point.x)
+                $sy = [int][Math]::Round($point.y)
+                for ($i = 0; $i -lt ([Math]::Abs($horizontal) / 120); $i++) {
+                    Send-OrcaBackgroundWheel $target $sx $sy $true ([int][Math]::Sign($horizontal) * 120)
+                }
+                for ($i = 0; $i -lt ([Math]::Abs($vertical) / 120); $i++) {
+                    Send-OrcaBackgroundWheel $target $sx $sy $false ([int][Math]::Sign($vertical) * 120)
                 }
                 $cursorAfterMessage = Get-OrcaCursorPosition
                 $fallbackReason = if ($null -ne $Operation.element) { "actionUnsupported" } else { $null }
@@ -3793,11 +4158,17 @@ function Invoke-OrcaOperation($Operation) {
             }
             # Why: the wheel scrolls whatever is under the pointer, so the window must be on top.
             $windowFrame = Restore-OrcaPointerWindow $process $handle $root
+            Assert-OrcaWindowReference $windowFrame $Operation.referenceWindowWidth $Operation.referenceWindowHeight
             $point = Get-OrcaPointerPoint $element $Operation.element $Operation.x $Operation.y "x" "y" $windowFrame
             $cursor = Get-OrcaCursorPosition
             try {
-                [void][OrcaDesktopWin32]::SetCursorPos([int]$point.x, [int]$point.y)
-                [OrcaDesktopWin32]::mouse_event($mouseEvent, 0, 0, $delta, [UIntPtr]::Zero)
+                [void][OrcaDesktopWin32]::SetCursorPos([int][Math]::Round($point.x), [int][Math]::Round($point.y))
+                for ($i = 0; $i -lt ([Math]::Abs($horizontal) / 120); $i++) {
+                    [OrcaDesktopWin32]::mouse_event($MouseEvents.HorizontalWheel, 0, 0, ([int][Math]::Sign($horizontal) * 120), [UIntPtr]::Zero)
+                }
+                for ($i = 0; $i -lt ([Math]::Abs($vertical) / 120); $i++) {
+                    [OrcaDesktopWin32]::mouse_event($MouseEvents.Wheel, 0, 0, ([int][Math]::Sign($vertical) * 120), [UIntPtr]::Zero)
+                }
             } finally {
                 Restore-OrcaCursorPosition $cursor
             }
@@ -3809,18 +4180,27 @@ function Invoke-OrcaOperation($Operation) {
             Assert-OrcaElementFound $toElement $Operation.toElement
             $from = $null
             $to = $null
+            $dragButton = if ([string]::IsNullOrWhiteSpace([string]$Operation.mouse_button)) { "left" } else { ([string]$Operation.mouse_button).ToLowerInvariant() }
+            if ($dragButton -notin @("left", "right", "middle")) { throw "unsupported mouse button: $($Operation.mouse_button)" }
+            $dragSteps = if ($null -eq $Operation.drag_steps) { 0 } else { [int]$Operation.drag_steps }
+            $dragDuration = if ($null -eq $Operation.drag_duration_ms) { 0.0 } else { [double]$Operation.drag_duration_ms }
+            $dragModifiers = if ($null -eq $Operation.modifiers) { "" } else { [string]$Operation.modifiers }
+            [void](Get-OrcaClickModifierVirtualKeys $dragModifiers)
             if ($validatePointsBeforeRaise) {
                 $from = Get-OrcaPointerPoint $fromElement $Operation.fromElement $Operation.from_x $Operation.from_y "from_x" "from_y" $windowFrame
                 $to = Get-OrcaPointerPoint $toElement $Operation.toElement $Operation.to_x $Operation.to_y "to_x" "to_y" $windowFrame
             }
             if (-not $restoreWindow) {
+                if (-not [string]::IsNullOrWhiteSpace($dragModifiers)) {
+                    throw "background_unavailable: a drag with modifiers needs the real keyboard, which would leave the background; nothing was sent. Ask the user before retrying with --restore-window."
+                }
                 if ($null -eq $from -or $null -eq $to) {
                     throw "background_unavailable: the target window is minimized, so the drag points cannot be resolved; nothing was sent. Ask the user before retrying with --restore-window."
                 }
                 # 默认后台路径：按住/移动/松开消息都发给起点控件，不激活窗口、不移动真实鼠标。
                 $target = Get-OrcaBackgroundTargetWindow $fromElement $handle ([int]$process.Id) $from.x $from.y
                 $cursorBeforeMessage = Get-OrcaCursorPosition
-                Send-OrcaBackgroundDrag $target $from.x $from.y $to.x $to.y
+                Send-OrcaBackgroundDrag $target $from.x $from.y $to.x $to.y $dragButton $dragSteps $dragDuration
                 $cursorAfterMessage = Get-OrcaCursorPosition
                 $action = [pscustomobject]@{
                     path = "synthetic"
@@ -3835,11 +4215,12 @@ function Invoke-OrcaOperation($Operation) {
                 break
             }
             $windowFrame = Restore-OrcaPointerWindow $process $handle $root
+            Assert-OrcaWindowReference $windowFrame $Operation.referenceWindowWidth $Operation.referenceWindowHeight
             $from = Get-OrcaPointerPoint $fromElement $Operation.fromElement $Operation.from_x $Operation.from_y "from_x" "from_y" $windowFrame
             $to = Get-OrcaPointerPoint $toElement $Operation.toElement $Operation.to_x $Operation.to_y "to_x" "to_y" $windowFrame
             $cursor = Get-OrcaCursorPosition
             try {
-                Send-OrcaDrag $from $to
+                Send-OrcaDrag $from $to $dragButton $dragSteps $dragDuration $dragModifiers
             } finally {
                 Restore-OrcaCursorPosition $cursor
             }
@@ -3859,6 +4240,11 @@ function Invoke-OrcaOperation($Operation) {
                 Send-OrcaText $handle $text
                 $action = [pscustomobject]@{ path = "synthetic"; actionName = "typeText"; fallbackReason = $null; verification = [pscustomobject]@{ state = "unverified"; reason = "synthetic_input" } }
             }
+        }
+        "select_text" {
+            if ($null -eq $element) { throw "unknown element_index" }
+            $verification = Invoke-OrcaSelectText $element ([int]$Operation.element.index) ([string]$Operation.text) ([string]$Operation.select_type)
+            $action = [pscustomobject]@{ path = "accessibility"; actionName = "selectText"; fallbackReason = $null; verification = $verification }
         }
         "press_key" {
             $key = Get-OrcaRequiredString $Operation.key "key"
@@ -3913,25 +4299,33 @@ function Invoke-OrcaOperation($Operation) {
     # Why: an app can activate itself and hand the foreground back during the observe, so sample before it too.
     $patternTookForeground = $action.path -eq "accessibility" -and (Test-OrcaTargetTookForeground $foregroundBefore $process)
 
-    try {
-        try {
-            # Why: the observe reads the process and window the input went to, even if the action retitled it.
-            $snapshot = New-OrcaSnapshot "pid:$($process.Id)" $screenshotRequest ([int64]$handle) $null
-        } catch {
-            if ($_.Exception.Message -like "window_not_responding:*") { throw }
-            # Why: only a target window the action closed may hand the observe to the app's main window.
-            if ([OrcaDesktopWin32]::IsTargetWindow($handle, [int]$process.Id)) { throw }
-            if ($null -eq $action.verification) {
-                $action | Add-Member -NotePropertyName verification -NotePropertyValue ([pscustomobject]@{ state = "unverified"; reason = "window_changed" })
-            }
-            $snapshot = New-OrcaSnapshot "pid:$($process.Id)" $screenshotRequest $null $null
-        }
-    } catch {
-        # Why: the input was already sent, so the pre-action "nothing was sent" wording would invite a duplicate retry.
-        if ($_.Exception.Message -like "window_not_responding:*") {
+    $snapshot = $null
+    if ($observe -eq "none") {
+        # 不读界面时只做一次轻量存活检查，避免动作后卡死的窗口被当作成功。
+        if ([OrcaDesktopWin32]::IsWindow($handle) -and [OrcaDesktopWin32]::IsWindowHung($handle, $WindowResponseTimeoutMilliseconds)) {
             throw "window_not_responding: $(Get-OrcaAppName $process) stopped responding after the action was sent; the action may already have been delivered"
         }
-        throw
+    } else {
+        try {
+            try {
+                # Why: the observe reads the process and window the input went to, even if the action retitled it.
+                $snapshot = New-OrcaSnapshot "pid:$($process.Id)" $screenshotRequest ([int64]$handle) $null
+            } catch {
+                if ($_.Exception.Message -like "window_not_responding:*") { throw }
+                # Why: only a target window the action closed may hand the observe to the app's main window.
+                if ([OrcaDesktopWin32]::IsTargetWindow($handle, [int]$process.Id)) { throw }
+                if ($null -eq $action.verification) {
+                    $action | Add-Member -NotePropertyName verification -NotePropertyValue ([pscustomobject]@{ state = "unverified"; reason = "window_changed" })
+                }
+                $snapshot = New-OrcaSnapshot "pid:$($process.Id)" $screenshotRequest $null $null
+            }
+        } catch {
+            # Why: the input was already sent, so the pre-action "nothing was sent" wording would invite a duplicate retry.
+            if ($_.Exception.Message -like "window_not_responding:*") {
+                throw "window_not_responding: $(Get-OrcaAppName $process) stopped responding after the action was sent; the action may already have been delivered"
+            }
+            throw
+        }
     }
     # Why: an app can activate itself in response. WPF and others activate their own window for UIA patterns,
     # sometimes after the call returns, so those are measured again once the observe above has given them time.
@@ -3950,6 +4344,9 @@ function Invoke-OrcaOperation($Operation) {
         $action | Add-Member -NotePropertyName backgroundEvidence -NotePropertyValue (
             New-OrcaInputEvidence $foregroundBefore $cursorBeforeAction (Get-OrcaCursorPosition)
         )
+    }
+    if ($observe -eq "none") {
+        return [pscustomobject]@{ ok = $true; action = $action }
     }
     [pscustomobject]@{ ok = $true; action = $action; snapshot = $snapshot }
 }

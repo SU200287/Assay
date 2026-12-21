@@ -1599,6 +1599,8 @@ export function App() {
   const [headMenu, setHeadMenu] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
+  const [importingDeepseek, setImportingDeepseek] = useState(false)
+  const deepseekInputRef = useRef<HTMLInputElement>(null)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const coreStatus = useCore((state) => state.status)
   const rpc = useCore((state) => state.rpc)
@@ -1616,6 +1618,8 @@ export function App() {
   const empty = coreStatus === 'connected' && !active && !draft
   const routinesSupported = coreStatus === 'connected' && rpc?.features.includes('routines') === true
   const workflowsSupported = coreStatus === 'connected' && rpc?.features.includes('workflows') === true
+  const exportSupported = coreStatus === 'connected' && rpc?.features.includes('session-export') === true
+  const deepseekImportSupported = coreStatus === 'connected' && rpc?.features.includes('deepseek-import') === true
   const title = active?.title ?? thread.title
   const agent = active ? agentDescriptor(active.agent).label : thread.agent
   const runState = active ? conversationRunState(active) : null
@@ -1908,6 +1912,63 @@ export function App() {
     window.addEventListener('resize', stop)
   }
 
+  const copyActiveMarkdown = async () => {
+    if (!active) return
+    setHeadMenu(false)
+    const connection = useCore.getState().rpc
+    if (!connection) return
+    try {
+      const result = await connection.call('conversations.exportMarkdown', { id: active.id })
+      await navigator.clipboard.writeText(result.markdown)
+      notify(`已复制会话为 Markdown（${result.filename}）`)
+    } catch (error) {
+      notify(`复制失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const exportActiveLog = async () => {
+    if (!active) return
+    setHeadMenu(false)
+    const connection = useCore.getState().rpc
+    if (!connection) return
+    try {
+      const result = await connection.call('conversations.exportZip', { id: active.id })
+      await window.antumi?.revealFile?.([result.path])
+      notify(`已导出会话日志：${result.path}`)
+    } catch (error) {
+      notify(`导出失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const importDeepSeekFile = async (file: File) => {
+    setHeadMenu(false)
+    const path = window.antumi?.pathForFile?.(file)
+    if (!path) {
+      notify('读不到所选文件的路径；请在桌面应用里选择 DeepSeek 导出的 ZIP 文件')
+      return
+    }
+    const connection = useCore.getState().rpc
+    if (!connection) return
+    const workspacePath = active && !active.managedWorkspace ? active.projectPaths[0] ?? active.workspacePath : undefined
+    setImportingDeepseek(true)
+    try {
+      const result = await connection.call('deepseekImport.import', { path, ...(workspacePath ? { workspacePath } : {}) })
+      const skipped = result.skipped.length > 0
+        ? `，跳过 ${result.skipped.length} 个（${result.skipped.slice(0, 2).map((item) => item.reason).join('；')}${result.skipped.length > 2 ? '…' : ''}）`
+        : ''
+      notify(`已导入 ${result.imported.length} 个 DeepSeek 会话（导出共 ${result.total} 个${result.omitted ? `，较旧的 ${result.omitted} 个超出上限未导入` : ''}${skipped}）`)
+      const first = result.imported[0]
+      if (first) {
+        useShell.getState().openChat(first.id)
+        await useCore.getState().select(first.id)
+      }
+    } catch (error) {
+      notify(`导入 DeepSeek 会话失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setImportingDeepseek(false)
+    }
+  }
+
   const renameActive = async () => {
     if (!active) return
     setHeadMenu(false)
@@ -2158,6 +2219,29 @@ export function App() {
                             工作流
                           </button>
                         ) : null}
+                        {exportSupported ? (
+                          <>
+                            <button type="button" role="menuitem" onClick={() => void copyActiveMarkdown()}>
+                              复制为 Markdown
+                            </button>
+                            <button type="button" role="menuitem" onClick={() => void exportActiveLog()}>
+                              导出会话日志（ZIP）
+                            </button>
+                          </>
+                        ) : null}
+                        {deepseekImportSupported ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={importingDeepseek}
+                            onClick={() => {
+                              setHeadMenu(false)
+                              deepseekInputRef.current?.click()
+                            }}
+                          >
+                            {importingDeepseek ? '正在导入 DeepSeek 会话…' : '导入 DeepSeek 会话（ZIP）'}
+                          </button>
+                        ) : null}
                         <button type="button" role="menuitem" onClick={() => void renameActive()}>
                           重命名
                         </button>
@@ -2168,6 +2252,17 @@ export function App() {
                     ) : null}
                   </div>
                 ) : null}
+                <input
+                  ref={deepseekInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  style={{ display: 'none' }}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    if (file) void importDeepSeekFile(file)
+                  }}
+                />
                 <button
                   type="button"
                   className={`icon-btn${focusMode ? ' is-active' : ''}`}

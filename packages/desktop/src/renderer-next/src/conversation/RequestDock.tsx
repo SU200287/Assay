@@ -14,6 +14,7 @@ import {
   type RpcConnection
 } from '@antumi/protocol'
 import { Icon } from '../ui/Icon'
+import { CopyButton } from '../ui/CopyButton'
 import { SelectChip } from '../ui/SelectChip'
 import { toolLabel } from '../ui/tool-label'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
@@ -867,16 +868,7 @@ function PlanRequestCard({
       {detail ? (
         <details className="request-plan-detail">
           <summary>完整计划</summary>
-          <button
-            type="button"
-            className="btn small ghost"
-            onClick={() => void navigator.clipboard.writeText(detail).then(
-              () => notify('已复制完整计划'),
-              () => notify('复制失败，请选中计划手动复制')
-            )}
-          >
-            复制全文
-          </button>
+          <CopyButton text={detail} label="复制全文" className="btn small ghost" />
           <button type="button" className="btn small ghost" onClick={() => exportMarkdown('plan.md', detail)}>
             导出计划
           </button>

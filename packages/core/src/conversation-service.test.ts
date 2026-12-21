@@ -1659,13 +1659,20 @@ describe('ConversationService', () => {
     await service.create('claude', [root])
     expect(daemon.spawns.at(-1)?.args).not.toContain('--add-dir')
     expect(daemon.spawns.at(-1)?.args).toContainEqual(expect.stringContaining(format))
-    // The vault the user made a project is given as one, and not again.
+    // The vault the user made a project is given as one, and not again; the system prompt still
+    // carries the shared time context.
     await service.create('claude', [vault])
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--append-system-prompt')
+    const vaultArgs = daemon.spawns.at(-1)?.args ?? []
+    const vaultPrompt = vaultArgs[vaultArgs.indexOf('--append-system-prompt') + 1] ?? ''
+    expect(vaultPrompt).toContain('当前时间：')
+    expect(vaultPrompt).not.toContain(vault)
     // One whose folder is gone is left out rather than failing the start.
     service.setKnowledgeBase({ path: path.join(root, 'gone'), write: true })
     await service.create('claude', [root])
-    expect(daemon.spawns.at(-1)?.args).not.toContain('--append-system-prompt')
+    const goneArgs = daemon.spawns.at(-1)?.args ?? []
+    const gonePrompt = goneArgs[goneArgs.indexOf('--append-system-prompt') + 1] ?? ''
+    expect(goneArgs).not.toContain('--add-dir')
+    expect(gonePrompt).not.toContain('gone')
   })
 
   it('opens a normal conversation before model discovery and directory preparation', async () => {
@@ -2548,7 +2555,11 @@ describe('ConversationService', () => {
 
   it('runs Codex through app-server and binds the thread it opens', async () => {
     const created = await codexOpens(service.create('codex', []))
-    expect(daemon.spawns[0]).toMatchObject({ command: 'codex', args: ['app-server'] })
+    expect(daemon.spawns[0]).toMatchObject({ command: 'codex' })
+    const args = daemon.spawns[0]?.args ?? []
+    expect(args.slice(0, 1)).toEqual(['app-server'])
+    // The start note (time context among it) reaches Codex as instructions on the command line.
+    expect(args).toContainEqual(expect.stringContaining('当前时间：'))
     expect(daemon.written('pipe-1').find((frame) => JSON.stringify(frame).includes('thread/start')))
       .toMatchObject({ params: { approvalPolicy: 'on-request', sandbox: 'workspace-write' } })
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')

@@ -61,6 +61,9 @@ export type AgentLaunch = {
   // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
   // has no switch for it ignores this.
   nativeMemory?: 'off'
+  // Prepare context summaries while the agent works (Claude Code, Codex, OpenCode). Undefined
+  // leaves the CLI's own default; false asks a CLI whose default is on to turn it off.
+  backgroundCompaction?: boolean
 }
 
 // How an agent signs in to more than one account (its descriptor's capabilities.accounts): each in

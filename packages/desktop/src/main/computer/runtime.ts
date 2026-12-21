@@ -8,7 +8,7 @@ import { windowsPowerShellPath } from './runtime-path'
 // so a request that misses its deadline stops the process; the next request starts a fresh one.
 export const COMPUTER_REQUEST_TIMEOUT_MS = 30_000
 const STARTUP_TIMEOUT_MS = 30_000
-const IDLE_SHUTDOWN_MS = 120_000
+const IDLE_SHUTDOWN_MS = 600_000
 const MAX_RESPONSE_CHARS = 32 * 1024 * 1024
 const MAX_STDERR_CHARS = 4 * 1024
 

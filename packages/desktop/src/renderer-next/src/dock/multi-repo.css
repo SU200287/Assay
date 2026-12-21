@@ -166,3 +166,86 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+/* 暂停中的 rebase/merge/cherry-pick/revert：琥珀色横幅浮在仓库卡片顶部，并提供继续/中止。 */
+.dock-polished .repo-operation-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--text);
+  font-size: var(--fs-caption);
+}
+
+.dock-polished .repo-operation-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dock-polished .repo-operation-main > svg {
+  flex: none;
+  color: var(--warn);
+}
+
+.dock-polished .repo-operation-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.dock-polished .repo-operation-text strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.dock-polished .repo-operation-text span {
+  color: var(--text-2);
+}
+
+.dock-polished .repo-operation-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.dock-polished .repo-conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 6px 0 0;
+  border-top: 1px dashed color-mix(in srgb, var(--warn) 40%, transparent);
+  list-style: none;
+}
+
+.dock-polished .repo-conflicts li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dock-polished .repo-conflict-path {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 冲突文件行前只留图标，悬浮操作条不会再遮挡文字。 */
+.dock-polished .changed-file-conflict {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--danger);
+}

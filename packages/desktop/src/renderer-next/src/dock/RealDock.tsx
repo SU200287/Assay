@@ -19,6 +19,7 @@ import {
   type GitCommit,
   type GitComparison,
   type GitDetail,
+  type GitStatus,
   type ProjectBranches,
   type ProjectHead,
   type Task,
@@ -26,6 +27,7 @@ import {
   type TfsDetection
 } from '@antumi/protocol'
 import { promptAction } from '../ui/prompt'
+import { confirmAction } from '../ui/confirm'
 import './panel-polish.css'
 import './multi-repo.css'
 import { useCore } from '../core/core'
@@ -51,6 +53,7 @@ import { createDockStageSelector, dockItemsOf } from './dock-items'
 import { deliveryTabDomId, dockPanelDomId, dockTabDomId, nextDockTabIndex, rovingTabIndex } from './dock-tabs'
 import { gitRepoPathFor, gitTargetFor } from './git-target'
 import { gitRepoGroups, isRepoGitAction, repoActionBlocker, repoBranchLabel, type GitRepoGroup, type RepoChangeView } from './multi-repo'
+import { pausedOperation, pausedOperationText } from './git-operation'
 import { resolveDockTab } from './dock-tab-events'
 import { focusForOpenDiff, parseOpenDiffDetail } from './open-view'
 import {
@@ -406,7 +409,8 @@ function ChangedTreeRows({
   collapsed,
   onToggleDir,
   onOpen,
-  actions
+  actions,
+  conflicts
 }: {
   node: ChangedTreeNode
   depth: number
@@ -415,6 +419,7 @@ function ChangedTreeRows({
   onToggleDir: (path: string) => void
   onOpen: (file: ChangedFile) => void
   actions?: (file: ChangedFile) => ReactNode
+  conflicts?: readonly string[]
 }) {
   return (
     <>
@@ -448,6 +453,7 @@ function ChangedTreeRows({
                 onToggleDir={onToggleDir}
                 onOpen={onOpen}
                 actions={actions}
+                conflicts={conflicts}
               />
             )}
           </div>
@@ -466,6 +472,11 @@ function ChangedTreeRows({
               title={changeLabel[file.kind] ?? file.kind}
               aria-hidden="true"
             />
+            {conflicts?.includes(file.path) ? (
+              <span className="changed-file-conflict" title="冲突未解决" role="status" aria-label="冲突未解决">
+                <Icon name="alert" size={11} />
+              </span>
+            ) : null}
             <span className="changed-file-name mono">{fileNameOf(file.path)}</span>
             <span className="changed-file-counts">
               {file.additions !== null ? <span className="add">+{file.additions}</span> : null}
@@ -482,11 +493,13 @@ function ChangedTreeRows({
 function ChangedFileTree({
   files,
   onOpen,
-  actions
+  actions,
+  conflicts
 }: {
   files: readonly ChangedFile[]
   onOpen: (file: ChangedFile) => void
   actions?: (file: ChangedFile) => ReactNode
+  conflicts?: readonly string[]
 }) {
   const tree = useMemo(() => buildChangedTree(files), [files])
   // 折叠状态放在单个文件树里：同一次改动刷新后仍按目录路径保留，只影响展示。
@@ -514,6 +527,7 @@ function ChangedFileTree({
         onToggleDir={toggleDir}
         onOpen={onOpen}
         actions={actions}
+        conflicts={conflicts}
       />
     </div>
   )
@@ -597,6 +611,9 @@ export function RealDock() {
   const [generatingRepo, setGeneratingRepo] = useState<string | null>(null)
   const [amendByRepo, setAmendByRepo] = useState<Record<string, boolean>>({})
   const [gitError, setGitError] = useState<string | null>(null)
+  // 每个仓库暂停中的操作与冲突文件；只用于 Git 页的横幅和冲突标记。
+  const [gitStatuses, setGitStatuses] = useState<Record<string, GitStatus>>({})
+  const [gitStatusRevision, setGitStatusRevision] = useState(0)
   // 每个仓库自己的错误：一个仓库失败时错误留在它的卡片里，不被另一个仓库的动作顶掉。
   const [repoErrors, setRepoErrors] = useState<Record<string, string>>({})
   // Git「历史」按仓库读取提交记录；空对象表示还没读过，与「读过但没有提交」区分。
@@ -924,6 +941,7 @@ export function RealDock() {
     setTask(nextTask)
     setCheckRunning(nextCheckRunning.running)
     setLoading(false)
+    setGitStatusRevision((value) => value + 1)
   }, [rpc, activeId, conversation?.taskId, checkRunSupported])
 
   // 任务涉及的仓库：任务已加载时以它的 repos 为准（多仓库检查会全部运行），
@@ -999,6 +1017,7 @@ export function RealDock() {
     setGeneratingRepo(null)
     setGitError(null)
     setRepoErrors({})
+    setGitStatuses({})
     setRepoHistories({})
     setHistoryMore(null)
     setBranchChoice('')
@@ -1163,6 +1182,31 @@ export function RealDock() {
     [conversation?.taskId, task, changes, branches]
   )
 
+  // 暂停中的 rebase/merge/cherry-pick/revert 与冲突文件来自 git.status；只在 Git 页按仓库查询。
+  const repoPathsKey = repoGroups.map((group) => group.path).join('\n')
+  useEffect(() => {
+    if (tab !== 'git' || !rpc || !activeId || !repoPathsKey) {
+      setGitStatuses({})
+      return
+    }
+    let current = true
+    const paths = [...new Set(repoPathsKey.split('\n'))]
+    void Promise.all(
+      paths.map(async (path) => {
+        const status = await rpc.call('git.status', { ...targetFor(path) }).catch(() => null)
+        return [path, status] as const
+      })
+    ).then((entries) => {
+      if (!current) return
+      setGitStatuses(
+        Object.fromEntries(entries.filter((entry): entry is readonly [string, GitStatus] => entry[1] !== null))
+      )
+    })
+    return () => {
+      current = false
+    }
+  }, [tab, rpc, activeId, repoPathsKey, targetFor, gitStatusRevision])
+
   // 「历史」读取仓库自己的提交，而不是只有本轮的几条：切到历史页或在 Git 页刷新后重读。
   // 每个仓库单独请求，一个失败不会让其他仓库的历史变成空白。
   useEffect(() => {
@@ -1278,6 +1322,17 @@ export function RealDock() {
       setGitBusy(false)
       setGitPending(null)
     }
+  }
+
+  const abortOperation = async (project: string, label: string) => {
+    const confirmed = await confirmAction({
+      title: `${label}？`,
+      description: '当前未完成的 Git 操作会中止；已经写入工作区的改动可能保留，不会自动还原。',
+      confirmLabel: label,
+      danger: true
+    })
+    if (!confirmed) return
+    void runGit({ kind: 'abort' }, project)
   }
 
   // 文件行悬停时露出打开 diff、暂存、取消暂存；暂存目标始终是文件所在仓库。
@@ -2052,6 +2107,66 @@ export function RealDock() {
                                   </span>
                                 ) : null}
                               </header>
+                              {(() => {
+                                const status = gitStatuses[group.path]
+                                const paused = pausedOperation(status)
+                                if (!paused || !status) return null
+                                const words = pausedOperationText(paused)
+                                return (
+                                  <div className="repo-operation-banner" role="status">
+                                    <div className="repo-operation-main">
+                                      <Icon name="alert" size={12} />
+                                      <div className="repo-operation-text">
+                                        <strong>{words.title}</strong>
+                                        <span>
+                                          {status.conflicts.length > 0
+                                            ? `还有 ${status.conflicts.length} 个文件冲突未解决`
+                                            : '冲突已解决，可以继续'}
+                                        </span>
+                                      </div>
+                                      <div className="repo-operation-actions">
+                                        <button
+                                          type="button"
+                                          className="btn small primary"
+                                          disabled={gitBusy || status.conflicts.length > 0}
+                                          title={status.conflicts.length > 0 ? '先解决全部冲突' : undefined}
+                                          aria-busy={pendingBusy('continue') || undefined}
+                                          onClick={() => void runGit({ kind: 'continue' }, group.path)}
+                                        >
+                                          {pendingBusy('continue') ? '处理中…' : words.continueLabel}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn small ghost"
+                                          disabled={gitBusy}
+                                          aria-busy={pendingBusy('abort') || undefined}
+                                          onClick={() => void abortOperation(group.path, words.abortLabel)}
+                                        >
+                                          {pendingBusy('abort') ? '中止中…' : words.abortLabel}
+                                        </button>
+                                      </div>
+                                    </div>
+                                    {status.conflicts.length > 0 ? (
+                                      <ul className="repo-conflicts" aria-label="冲突文件">
+                                        {status.conflicts.map((file) => (
+                                          <li key={file}>
+                                            <span className="repo-conflict-path mono" title={file}>{file}</span>
+                                            <button
+                                              type="button"
+                                              className="btn small ghost"
+                                              disabled={gitBusy}
+                                              title="标记为已解决（git add）"
+                                              onClick={() => void runGit({ kind: 'resolve', file }, group.path)}
+                                            >
+                                              标记已解决
+                                            </button>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    ) : null}
+                                  </div>
+                                )
+                              })()}
                               {/* 错误留在出错的那张仓库卡片里：多仓库时不会被另一个仓库的动作覆盖。 */}
                               {repoErrorFor(group.path) ? (
                                 <div className="repo-group-error" role="alert">
@@ -2174,6 +2289,7 @@ export function RealDock() {
                               {group.files.length ? (
                                 <ChangedFileTree
                                   files={group.files}
+                                  conflicts={gitStatuses[group.path]?.conflicts}
                                   onOpen={(file) => void openDiff(group.path, file.path)}
                                   actions={fileActions(group, (file) => void openDiff(group.path, file.path))}
                                 />

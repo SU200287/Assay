@@ -93,6 +93,7 @@ import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
 import type { McpServerStore } from './mcp-servers'
 import type { ModelProviderStore } from './model-providers'
+import type { GoalService } from './goal-service'
 import type { AgentAccountStore } from './agent-accounts'
 import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
@@ -100,6 +101,12 @@ import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
 import { GitHubClient } from './github-client'
 import { GitLabClient } from './gitlab-client'
+import { LinkPreviewService } from './link-preview'
+import { WebAccess } from './web-access'
+import { ConversationExporter } from './conversation-export'
+import { importDeepSeekExport } from './deepseek-import'
+import { readyAgents } from './agent-profile-service'
+import { join } from 'node:path'
 import { eligibilityFor, hostsRead, linkFor, linksFor } from './pull-request-readers'
 import { AgentPullRequests } from './agent-pull-requests'
 import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
@@ -195,8 +202,13 @@ export function createRpcHandlers(
     ready?: (service: ConversationSplitService) => void
   },
   shift?: ShiftService,
-  projectMemories?: ProjectMemoryService
+  projectMemories?: ProjectMemoryService,
+  goals?: GoalService
 ): RpcHandlers {
+  const goalService = (): GoalService => {
+    if (!goals) throw new Rejection('goals-unavailable')
+    return goals
+  }
   const shiftService = (): ShiftService => {
     if (!shift) throw new Rejection('shift-unavailable')
     return shift
@@ -343,6 +355,28 @@ export function createRpcHandlers(
     accepting: { enabled: () => chatSettings.current().pullRequestAutoAccept ?? false, accept: (taskId) => { service.move(taskId, 'done') } }
   }) : undefined
   if (pullRequests) pullRequestStore?.ready?.(pullRequests)
+  let linkPreviewService: LinkPreviewService | null = null
+  const linkPreviews = (): LinkPreviewService => {
+    linkPreviewService ??= new LinkPreviewService({
+      github: new GitHubClient(sources),
+      webEnabled: () => chatSettings.current().linkPreviews !== false
+    })
+    return linkPreviewService
+  }
+  let webAccessService: WebAccess | undefined
+  const webAccess = (): WebAccess => {
+    webAccessService ??= new WebAccess({ providers: modelProviders })
+    return webAccessService
+  }
+  let conversationExporter: ConversationExporter | undefined
+  const exporter = (): ConversationExporter => {
+    conversationExporter ??= new ConversationExporter({
+      conversations,
+      attachments: attachments.store,
+      directory: join(antumiPaths().home, 'exports')
+    })
+    return conversationExporter
+  }
   const requirePullRequests = (): PullRequestService => {
     if (!pullRequests) throw new Rejection('pull-requests-unavailable')
     return pullRequests
@@ -1155,8 +1189,42 @@ export function createRpcHandlers(
     },
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
+    'links.preview': ({ url }) => linkPreviews().preview(url),
+    'web.search': ({ queries, count }) => webAccess().search(queries, count),
+    'web.fetch': ({ url, maxChars }) => webAccess().fetchPage(url, maxChars),
+    'goal.get': ({ conversationId }) => {
+      const service = goalService()
+      return { goal: service.get(conversationId), armed: service.isArmed(conversationId) }
+    },
+    'goal.create': (params) => {
+      const service = goalService()
+      const goal = service.create(params)
+      return { goal, armed: service.isArmed(params.conversationId) }
+    },
+    'goal.update': (params) => {
+      const service = goalService()
+      const goal = service.update(params)
+      return { goal, armed: service.isArmed(params.conversationId) }
+    },
+    'feedback.list': ({ conversationId }) => conversations.listFeedback(conversationId),
+    'feedback.put': (params) => conversations.putFeedback(params),
+    'feedback.delete': (params) => {
+      conversations.deleteFeedback(params)
+      return OK
+    },
+    'conversations.exportMarkdown': ({ id }) => exporter().markdown(id),
+    'conversations.exportZip': ({ id }) => exporter().zip(id),
+    'deepseekImport.import': async ({ path: file, agent, workspacePath, maxSessions }) => {
+      const ready = readyAgents(environment.current(), modelProviders?.list() ?? [], chatSettings.current().disabledAgents)
+      const chosenAgent = agent ?? ready[0]?.agent ?? 'claude'
+      return importDeepSeekExport(file, {
+        agent: chosenAgent,
+        projectPaths: workspacePath ? [workspacePath] : [],
+        ...(maxSessions !== undefined ? { maxSessions } : {})
+      }, { conversations, attachments: attachments.store })
+    },
     'system.awakeStatus': () => awake.status(),
-    'system.setAwakeMode': ({ mode }) => awake.setMode(mode),
+    'system.setAwakeMode': ({ mode, keepScreenOn }) => awake.setMode(mode, keepScreenOn),
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },
     'system.testAgentProxy': (params) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.test(params) },
     'system.chatSettings': () => chatSettings.current(),

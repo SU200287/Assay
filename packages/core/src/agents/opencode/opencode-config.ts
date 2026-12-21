@@ -57,7 +57,7 @@ function opencodeProvider(provider: ProviderLaunch): Record<string, unknown> {
 // What Antumi adds to the user's OpenCode config for one process, through OPENCODE_CONFIG_CONTENT:
 // merged over their own, which stays as it is. The bypass agent exists only where the stage may
 // bypass, so it is never there to switch to otherwise.
-export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass' | 'planOnly' | 'readOnly' | 'mcp' | 'provider' | 'references'>): string {
+export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass' | 'planOnly' | 'readOnly' | 'mcp' | 'provider' | 'references' | 'backgroundCompaction'>): string {
   const bypass = Boolean(launch.allowBypass) && !launch.planOnly && !launch.readOnly
   const { mcp, provider } = launch
   // Reference projects lie outside the project, which Antumi's agents keep out of: they may read
@@ -116,6 +116,8 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
       } : {})
     },
     // Antumi's skills bundle, in the Agent Skills layout OpenCode scans for SKILL.md.
-    ...(launch.skills ? { skills: [path.join(launch.skills.dir, '.agents', 'skills')] } : {})
+    ...(launch.skills ? { skills: [path.join(launch.skills.dir, '.agents', 'skills')] } : {}),
+    // OpenCode 2.3.1+ merges this over the user's config; leave it out unless core set the toggle.
+    ...(launch.backgroundCompaction === undefined ? {} : { compaction: { background: launch.backgroundCompaction } })
   })
 }

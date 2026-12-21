@@ -7,6 +7,7 @@ import { BROWSER_HOST_PROTOCOL_VERSION, writePrivateJson, type BrowserHostResult
 import { AppSnapshot, BROWSER_VIEWPORT, browserMockMatches, normalizeBrowserUrl, type BrowserMockRule, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
 import * as actions from './actions'
 import { HostError } from './host-error'
+import { removeHostFileIfOwned } from './host-file'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
@@ -420,7 +421,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     computer.dispose()
     await Promise.all(registry.all().map((tab) => tab.attachment.close()))
     await server?.close()
-    await rm(hostFile, { force: true }).catch(() => {})
+    await removeHostFileIfOwned(hostFile, process.pid)
   }
 
   // The app's own window, for the app-scoped methods below. An agent drives the same window the

@@ -48,6 +48,15 @@ describe('settings search ranking', () => {
     expect(providerOnly[0]?.doc.id).toBe(`card-${CARD_PROVIDERS.id}`)
   })
 
+  it('finds the new power, link preview and background compaction settings', () => {
+    expect(rankingsTitle('后台压缩')).toContain('后台压缩')
+    expect(rankingsTitle('保持屏幕常亮')).toContain('保持屏幕常亮')
+    expect(rankingsTitle('链接预览')).toContain('链接预览')
+    function rankingsTitle(query: string) {
+      return rankSettingsSearch(query).map((hit) => hit.doc.title)
+    }
+  })
+
   it('maps a title match back to the original text for highlighting', () => {
     const hit = rankSettingsSearch('provider').find((each) => each.doc.id === `card-${CARD_PROVIDERS.id}`)
     expect(hit?.titleRange).not.toBeNull()

@@ -15,7 +15,9 @@ export const ProcessSnapshotData = z.object({
 const AwakeBackendStatus = z.object({
   active: z.boolean(),
   supported: z.boolean(),
-  problem: z.string().nullable()
+  problem: z.string().nullable(),
+  // Whether this machine can also keep the display on. Older daemons leave it out.
+  screenSupported: z.boolean().optional()
 })
 // pty: a terminal, for the terminal panel's shells · pipe: plain stdio, for agents that speak JSON lines
 export const SessionIo = z.enum(['pty', 'pipe'])
@@ -112,7 +114,12 @@ export const daemonMethods = {
   release: { params: SessionRef, result: Ok },
   // A lease makes a lost core release the assertion without relying on cleanup running.
   awakeSet: {
-    params: z.object({ active: z.boolean(), leaseMs: z.number().int().min(10_000).max(300_000) }),
+    params: z.object({
+      active: z.boolean(),
+      leaseMs: z.number().int().min(10_000).max(300_000),
+      // Hold the display on too, where the platform can separate it from keeping the machine awake.
+      screen: z.boolean().optional()
+    }),
     result: AwakeBackendStatus
   },
   awakeStatus: { params: z.object({}), result: AwakeBackendStatus },

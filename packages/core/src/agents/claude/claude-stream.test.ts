@@ -29,7 +29,12 @@ const ofKind = <K extends ChatItem['kind']>(items: ChatItem[], kind: K) =>
 
 // Items as the chat view shows them. Revisions count the updates that led there, and a streamed
 // item is first seen when its text starts rather than when its complete frame arrives.
-const shown = (items: ChatItem[]) => items.map(({ revision: _revision, at: _at, ...item }) => item)
+// Turn timing comes from transient stream deltas, which the logged frames leave out (live-only).
+const shown = (items: ChatItem[]) => items.map(({ revision: _revision, at: _at, ...item }) => {
+  if (item.kind !== 'turn') return item
+  const { timing: _timing, ...rest } = item
+  return rest
+})
 
 describe('ClaudeStream', () => {
   it('turns a recorded session into messages, tool calls, an approval and turn outcomes', () => {

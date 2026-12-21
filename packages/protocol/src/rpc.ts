@@ -52,6 +52,10 @@ import { ManagedWorktree, WorktreeCleanResult } from './worktree'
 import { ProjectChoice } from './project-choice'
 import { AppCommand, AppSnapshot, browserActions, BrowserAction, BrowserCaptureOptions, BrowserConsole, BrowserPageContext, BrowserNavigateTo, BrowserNavigation, BrowserScreenshot, BrowserScreenshotOptions, BrowserSnapshot, BrowserStatus, BrowserTab, BrowserTabId, BrowserUrl, BrowserViewport } from './browser'
 import { ComputerAwakeMode, ComputerAwakeStatus } from './awake'
+import { LinkPreview } from './link-preview'
+import { WebFetchParams, WebFetchResult, WebSearchParams, WebSearchResult } from './web'
+import { Goal, GoalCreateParams, GoalGetParams, GoalState, GoalUpdateParams } from './goal'
+import { FeedbackConversationRef, FeedbackRef, MessageFeedback, MessageFeedbackPut } from './feedback'
 import { AgentCliStatus, AgentCliUpgrade } from './agent-cli'
 import { Environment } from './environment'
 import { DiagnosticsReport } from './diagnostics'
@@ -236,7 +240,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // confirms the proposed groups, opens separate conversations or reuses existing work
 // (conversations.splitPlan / splitApply / splitList / splitRetry / splitIntegrate / splitFollowUpPlan /
 // splitFollowUpSend / splitProjectBrief* / splitEvents; conversations.splitChanged).
-export const CORE_FEATURES = ['conversation-split', 'provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'computer-use', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'diagnostics', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'task-check-run', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'conversation-lifecycle', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'file-content-search', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'attachment-files', 'file-stat', 'file-management', 'media-preview', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-request-check-rerun', 'pull-request-review-guide', 'pull-request-review-actions', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'delegation-scope', 'agent-memory', 'agent-memory-review', 'chat-interrupt-settle', 'conversation-rewind', 'quota-alerts', 'new-api-quota', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-queue-pause', 'chat-queue-options', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'squad-work-graph', 'squad-auto-review', 'project-memory', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'chat-hold-until-settled', 'task-review-notes', 'task-review-batch', 'shift-digest', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'workflows', 'workflow-stage-controls', 'project-groups', 'task-turn-evidence', 'conversation-turn-changes', 'tfs', 'chat-item-cursor', 'chat-user-outline', 'chat-search', 'history-search', 'chat-resume', 'deepseek-status'] as const
+export const CORE_FEATURES = ['conversation-split', 'provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'computer-use', 'keep-awake', 'keep-screen-on', 'background-compaction', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'diagnostics', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'task-check-run', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'conversation-lifecycle', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'file-content-search', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'attachment-files', 'file-stat', 'file-management', 'media-preview', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-request-check-rerun', 'pull-request-review-guide', 'pull-request-review-actions', 'pull-requests-gitlab', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'link-previews', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'delegation-scope', 'agent-memory', 'agent-memory-review', 'chat-interrupt-settle', 'conversation-rewind', 'quota-alerts', 'new-api-quota', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-queue-pause', 'chat-queue-options', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'squad-work-graph', 'squad-auto-review', 'project-memory', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'chat-hold-until-settled', 'task-review-notes', 'task-review-batch', 'shift-digest', 'account-credits', 'account-browser-sign-in', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'workflows', 'workflow-stage-controls', 'project-groups', 'task-turn-evidence', 'conversation-turn-changes', 'tfs', 'chat-item-cursor', 'chat-user-outline', 'chat-search', 'history-search', 'chat-resume', 'deepseek-status', 'web-tools', 'goals', 'message-feedback', 'session-export', 'deepseek-import'] as const
 // model-provider-gemini: core supports Gemini API endpoints on model providers (for Antigravity via local agy).
 // session-import: core lists the sessions agents ran outside Antumi and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
@@ -559,6 +563,42 @@ export const rpcMethods = {
     })
   },
   'system.awakeStatus': { params: z.object({}), result: ComputerAwakeStatus },
+  // Model-facing web tools (feature web-tools): core runs the search/fetch so every agent shares
+  // one provider and credential handling.
+  'web.search': { params: WebSearchParams, result: WebSearchResult },
+  'web.fetch': { params: WebFetchParams, result: WebFetchResult },
+  // Long-running conversation goals (feature goals): one persistent objective plus the state that
+  // lets core continue the work in bounded rounds after each turn settles.
+  'goal.get': { params: GoalGetParams, result: GoalState },
+  'goal.create': { params: GoalCreateParams, result: GoalState },
+  'goal.update': { params: GoalUpdateParams, result: GoalState },
+  // Feedback on finalized assistant replies (feature message-feedback); never sent to the model.
+  'feedback.list': { params: FeedbackConversationRef, result: z.array(MessageFeedback) },
+  'feedback.put': { params: MessageFeedbackPut, result: MessageFeedback },
+  'feedback.delete': { params: FeedbackRef, result: Ok },
+  // Conversation export (feature session-export): portable Markdown, or a ZIP with the full items
+  // as JSON, referenced attachments, and child conversations (delegated members and forks).
+  'conversations.exportMarkdown': { params: z.object({ id: z.string().uuid() }), result: z.object({ markdown: z.string(), filename: z.string() }) },
+  'conversations.exportZip': { params: z.object({ id: z.string().uuid() }), result: z.object({ path: z.string(), filename: z.string(), bytes: z.number() }) },
+  // DeepSeek chat export import (feature deepseek-import): newest conversations from a zip exported
+  // at chat.deepseek.com (export_format_version 3) become new conversations in the chosen workspace.
+  'deepseekImport.import': {
+    params: z.object({
+      path: z.string().min(1).max(4096),
+      agent: AgentKind.optional(),
+      workspacePath: z.string().min(1).max(4096).optional(),
+      maxSessions: z.number().int().min(1).max(5000).optional()
+    }),
+    result: z.object({
+      imported: z.array(z.object({ id: z.string(), title: z.string() })),
+      total: z.number().int(),
+      omitted: z.number().int(),
+      skipped: z.array(z.object({ id: z.string(), title: z.string().nullable(), reason: z.string() }))
+    })
+  },
+  // Hover metadata for a link in terminal output: GitHub pulls/issues, or a web page's card.
+  // Needs link-previews; web requests stay off when ChatSettings.linkPreviews is false.
+  'links.preview': { params: z.object({ url: z.string().trim().url().max(2048) }), result: LinkPreview },
   'support.starStatus': { params: z.object({}), result: ProjectStarStatus },
   'support.star': { params: z.object({ identity: ProjectStarIdentity }), result: ProjectStarResult },
   // Each takes the conversation whose folders the files belong to, or the folders themselves
@@ -606,7 +646,10 @@ export const rpcMethods = {
     params: FileScopeParams.extend({ path: z.string().min(1).max(32_768), text: z.string().max(MAX_FILE_PREVIEW_BYTES), expectedMtimeMs: z.number().nullable() }),
     result: FileWrite
   },
-  'system.setAwakeMode': { params: z.object({ mode: ComputerAwakeMode }), result: ComputerAwakeStatus },
+  'system.setAwakeMode': {
+    params: z.object({ mode: ComputerAwakeMode, keepScreenOn: z.boolean().optional() }),
+    result: ComputerAwakeStatus
+  },
   'system.agentProxyStatus': { params: z.object({ refresh: z.boolean().optional() }), result: AgentProxyStatus },
   'system.testAgentProxy': { params: z.object({ settings: AgentProxySettings.pick({ mode: true, manual: true }).optional(), targetUrl: z.string().trim().url().max(500).optional() }), result: AgentProxyTestResult },
   'system.chatSettings': { params: z.object({}), result: ChatSettings },
@@ -1836,6 +1879,8 @@ export const rpcMethods = {
 
 export const rpcNotifications = {
   'usage.analyticsChanged': z.object({}),
+  // The conversation's goal after any create/update/clear, or the driver's round/block changes.
+  'goal.changed': z.object({ conversationId: z.string(), goal: Goal.nullable(), armed: z.boolean() }),
   // Every pull request of the task (pullRequests.list) after one is opened, refreshed or forgotten.
   'pullRequests.changed': z.object({ taskId: z.string(), links: z.array(PullRequestLink) }),
   // A task's automation settings or the result of one automatic action changed.

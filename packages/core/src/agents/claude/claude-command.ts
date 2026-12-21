@@ -116,6 +116,12 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
   const model = provider && preferred.model
     ? claudeLaunchModelId(preferred.model)
     : preferred.model ?? (providerDefault ? claudeModelId(providerDefault) : undefined)
+  // One --settings object carries every flag setting: a second would replace the first.
+  // autoMemory off keeps both keys because a settings.json env block can undo either alone.
+  const flagSettings = {
+    ...(launch.nativeMemory === 'off' ? { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } } : {}),
+    ...(launch.backgroundCompaction === undefined ? {} : { precomputeCompactionEnabled: launch.backgroundCompaction })
+  }
   // A provider is reached with a key, not an account: it takes the place of one. Checkpoints of
   // the files it edits let an edited message put them back (rewind_files).
   const env = { ...(provider ? claudeProviderEnv(provider) : launch.account?.env), CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' }
@@ -125,7 +131,7 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     // Makes bypass a mode the user can switch to, without starting in it.
     ...(allowBypass ? ['--allow-dangerously-skip-permissions'] : []),
     ...(wanted ? ['--permission-mode', wanted] : []),
-    ...(launch.nativeMemory === 'off' ? NO_AUTO_MEMORY : []),
+    ...(Object.keys(flagSettings).length ? ['--settings', JSON.stringify(flagSettings)] : []),
     ...(model ? ['--model', model] : []),
     ...(preferred.effort ? ['--effort', preferred.effort] : []),
     ...(resume && providerSessionId ? ['--resume', providerSessionId, ...(forkAt ? ['--resume-session-at', forkAt, '--fork-session'] : [])] : providerSessionId ? ['--session-id', providerSessionId] : []),

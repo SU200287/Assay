@@ -1,21 +1,32 @@
 import { z } from 'zod'
-import { ComputerAwakeMode, type ComputerAwakeMode as ComputerAwakeModeValue } from '@antumi/protocol'
+import { ComputerAwakeMode } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
-const AwakeConfig = z.object({ version: z.literal(1), mode: ComputerAwakeMode }).catch({ version: 1, mode: 'auto' })
+const DEFAULTS = { mode: 'auto' as const, keepScreenOn: false }
+const AwakeConfig = z.object({
+  version: z.literal(1),
+  mode: ComputerAwakeMode.catch(DEFAULTS.mode),
+  // The display follows the machine awake state only when the user asks for it; off by default.
+  keepScreenOn: z.boolean().catch(DEFAULTS.keepScreenOn)
+}).catch({ version: 1, ...DEFAULTS })
+
+export type AwakeConfig = { mode: z.infer<typeof ComputerAwakeMode>; keepScreenOn: boolean }
 
 export class AwakeConfigStore {
-  private mode: ComputerAwakeModeValue = 'auto'
+  private config: AwakeConfig = { ...DEFAULTS }
 
   constructor(private readonly file: string) {}
 
-  async load(): Promise<ComputerAwakeModeValue> {
-    this.mode = AwakeConfig.parse(await readJsonIfExists(this.file)).mode
-    return this.mode
+  async load(): Promise<AwakeConfig> {
+    const saved = AwakeConfig.parse(await readJsonIfExists(this.file))
+    this.config = { mode: saved.mode, keepScreenOn: saved.keepScreenOn }
+    return this.config
   }
 
-  async save(mode: ComputerAwakeModeValue): Promise<void> {
-    await writePrivateJson(this.file, { version: 1, mode })
-    this.mode = mode
+  async save(patch: Partial<AwakeConfig>): Promise<AwakeConfig> {
+    const next = { ...this.config, ...patch }
+    await writePrivateJson(this.file, { version: 1, ...next })
+    this.config = next
+    return next
   }
 }

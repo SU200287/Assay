@@ -1,0 +1,69 @@
+/* 助手消息反馈：赞/踩按钮和“没帮助”的原因弹层。 */
+
+.message-feedback {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.message-feedback-button[data-active='true'] {
+  color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.message-feedback-summary {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  padding: 0 4px;
+}
+
+.message-feedback-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  padding: 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.message-feedback-select,
+.message-feedback-note {
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  padding: 4px 6px;
+  outline: 0;
+}
+
+.message-feedback-note {
+  resize: vertical;
+  min-height: 48px;
+}
+
+.message-feedback-select:focus,
+.message-feedback-note:focus {
+  border-color: var(--accent);
+}
+
+.message-feedback-popover-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.message-feedback-error {
+  color: var(--danger);
+  font-size: var(--fs-small);
+  padding: 0 4px;
+}

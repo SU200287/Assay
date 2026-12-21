@@ -1,0 +1,150 @@
+/* 长期目标条：放在输入框上方，颜色取自 tokens.css。 */
+
+.goal-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 780px;
+  margin: 0 auto 6px;
+  padding: 0 2px;
+  min-height: 20px;
+}
+
+.goal-new {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-size: var(--fs-small);
+  color: var(--text-3, var(--text-2));
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.goal-new:hover {
+  color: var(--accent);
+  background: var(--fill);
+}
+
+.goal-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 780px;
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-2);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.goal-bar[data-phase='active'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-2));
+}
+
+.goal-bar[data-phase='blocked'] {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border-2));
+}
+
+.goal-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.goal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3, var(--text-2));
+  flex: none;
+}
+
+.goal-dot[data-phase='active'] { background: var(--accent); }
+.goal-dot[data-phase='blocked'] { background: var(--warn); }
+.goal-dot[data-phase='complete'] { background: var(--ok, #2f9e44); }
+
+.goal-phase {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.goal-meta {
+  color: var(--text-2);
+}
+
+.goal-muted {
+  color: var(--text-3, var(--text-2));
+}
+
+.goal-objective {
+  color: var(--text);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.goal-blocker {
+  color: var(--warn);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.goal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.goal-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--fill);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+  resize: vertical;
+  min-height: 46px;
+  outline: 0;
+}
+
+.goal-form textarea:focus {
+  border-color: var(--accent);
+}
+
+.goal-form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.goal-rounds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+}
+
+.goal-rounds input {
+  width: 72px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 3px 6px;
+  font: inherit;
+}
+
+.goal-error {
+  color: var(--danger);
+  line-height: 1.4;
+  white-space: pre-wrap;
+}

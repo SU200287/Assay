@@ -25,23 +25,81 @@ import { computerRuntimeScriptPath } from './runtime-path'
 type Raw = Record<string, unknown>
 
 type CachedSnapshot = {
+  id: string
   windowId: number | null
   elements: Map<number, Raw>
+  window: { width: number; height: number } | null
+  screenshot: { width: number; height: number; scale: number } | null
+}
+
+export type ActionCoordinateSpace = 'window' | 'screenshot' | 'relative'
+
+export type CoordinateReference = {
+  windowWidth: number
+  windowHeight: number
+  screenshot: { width: number; height: number; scale: number } | null
 }
 
 const MAX_CACHE_ENTRIES = 20
+
+type ComputerRequester = Pick<ComputerRuntime, 'request' | 'dispose'>
+
+// 坐标动作未显式指定时按最近一次返回给模型的截图解释，和 DSH 的默认一致。
+export function actionCoordinateSpace(action: ComputerAction): ActionCoordinateSpace | null {
+  switch (action.kind) {
+    case 'click':
+    case 'scroll':
+    case 'mouseMove':
+      return action.x !== undefined && action.y !== undefined ? (action.coordinateSpace ?? 'screenshot') : null
+    case 'drag':
+      return action.fromX !== undefined && action.fromY !== undefined && action.toX !== undefined && action.toY !== undefined
+        ? (action.coordinateSpace ?? 'screenshot')
+        : null
+    default:
+      return null
+  }
+}
+
+export function mapCoordinatePoint(space: ActionCoordinateSpace, x: number, y: number, reference: CoordinateReference): { x: number; y: number } {
+  if (space === 'window') return { x, y }
+  if (space === 'screenshot') {
+    const screenshot = reference.screenshot
+    if (!screenshot) {
+      throw new HostError('screenshot_required', '最近一次快照没有截图，无法按截图像素换算；重新 computer_snapshot（不要 noScreenshot），或显式传 coordinateSpace:"window"')
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= screenshot.width || y >= screenshot.height) {
+      throw new HostError('invalid_argument', `坐标 (${x}, ${y}) 超出截图 ${screenshot.width}×${screenshot.height}`)
+    }
+    if (!(screenshot.scale > 0)) {
+      throw new HostError('screenshot_required', '最近一次快照的缩放信息无效；重新 computer_snapshot 再试')
+    }
+    return { x: x / screenshot.scale, y: y / screenshot.scale }
+  }
+  if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x > 999 || y < 0 || y > 999) {
+    throw new HostError('invalid_argument', `相对坐标需要 0–999 的整数，收到 (${x}, ${y})`)
+  }
+  return {
+    x: Math.min(x / 1000 * reference.windowWidth, Math.max(0, reference.windowWidth - 1)),
+    y: Math.min(y / 1000 * reference.windowHeight, Math.max(0, reference.windowHeight - 1))
+  }
+}
 
 // Windows UI Automation provider: every call goes through one PowerShell serve process. The latest
 // snapshot per app/window is kept so an action's elementIndex can be resolved to the runtimeId the
 // sidecar matches against. Indexes are only valid for the snapshot that produced them.
 export class WindowsComputerProvider implements ComputerProvider {
-  private runtime: ComputerRuntime | null = null
+  private runtime: ComputerRequester | null = null
   private readonly cache = new Map<string, CachedSnapshot>()
   private readonly scriptPath: string | null
+  private readonly createRuntime: (scriptPath: string) => ComputerRequester
   private capabilitiesValue: ComputerCapabilities | null = null
 
-  constructor(scriptPath: string | null = computerRuntimeScriptPath()) {
+  constructor(
+    scriptPath: string | null = computerRuntimeScriptPath(),
+    createRuntime: (scriptPath: string) => ComputerRequester = (path) => new ComputerRuntime(path)
+  ) {
     this.scriptPath = scriptPath
+    this.createRuntime = createRuntime
   }
 
   async capabilities(): Promise<ComputerCapabilities> {
@@ -108,13 +166,15 @@ export class WindowsComputerProvider implements ComputerProvider {
       windowId: params.windowId,
       windowIndex: params.windowIndex,
       allowedMonitors: params.allowedMonitors,
+      ...(params.maxElements !== undefined ? { max_nodes: params.maxElements } : {}),
+      ...(params.maxDepth !== undefined ? { max_depth: params.maxDepth } : {}),
       ...screenshotOptions(params),
       restoreWindow: params.restoreWindow === true
     })
     const raw = asRecord(response.snapshot)
     if (!raw) throw new HostError('accessibility_error', '桌面控制没有返回快照')
     const result = mapSnapshot(raw, params.noScreenshot === true)
-    this.remember(params.app, raw, result.snapshot)
+    this.remember(params.app, raw, result.snapshot, result.screenshot)
     return result
   }
 
@@ -123,71 +183,129 @@ export class WindowsComputerProvider implements ComputerProvider {
     if (action.kind === 'pressKey' || action.kind === 'hotkey') {
       assertSystemShortcutAllowed(action.key, action.allowSystemShortcut === true)
     }
-    const element = actionUsesElement(action)
-      ? this.elementFor(params.app, params.windowId ?? null, actionElementIndex(action))
+    const entry = this.lookup(params.app, params.windowId ?? null)
+    const cached = entry && (params.windowId === undefined || entry.windowId === null || entry.windowId === params.windowId) ? entry : null
+    const space = actionCoordinateSpace(action)
+    const usesElement = actionUsesElement(action)
+    const dragUsesElements = action.kind === 'drag' && (action.fromElementIndex !== undefined || action.toElementIndex !== undefined)
+    const needsSnapshot = usesElement || dragUsesElements || (space !== null && space !== 'window')
+    if (needsSnapshot) {
+      if (params.snapshotId === undefined) {
+        throw new HostError('snapshot_required', '元素动作和截图/相对坐标动作必须带最新 computer_snapshot 返回的 snapshotId；先重新快照')
+      }
+      if (!cached || cached.id !== params.snapshotId) {
+        throw new HostError('stale_snapshot', 'snapshotId 不属于最新快照；先 computer_snapshot 再操作')
+      }
+    } else if (params.snapshotId !== undefined && (!cached || cached.id !== params.snapshotId)) {
+      throw new HostError('stale_snapshot', 'snapshotId 不属于最新快照；先 computer_snapshot 再操作')
+    }
+
+    const element = usesElement
+      ? this.elementFor(params.app, params.windowId ?? null, actionElementIndex(action), params.snapshotId)
       : undefined
+    const fromElement = action.kind === 'drag' && action.fromElementIndex !== undefined
+      ? this.elementFor(params.app, params.windowId ?? null, action.fromElementIndex, params.snapshotId)
+      : undefined
+    const toElement = action.kind === 'drag' && action.toElementIndex !== undefined
+      ? this.elementFor(params.app, params.windowId ?? null, action.toElementIndex, params.snapshotId)
+      : undefined
+
+    let reference: { width: number; height: number } | null = null
+    let mapPoint = (x: number, y: number) => ({ x, y })
+    if (space !== null && space !== 'window') {
+      const window = cached?.window
+      if (!cached || !window || !(window.width > 0 && window.height > 0)) {
+        throw new HostError(
+          space === 'screenshot' ? 'screenshot_required' : 'snapshot_required',
+          '坐标默认按最近一次 computer_snapshot 的截图或窗口尺寸换算；先 computer_snapshot 再操作，或显式传 coordinateSpace:"window"'
+        )
+      }
+      const coordinateReference: CoordinateReference = { windowWidth: window.width, windowHeight: window.height, screenshot: cached.screenshot }
+      mapPoint = (x, y) => mapCoordinatePoint(space, x, y, coordinateReference)
+      reference = { width: window.width, height: window.height }
+    }
+    let x: number | undefined
+    let y: number | undefined
+    let fromX: number | undefined
+    let fromY: number | undefined
+    let toX: number | undefined
+    let toY: number | undefined
+    if ((action.kind === 'click' || action.kind === 'scroll' || action.kind === 'mouseMove') && action.x !== undefined && action.y !== undefined) {
+      const mapped = mapPoint(action.x, action.y)
+      x = mapped.x
+      y = mapped.y
+    } else if (action.kind === 'drag' && action.fromX !== undefined && action.fromY !== undefined && action.toX !== undefined && action.toY !== undefined) {
+      const from = mapPoint(action.fromX, action.fromY)
+      const to = mapPoint(action.toX, action.toY)
+      fromX = from.x
+      fromY = from.y
+      toX = to.x
+      toY = to.y
+    }
+
     const response = await this.call({
       tool: operationTool(action),
       app: params.app,
       element,
-      fromElement: action.kind === 'drag' && action.fromElementIndex !== undefined
-        ? this.elementFor(params.app, params.windowId ?? null, action.fromElementIndex)
-        : undefined,
-      toElement: action.kind === 'drag' && action.toElementIndex !== undefined
-        ? this.elementFor(params.app, params.windowId ?? null, action.toElementIndex)
-        : undefined,
-      x: action.kind === 'click' || action.kind === 'scroll' ? action.x : undefined,
-      y: action.kind === 'click' || action.kind === 'scroll' ? action.y : undefined,
-      from_x: action.kind === 'drag' ? action.fromX : undefined,
-      from_y: action.kind === 'drag' ? action.fromY : undefined,
-      to_x: action.kind === 'drag' ? action.toX : undefined,
-      to_y: action.kind === 'drag' ? action.toY : undefined,
+      fromElement,
+      toElement,
+      x,
+      y,
+      from_x: fromX,
+      from_y: fromY,
+      to_x: toX,
+      to_y: toY,
       click_count: action.kind === 'click' ? action.clickCount : undefined,
-      mouse_button: action.kind === 'click' ? action.mouseButton : undefined,
-      modifiers: action.kind === 'click' ? action.modifiers : undefined,
+      hold_ms: action.kind === 'click' ? action.holdMs : undefined,
+      mouse_button: action.kind === 'click' || action.kind === 'drag' ? action.mouseButton : undefined,
+      modifiers: action.kind === 'click' || action.kind === 'drag' ? action.modifiers : undefined,
+      drag_duration_ms: action.kind === 'drag' ? action.durationMs : undefined,
+      drag_steps: action.kind === 'drag' ? action.steps : undefined,
       action: action.kind === 'secondaryAction' ? action.action : undefined,
       direction: action.kind === 'scroll' ? action.direction : undefined,
       pages: action.kind === 'scroll' ? action.pages : undefined,
-      text: action.kind === 'typeText' || action.kind === 'pasteText' ? action.text : undefined,
+      delta_lines_x: action.kind === 'scroll' ? action.deltaLinesX : undefined,
+      delta_lines_y: action.kind === 'scroll' ? action.deltaLinesY : undefined,
+      text: action.kind === 'typeText' || action.kind === 'pasteText' || action.kind === 'selectText' ? action.text : undefined,
+      select_type: action.kind === 'selectText' ? action.selectionType : undefined,
       key: action.kind === 'pressKey' || action.kind === 'hotkey' ? action.key : undefined,
       value: action.kind === 'setValue' ? action.value : undefined,
       windowId: params.windowId,
       windowIndex: params.windowIndex,
       allowedMonitors: params.allowedMonitors,
       windowBounds: null,
+      ...(params.observe !== undefined ? { observe: params.observe } : {}),
+      ...(reference ? { referenceWindowWidth: reference.width, referenceWindowHeight: reference.height } : {}),
       ...screenshotOptions(params),
-      // The MCP action tools do not ask for a screenshot; core can call computer.snapshot after.
       restoreWindow: params.restoreWindow === true
     })
-    const raw = asRecord(response.snapshot)
-    if (!raw) throw new HostError('accessibility_error', '动作已发送，但桌面控制没有返回快照')
-    const result = mapSnapshot(raw, params.noScreenshot !== false)
-    this.remember(params.app, raw, result.snapshot)
     const metadata = asRecord(response.action)
-    return {
-      ...result,
-      ...(metadata
-        ? {
-            action: {
-              path: metadata.path === 'synthetic' || metadata.path === 'clipboard' ? metadata.path : 'accessibility',
-              actionName: typeof metadata.actionName === 'string' ? metadata.actionName : null,
-              fallbackReason: typeof metadata.fallbackReason === 'string' ? metadata.fallbackReason : null,
-              delivery: metadata.delivery === 'foreground' ? 'foreground' : metadata.delivery === 'background' ? 'background' : undefined,
-              ...(asRecord(metadata.verification)
-                ? {
-                    verification: {
-                      state: asRecord(metadata.verification)?.state === 'verified' ? 'verified' as const : 'unverified' as const,
-                      property: ['focusedText', 'elementText', 'selection', 'value'].includes(String(asRecord(metadata.verification)?.property))
-                        ? asRecord(metadata.verification)?.property as 'focusedText' | 'elementText' | 'selection' | 'value'
-                        : undefined,
-                      reason: typeof asRecord(metadata.verification)?.reason === 'string' ? String(asRecord(metadata.verification)?.reason) : undefined
-                    }
+    const actionMeta: Pick<ComputerActionResult, 'action'> = metadata
+      ? {
+          action: {
+            path: metadata.path === 'synthetic' || metadata.path === 'clipboard' ? metadata.path : 'accessibility',
+            actionName: typeof metadata.actionName === 'string' ? metadata.actionName : null,
+            fallbackReason: typeof metadata.fallbackReason === 'string' ? metadata.fallbackReason : null,
+            delivery: metadata.delivery === 'foreground' ? 'foreground' : metadata.delivery === 'background' ? 'background' : undefined,
+            ...(asRecord(metadata.verification)
+              ? {
+                  verification: {
+                    state: asRecord(metadata.verification)?.state === 'verified' ? 'verified' as const : 'unverified' as const,
+                    property: ['focusedText', 'elementText', 'selection', 'value'].includes(String(asRecord(metadata.verification)?.property))
+                      ? asRecord(metadata.verification)?.property as 'focusedText' | 'elementText' | 'selection' | 'value'
+                      : undefined,
+                    reason: typeof asRecord(metadata.verification)?.reason === 'string' ? String(asRecord(metadata.verification)?.reason) : undefined
                   }
-                : {})
-            }
+                }
+              : {})
           }
-        : {})
-    }
+        }
+      : {}
+    const raw = asRecord(response.snapshot)
+    if (!raw) return actionMeta
+    const result = mapSnapshot(raw, params.noScreenshot === true)
+    this.remember(params.app, raw, result.snapshot, result.screenshot)
+    return { ...result, ...actionMeta }
   }
 
   dispose(): void {
@@ -199,7 +317,7 @@ export class WindowsComputerProvider implements ComputerProvider {
 
   private async call(operation: Raw): Promise<Raw> {
     if (!this.scriptPath) throw new HostError('computer-unavailable', '没有找到桌面控制运行时 runtime.ps1')
-    this.runtime ??= new ComputerRuntime(this.scriptPath)
+    this.runtime ??= this.createRuntime(this.scriptPath)
     const response = await this.runtime.request(operation)
     if (response.ok !== true) {
       throw mapRuntimeError(typeof response.error === 'string' ? response.error : '桌面控制失败')
@@ -207,9 +325,12 @@ export class WindowsComputerProvider implements ComputerProvider {
     return response
   }
 
-  private elementFor(app: string, windowId: number | null, index: number): Raw {
+  private elementFor(app: string, windowId: number | null, index: number, snapshotId?: string): Raw {
     const cached = this.lookup(app, windowId)
-    const element = cached?.elements.get(index)
+    if (!cached || snapshotId === undefined || cached.id !== snapshotId) {
+      throw new HostError('stale_snapshot', 'snapshotId 不属于最新快照；先 computer_snapshot 再操作')
+    }
+    const element = cached.elements.get(index)
     if (!element) {
       throw new HostError('element_not_found', `elementIndex ${index} 不在这个应用的最新快照里；请先调用 computer_snapshot，并使用最新快照里的索引`)
     }
@@ -225,13 +346,19 @@ export class WindowsComputerProvider implements ComputerProvider {
     return null
   }
 
-  private remember(app: string, rawSnapshot: Raw, snapshot: ComputerSnapshot): void {
+  private remember(app: string, rawSnapshot: Raw, snapshot: ComputerSnapshot, screenshot: ComputerSnapshotResult['screenshot']): void {
     const rawElements = new Map<number, Raw>()
     for (const value of asArray(rawSnapshot.elements)) {
       const item = asRecord(value)
       if (item && typeof item.index === 'number') rawElements.set(item.index, item)
     }
-    const cached: CachedSnapshot = { windowId: snapshot.window.id, elements: rawElements }
+    const cached: CachedSnapshot = {
+      id: snapshot.id,
+      windowId: snapshot.window.id,
+      elements: rawElements,
+      window: snapshot.window.width > 0 && snapshot.window.height > 0 ? { width: snapshot.window.width, height: snapshot.window.height } : null,
+      screenshot: screenshot ? { width: screenshot.width, height: screenshot.height, scale: screenshot.scale } : null
+    }
     for (const key of this.cacheKeys(app, snapshot.window.id)) this.cache.set(key, cached)
     for (const key of this.cacheKeys(snapshot.app.name, snapshot.window.id)) this.cache.set(key, cached)
     for (const key of this.cacheKeys(`pid:${snapshot.app.pid}`, snapshot.window.id)) this.cache.set(key, cached)
@@ -282,7 +409,9 @@ function screenshotOptions(params: ComputerSnapshotParams | ComputerActionParams
 export function operationTool(action: ComputerAction): string {
   switch (action.kind) {
     case 'click': return 'click'
+    case 'mouseMove': return 'mouse_move'
     case 'secondaryAction': return 'perform_secondary_action'
+    case 'selectText': return 'select_text'
     case 'scroll': return 'scroll'
     case 'drag': return 'drag'
     case 'typeText': return 'type_text'
@@ -295,9 +424,12 @@ export function operationTool(action: ComputerAction): string {
 
 export function actionUsesElement(action: ComputerAction): boolean {
   switch (action.kind) {
-    case 'click': return action.elementIndex !== undefined
+    case 'click':
+    case 'mouseMove':
+      return action.elementIndex !== undefined
     case 'secondaryAction':
     case 'setValue':
+    case 'selectText':
       return true
     case 'scroll': return action.elementIndex !== undefined
     case 'typeText': return action.elementIndex !== undefined
@@ -308,11 +440,13 @@ export function actionUsesElement(action: ComputerAction): boolean {
 export function actionElementIndex(action: ComputerAction): number {
   switch (action.kind) {
     case 'click':
+    case 'mouseMove':
     case 'scroll':
     case 'typeText':
       return action.elementIndex ?? 0
     case 'secondaryAction':
     case 'setValue':
+    case 'selectText':
       return action.elementIndex
     default:
       return 0
@@ -517,7 +651,7 @@ export function assertSystemShortcutAllowed(key: string, allow: boolean): void {
 
 export function mapRuntimeError(message: string): HostError {
   const text = message.trim() || '桌面控制失败'
-  const coded = /^(background_unavailable|element_not_enabled|monitor_not_allowed|unsupported_capability):/.exec(text)?.[1]
+  const coded = /^(background_unavailable|element_not_enabled|monitor_not_allowed|unsupported_capability|window_changed|screenshot_required|snapshot_required|stale_snapshot):/.exec(text)?.[1]
   if (coded) return new HostError(coded, text)
   if (/appBlocked|app blocked/i.test(text)) return new HostError('app_blocked', text)
   if (/sensitive_target/i.test(text)) return new HostError('sensitive_target', text)

@@ -11,6 +11,14 @@ export const COMPUTER_WAIT_MAX_TIMEOUT_MS = 120_000
 const NonNegativeInteger = z.number().int().nonnegative()
 const FiniteNumber = z.number().finite()
 
+// 坐标约定：省略时按最近一次返回给模型的截图（像素）；window 是窗口内像素，relative 是 0–999 的千分比。
+export const ComputerCoordinateSpace = z.enum(['window', 'screenshot', 'relative'])
+export type ComputerCoordinateSpace = z.infer<typeof ComputerCoordinateSpace>
+
+// 动作后的界面观察：none 不读界面，tree 只读无障碍树，screenshot 读树并截图。
+export const ComputerActionObserve = z.enum(['none', 'tree', 'screenshot'])
+export type ComputerActionObserve = z.infer<typeof ComputerActionObserve>
+
 // 一个可被控制的应用。bundleId 在 Windows 上就是进程名。
 export const ComputerApp = z.object({
   name: z.string().max(500),
@@ -143,8 +151,12 @@ export const ComputerActionMetadata = z.object({
 })
 export type ComputerActionMetadata = z.infer<typeof ComputerActionMetadata>
 
-export const ComputerActionResult = ComputerSnapshotResult.extend({
-  action: ComputerActionMetadata.optional()
+// 动作回执：observe 为 none 时不带 snapshot/screenshot/screenshotStatus。
+export const ComputerActionResult = z.object({
+  action: ComputerActionMetadata.optional(),
+  snapshot: ComputerSnapshot.optional(),
+  screenshot: ComputerScreenshot.nullable().optional(),
+  screenshotStatus: ComputerScreenshotStatus.optional()
 })
 export type ComputerActionResult = z.infer<typeof ComputerActionResult>
 
@@ -249,6 +261,9 @@ export const ComputerSnapshotParams = z
     app: z.string().trim().min(1).max(500),
     ...WindowTarget.shape,
     restoreWindow: z.boolean().optional(),
+    // 单次快照的遍历上限；省略用运行时默认值（1200 节点 / 64 层）。
+    maxElements: z.number().int().min(1).max(10000).optional(),
+    maxDepth: z.number().int().min(1).max(100).optional(),
     allowedMonitors: AllowedMonitors,
     ...ScreenshotOptions.shape
   })
@@ -267,15 +282,33 @@ export const ComputerAction = z.union([
       elementIndex: NonNegativeInteger.optional(),
       x: FiniteNumber.optional(),
       y: FiniteNumber.optional(),
+      coordinateSpace: ComputerCoordinateSpace.optional(),
       clickCount: z.number().int().min(1).max(10).optional(),
       mouseButton: z.enum(['left', 'right', 'middle']).optional(),
-      modifiers: z.string().trim().max(100).optional()
+      modifiers: z.string().trim().max(100).optional(),
+      // 每次按下到抬起的毫秒数；省略沿用运行时的普通点击节奏。
+      holdMs: z.number().int().min(0).max(5000).optional()
     })
     .superRefine((action, ctx) => {
       const hasElement = action.elementIndex !== undefined
       const hasPoint = action.x !== undefined || action.y !== undefined
       if (hasElement === hasPoint || (hasPoint && (action.x === undefined || action.y === undefined))) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'click 需要 elementIndex，或同时给 x 和 y' })
+      }
+    }),
+  z
+    .object({
+      kind: z.literal('mouseMove'),
+      elementIndex: NonNegativeInteger.optional(),
+      x: FiniteNumber.optional(),
+      y: FiniteNumber.optional(),
+      coordinateSpace: ComputerCoordinateSpace.optional()
+    })
+    .superRefine((action, ctx) => {
+      const hasElement = action.elementIndex !== undefined
+      const hasPoint = action.x !== undefined || action.y !== undefined
+      if (hasElement === hasPoint || (hasPoint && (action.x === undefined || action.y === undefined))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'mouseMove 需要 elementIndex，或同时给 x 和 y' })
       }
     }),
   z.object({
@@ -289,14 +322,29 @@ export const ComputerAction = z.union([
       elementIndex: NonNegativeInteger.optional(),
       x: FiniteNumber.optional(),
       y: FiniteNumber.optional(),
-      direction: z.enum(['up', 'down', 'left', 'right']),
-      pages: z.number().finite().positive().max(100).optional()
+      coordinateSpace: ComputerCoordinateSpace.optional(),
+      direction: z.enum(['up', 'down', 'left', 'right']).optional(),
+      pages: z.number().finite().positive().max(100).optional(),
+      // 精确行增量（-10..10，正数显示上方/左侧内容），与 direction/pages 二选一。
+      deltaLinesX: z.number().int().min(-10).max(10).optional(),
+      deltaLinesY: z.number().int().min(-10).max(10).optional()
     })
     .superRefine((action, ctx) => {
       const hasElement = action.elementIndex !== undefined
       const hasPoint = action.x !== undefined || action.y !== undefined
       if (hasElement === hasPoint || (hasPoint && (action.x === undefined || action.y === undefined))) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'scroll 需要 elementIndex，或同时给 x 和 y' })
+      }
+      const hasDirection = action.direction !== undefined
+      const hasDelta = (action.deltaLinesX ?? 0) !== 0 || (action.deltaLinesY ?? 0) !== 0
+      if (!hasDirection && !hasDelta) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'scroll 需要 direction，或 deltaLinesX/deltaLinesY 至少一个非零' })
+      }
+      if (hasDirection && hasDelta) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'scroll 的 direction/pages 与 deltaLinesX/deltaLinesY 只能二选一' })
+      }
+      if (action.pages !== undefined && !hasDirection) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'scroll 的 pages 只能和 direction 一起用' })
       }
     }),
   z
@@ -307,7 +355,12 @@ export const ComputerAction = z.union([
       fromX: FiniteNumber.optional(),
       fromY: FiniteNumber.optional(),
       toX: FiniteNumber.optional(),
-      toY: FiniteNumber.optional()
+      toY: FiniteNumber.optional(),
+      coordinateSpace: ComputerCoordinateSpace.optional(),
+      mouseButton: z.enum(['left', 'right', 'middle']).optional(),
+      modifiers: z.string().trim().max(100).optional(),
+      durationMs: z.number().int().min(1).max(5000).optional(),
+      steps: z.number().int().min(1).max(240).optional()
     })
     .superRefine((action, ctx) => {
       const elements = action.fromElementIndex !== undefined && action.toElementIndex !== undefined
@@ -322,6 +375,12 @@ export const ComputerAction = z.union([
     kind: z.literal('typeText'),
     text: z.string().min(1).max(100_000),
     elementIndex: NonNegativeInteger.optional()
+  }),
+  z.object({
+    kind: z.literal('selectText'),
+    elementIndex: NonNegativeInteger,
+    text: z.string().min(1).max(10_000),
+    selectionType: z.enum(['text', 'cursor_before', 'cursor_after']).optional()
   }),
   z.object({
     kind: z.literal('pressKey'),
@@ -346,6 +405,10 @@ export const ComputerActionParams = z
   .object({
     app: z.string().trim().min(1).max(500),
     action: ComputerAction,
+    // 元素动作必须带最新快照的 id；坐标动作带它时也校验，避免拿旧截图的几何去点。
+    snapshotId: z.string().trim().min(1).max(200).optional(),
+    // 不传时保持旧行为：动作后返回一棵新树（tool 层默认发 none，按需请求观察）。
+    observe: ComputerActionObserve.optional(),
     ...WindowTarget.shape,
     restoreWindow: z.boolean().optional(),
     allowedMonitors: AllowedMonitors,

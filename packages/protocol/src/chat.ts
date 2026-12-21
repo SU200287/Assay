@@ -92,7 +92,14 @@ export const ChatSettings = z.object({
   // Whether agents may read and drive other applications on this machine (OS-level computer use).
   // Off by default: it reaches beyond Antumi's own windows. Read at each agent start. Older cores
   // omit it.
-  computerUse: z.boolean().optional()
+  computerUse: z.boolean().optional(),
+  // Prepare context summaries in the background while Claude Code, Codex or OpenCode works.
+  // Off by default: precomputed summaries spend extra usage even if the chat ends before compacting.
+  // Read at each agent start. Older cores omit it.
+  backgroundCompaction: z.boolean().optional(),
+  // Whether hovering a link may fetch its preview card (web pages; GitHub metadata still uses the
+  // API). On by default; older cores omit it.
+  linkPreviews: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -351,6 +358,14 @@ export const ChatItem = z.discriminatedUnion('kind', [
   }),
   Base.extend({
     kind: z.literal('turn'),
+    // Where this turn's time went, as its driver's stream reported it: time from turn start to the
+    // first streamed output token, summed streaming spans (decode time, excluding tool waits and
+    // request gaps), and accumulated tool durations. Older cores omit it.
+    timing: z.object({
+      ttftMs: z.number().int().nonnegative().nullable(),
+      decodeMs: z.number().int().nonnegative().nullable(),
+      toolMs: z.number().int().nonnegative().nullable()
+    }).optional(),
     state: ChatTurnState.catch('completed'),
     failureReason: WorkFailureReason.optional().catch(undefined),
     error: z.string().nullable(),

@@ -18,6 +18,8 @@ const runnable = process.platform === 'win32' && existsSync(runtime) && existsSy
 type Probe = {
   pointer: [number, number]
   outside: string | null
+  referenceMatch: string | null
+  referenceMismatch: string | null
   monitors: Array<{ index: number; id: string; primary: boolean; width: number; height: number; dpi: number | null }>
   blocked: string | null
   sensitive: string | null
@@ -36,12 +38,16 @@ function probe(): Probe {
     '$p=Get-OrcaPointerPoint $null $null 10 20 "x" "y" $frame',
     '$outside=$null',
     'try { [void](Get-OrcaPointerPoint $null $null 1000 20 "x" "y" $frame) } catch { $outside=[string]$_.Exception.Message }',
+    '$referenceMatch=$null',
+    'try { Assert-OrcaWindowReference $frame 800 600 } catch { $referenceMatch=[string]$_.Exception.Message }',
+    '$referenceMismatch=$null',
+    'try { Assert-OrcaWindowReference $frame 900 600 } catch { $referenceMismatch=[string]$_.Exception.Message }',
     '$monitors=@(Get-OrcaMonitors)',
     '$blocked=$null',
     'try { [void](Assert-OrcaProcessAllowed ([pscustomobject]@{ProcessName="1Password";MainWindowTitle="";Id=1}) "Vault") } catch { $blocked=[string]$_.Exception.Message }',
     '$sensitive=Get-OrcaSensitiveTargetReason ([pscustomobject]@{ProcessName="chrome";MainWindowTitle="Saved passwords";Id=2}) $null "Saved passwords - Google Chrome"',
     '$safe=Get-OrcaSensitiveTargetReason ([pscustomobject]@{ProcessName="notepad";MainWindowTitle="Untitled";Id=3}) $null "Untitled - Notepad"',
-    '[pscustomobject]@{pointer=@([int]$p.x,[int]$p.y);outside=$outside;monitors=$monitors;blocked=$blocked;sensitive=$sensitive;safe=$safe} | ConvertTo-Json -Depth 6 -Compress'
+    '[pscustomobject]@{pointer=@([int]$p.x,[int]$p.y);outside=$outside;referenceMatch=$referenceMatch;referenceMismatch=$referenceMismatch;monitors=$monitors;blocked=$blocked;sensitive=$sensitive;safe=$safe} | ConvertTo-Json -Depth 6 -Compress'
   ].join('; ')
   const result = spawnSync(
     powerShell,
@@ -69,6 +75,11 @@ describe.skipIf(!runnable)('Windows sidecar coordinate mapping and refusals', ()
 
   it('refuses points outside the target window', () => {
     expect(probe().outside).toContain('outside the target window')
+  })
+
+  it('refuses coordinate input after the window was resized', () => {
+    expect(probe().referenceMatch).toBeNull()
+    expect(probe().referenceMismatch).toContain('window_changed')
   })
 
   it('enumerates at least one monitor with a stable device id', () => {

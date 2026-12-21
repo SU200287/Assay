@@ -8,6 +8,7 @@ import {
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
 import { confirmAction } from '../ui/confirm'
+import { CopyButton } from '../ui/CopyButton'
 import { focusTerminal, keepTerminal } from './terminal-focus'
 import { openWithAppsOf, worktreeConversationId } from './worktree-actions'
 import { cleanOneByOne, cleanedCount, type CleanProgress } from './worktree-cleaning'
@@ -102,7 +103,7 @@ function WorktreeRowView({
   apps,
   onOpen,
   onTerminal,
-  onCopyPath,
+  copyPath,
   onOpenWith,
   onToggle,
   onClean
@@ -117,7 +118,7 @@ function WorktreeRowView({
   apps: readonly { id: string; name: string }[]
   onOpen: () => void
   onTerminal: () => void
-  onCopyPath: () => void
+  copyPath: string
   onOpenWith: (app: string) => void
   onToggle: () => void
   onClean: () => void
@@ -176,9 +177,7 @@ function WorktreeRowView({
           <button type="button" className="btn small ghost" disabled={busy} onClick={onTerminal} title="在这个工作树里打开终端">
             终端
           </button>
-          <button type="button" className="btn small ghost" disabled={busy} onClick={onCopyPath} title="复制工作树路径">
-            路径
-          </button>
+          <CopyButton text={copyPath} label="路径" copiedLabel="已复制" failedLabel="失败" className="btn small ghost" disabled={busy} title="复制工作树路径" />
           {apps.length ? (
             <select
               className="wt-app-select"
@@ -469,15 +468,6 @@ export function WorktreesPanel() {
     }
   }
 
-  const copyPath = async (path: string) => {
-    try {
-      await navigator.clipboard.writeText(path)
-      notify('已复制工作树路径')
-    } catch (error) {
-      notify(`复制失败：${messageOf(error)}`)
-    }
-  }
-
   const openWithApp = async (path: string, app: string) => {
     const bridge = window.antumi?.openWith
     if (!bridge) return
@@ -624,7 +614,7 @@ export function WorktreesPanel() {
                             apps={apps}
                             onOpen={() => void openRow(row)}
                             onTerminal={() => void openTerminal(row)}
-                            onCopyPath={() => void copyPath(row.worktree.path)}
+                            copyPath={row.worktree.path}
                             onOpenWith={(app) => void openWithApp(row.worktree.path, app)}
                             onToggle={() => toggle(row.worktree.path)}
                             onClean={() => void runClean([row.worktree.path])}

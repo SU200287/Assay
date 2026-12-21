@@ -1219,7 +1219,7 @@ export class AcpDriver implements ChatDriver {
         const id = `${kind}:${this.turn.ref}:${++this.turn.blocks}`
         this.items.put({ id, kind, text, streaming: true }, at)
         this.turn.block = id
-      } else this.items.append(previous.id, text)
+      } else this.items.append(previous.id, text, at)
       if (kind === 'assistant' && text) {
         if (this.turn.separateText) {
           if (!text.startsWith('\n')) this.turn.text += '\n\n'

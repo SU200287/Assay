@@ -94,6 +94,20 @@ describe('GitHubClient', () => {
     expect(h.asked()[1]?.path).toBe('/repos/flyhero/antumi/pulls?head=flyhero%3Aantumi%2Fabc&state=all&sort=updated&direction=desc&per_page=10')
   })
 
+  it('builds a link preview card for a pull request with checks and diff size', async () => {
+    const h = harness((call) => {
+      if (call.path === '/repos/flyhero/antumi/pulls/7') return Response.json({ ...pull({ state: 'open', draft: false }), additions: 12, deletions: 3, comments: 2 })
+      if (call.path.includes('/check-runs')) return Response.json({ check_runs: [{ id: 1, name: 'ci', status: 'completed', conclusion: 'success', html_url: null, completed_at: null }] })
+      if (call.path.includes('/status')) return Response.json({ statuses: [] })
+      return Response.json({})
+    })
+    const result = await h.client.linkPreview('flyhero', 'antumi', 'pull', 7)
+    expect(result).toEqual({
+      title: 'Add PRs',
+      github: { kind: 'pull', number: 7, state: 'open', draft: false, checks: 'passing', additions: 12, deletions: 3, comments: 2 }
+    })
+  })
+
   it('creates a pull request with the fields as given', async () => {
     const h = harness()
     await h.client.createPull(repo, { title: 'Add PRs', body: 'Why.', head: 'antumi/abc', base: 'main', draft: true })

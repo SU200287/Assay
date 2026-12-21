@@ -101,11 +101,25 @@ export function settingsAccountAnchor(agent: string, id: string): string {
   return `settings-instance-account-${agent}-${id}`
 }
 
+export const CARD_LINK_PREVIEW: CardSpec = {
+  id: 'link-previews',
+  title: '链接预览',
+  description: '悬停终端里的链接时显示预览卡片；关闭后不请求网页，GitHub 仍可用已登录凭据读取。',
+  keywords: ['link', 'preview', 'hover', 'url', '链接', '预览', '悬停', '网页']
+}
+
 export const CARD_COMPUTER: CardSpec = {
   id: 'computer-use',
   title: '桌面控制',
   description: '允许 Agent 读取并操作这台电脑上的其他应用窗口；默认关闭。',
   keywords: ['computer', 'use', '桌面', '控制', '截图', '点击', '输入', '辅助功能', '屏幕录制', '权限']
+}
+
+export const CARD_POWER: CardSpec = {
+  id: 'power',
+  title: '保持唤醒',
+  description: 'Agent 工作或预约任务等待时阻止电脑休眠，并可让屏幕保持常亮。',
+  keywords: ['power', 'awake', 'sleep', 'screen', 'display', '保持唤醒', '休眠', '屏幕常亮', '电源', '亮屏']
 }
 
 export const CARD_UPDATE: CardSpec = {
@@ -162,6 +176,13 @@ export const CARD_PERMISSION: CardSpec = {
   title: '默认权限模式',
   description: '新建会话的默认权限；输入框输入 /plan 只让这一条消息使用规划模式。',
   keywords: ['permission', '权限', '默认', 'plan', '规划', '放行', 'confirm']
+}
+
+export const CARD_COMPACTION: CardSpec = {
+  id: 'compaction',
+  title: '后台压缩',
+  description: 'Claude Code、Codex 或 OpenCode 工作中提前准备上下文摘要，长会话不必卡在压缩上。',
+  keywords: ['compact', 'compaction', 'context', 'summary', '背景压缩', '上下文', '摘要', '长会话']
 }
 
 export const CARD_MCP: CardSpec = {
@@ -234,7 +255,7 @@ export const CATEGORY_BY_ID: Record<CategoryId, CategorySpec> = {
     description: '桌面控制、软件更新、首次引导与工作台的基础行为。',
     icon: 'gear',
     keywords: ['general', '通用', '基础', '桌面', 'computer', '引导', 'onboarding', '更新', 'update'],
-    cards: [CARD_COMPUTER, CARD_UPDATE, CARD_ONBOARDING]
+    cards: [CARD_POWER, CARD_LINK_PREVIEW, CARD_COMPUTER, CARD_UPDATE, CARD_ONBOARDING]
   },
   shortcuts: {
     id: 'shortcuts',
@@ -258,7 +279,7 @@ export const CATEGORY_BY_ID: Record<CategoryId, CategorySpec> = {
     description: '本机 Agent CLI、账号与模型 Provider。',
     icon: 'users',
     keywords: ['agent', '智能体', '本机', 'cli', '账号', 'provider', '模型', '安装', '登录'],
-    cards: [CARD_AGENT_CLI, CARD_ACCOUNTS, CARD_PROVIDERS, CARD_PERMISSION]
+    cards: [CARD_AGENT_CLI, CARD_ACCOUNTS, CARD_PROVIDERS, CARD_PERMISSION, CARD_COMPACTION]
   },
   extensions: {
     id: 'extensions',
@@ -316,6 +337,30 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     title: '桌面控制开关',
     description: '开启或关闭 Agent 读取并操作其他应用窗口的能力。',
     keywords: ['computer', 'desktop', 'control', '开关', '截图', '点击', '输入', '权限']
+  },
+  {
+    id: 'power-awake',
+    sectionId: 'general',
+    cardId: CARD_POWER.id,
+    title: '保持电脑唤醒',
+    description: '始终、仅在 Agent 工作或预约任务等待时，或关闭；阻止电脑进入休眠。',
+    keywords: ['awake', 'sleep', 'power', '保持唤醒', '休眠', '电源', '始终', '自动']
+  },
+  {
+    id: 'keep-screen-on',
+    sectionId: 'general',
+    cardId: CARD_POWER.id,
+    title: '保持屏幕常亮',
+    description: '在保持电脑唤醒生效时阻止屏幕关闭；默认关闭，屏幕可正常熄灭。',
+    keywords: ['screen', 'display', 'awake', '屏幕', '常亮', '亮屏', '熄屏']
+  },
+  {
+    id: 'link-previews',
+    sectionId: 'general',
+    cardId: CARD_LINK_PREVIEW.id,
+    title: '链接预览',
+    description: '悬停终端里的链接时显示预览卡片；关闭后不请求网页。',
+    keywords: ['link', 'preview', 'hover', 'url', '链接', '预览', '悬停', '网页']
   },
   {
     id: 'update-check',
@@ -380,6 +425,14 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     title: '新会话默认权限',
     description: '选择之后新建会话使用的权限模式。',
     keywords: ['permission', 'default', 'mode', '权限', '默认', '新会话', '规划', '只读', '自动']
+  },
+  {
+    id: 'background-compaction',
+    sectionId: 'agent',
+    cardId: CARD_COMPACTION.id,
+    title: '后台压缩',
+    description: '在 Agent 工作时提前准备上下文摘要；默认关闭，避免提前消耗额度。',
+    keywords: ['compact', 'compaction', 'context', 'summary', '后台压缩', '上下文', '摘要', '长会话']
   },
   {
     id: 'diagnostics-export',

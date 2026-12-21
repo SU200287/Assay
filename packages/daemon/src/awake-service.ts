@@ -1,11 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 
 const RETRY_MS = 30_000
+// systemd-inhibit grew the idle lock in systemd 257; older releases keep the screen as they did.
+const SYSTEMD_IDLE_MIN = 257
 
 export type AwakeBackendStatus = {
   active: boolean
   supported: boolean
   problem: string | null
+  screenSupported?: boolean
 }
 
 type SpawnProcess = (
@@ -14,7 +17,12 @@ type SpawnProcess = (
   options: { stdio: ['pipe', 'ignore', 'ignore']; windowsHide: boolean }
 ) => ChildProcess
 
-const WINDOWS_ASSERTION = `
+// ES_SYSTEM_REQUIRED keeps the machine awake; ES_DISPLAY_REQUIRED also keeps the screen on.
+function windowsAssertion(screen: boolean): string {
+  const flags = screen
+    ? '$continuous -bor $systemRequired -bor $displayRequired'
+    : '$continuous -bor $systemRequired'
+  return `
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -25,45 +33,78 @@ public static class AntumiAwake {
 '@
 $continuous = 0x80000000
 $systemRequired = 0x00000001
-while ($true) {
-  [AntumiAwake]::SetThreadExecutionState($continuous -bor $systemRequired) | Out-Null
+${screen ? '$displayRequired = 0x00000002\n' : ''}while ($true) {
+  [AntumiAwake]::SetThreadExecutionState(${flags}) | Out-Null
   Start-Sleep -Seconds 30
 }
 `
+}
 
-function command(platform: NodeJS.Platform): { file: string; args: string[] } | null {
-  if (platform === 'darwin') return { file: '/usr/bin/caffeinate', args: ['-i', '-s'] }
+// `idleSupported`: the Linux daemon can ask systemd-inhibit to hold the display on as well.
+export function awakeCommand(
+  platform: NodeJS.Platform,
+  screen: boolean,
+  idleSupported: boolean
+): { file: string; args: string[] } | null {
+  if (platform === 'darwin') return { file: '/usr/bin/caffeinate', args: ['-i', '-s', ...(screen ? ['-d'] : [])] }
   if (platform === 'linux') {
     return {
       file: 'systemd-inhibit',
-      args: ['--what=sleep:handle-lid-switch', '--why=Assay agent is working', '--mode=block', 'cat']
+      args: [
+        `--what=sleep:handle-lid-switch${screen && idleSupported ? ':idle' : ''}`,
+        '--why=Assay agent is working',
+        '--mode=block',
+        'cat'
+      ]
     }
   }
   if (platform === 'win32') {
     return {
       file: 'powershell.exe',
-      args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_ASSERTION]
+      args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', windowsAssertion(screen)]
     }
   }
   return null
 }
 
+function detectLinuxSystemdMajor(): number | null {
+  if (process.platform !== 'linux') return null
+  try {
+    const result = spawnSync('systemctl', ['--version'], { encoding: 'utf8', timeout: 1500, windowsHide: true })
+    const match = /^systemd\s+(\d+)/.exec((result.stdout ?? '').trim())
+    return match ? Number(match[1]) : null
+  } catch {
+    return null
+  }
+}
+
 export class AwakeService {
   private process: ChildProcess | null = null
   private desired = false
+  private screen = false
   private leaseTimer: NodeJS.Timeout | null = null
   private retryTimer: NodeJS.Timeout | null = null
   private problem: string | null = null
-  private readonly launch: { file: string; args: string[] } | null
+  private readonly supported: boolean
+  private readonly screenSupported: boolean
+  private readonly idleSupported: boolean
 
   constructor(
     private readonly platform: NodeJS.Platform = process.platform,
-    private readonly spawnProcess: SpawnProcess = spawn
+    private readonly spawnProcess: SpawnProcess = spawn,
+    linuxSystemdMajor: number | null = detectLinuxSystemdMajor()
   ) {
-    this.launch = command(this.platform)
+    const idle = platform === 'linux' && linuxSystemdMajor !== null && linuxSystemdMajor >= SYSTEMD_IDLE_MIN
+    this.idleSupported = idle
+    this.supported = awakeCommand(platform, false, idle) !== null
+    this.screenSupported = platform === 'darwin' || platform === 'win32' || idle
   }
 
-  set(active: boolean, leaseMs: number): AwakeBackendStatus {
+  set(active: boolean, leaseMs: number, screen = false): AwakeBackendStatus {
+    const nextScreen = active && screen && this.screenSupported
+    // Changing whether the display is held needs a new assertion process; an active one is replaced.
+    const relaunch = this.process !== null && nextScreen !== this.screen
+    this.screen = nextScreen
     this.desired = active
     this.clearLease()
     if (!active) {
@@ -75,6 +116,7 @@ export class AwakeService {
       this.stop()
     }, leaseMs)
     this.leaseTimer.unref()
+    if (relaunch) this.stop()
     this.start()
     return this.status()
   }
@@ -82,8 +124,9 @@ export class AwakeService {
   status(): AwakeBackendStatus {
     return {
       active: this.process !== null,
-      supported: this.launch !== null,
-      problem: this.launch ? this.problem : `unsupported platform: ${this.platform}`
+      supported: this.supported,
+      problem: this.supported ? this.problem : `unsupported platform: ${this.platform}`,
+      screenSupported: this.screenSupported
     }
   }
 
@@ -94,9 +137,11 @@ export class AwakeService {
   }
 
   private start(): void {
-    if (!this.desired || this.process || !this.launch) return
+    if (!this.desired || this.process || !this.supported) return
+    const launch = awakeCommand(this.platform, this.screen, this.idleSupported)
+    if (!launch) return
     this.problem = null
-    const child = this.spawnProcess(this.launch.file, this.launch.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    const child = this.spawnProcess(launch.file, launch.args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
     this.process = child
     child.once('error', (error) => {
       if (this.process !== child) return

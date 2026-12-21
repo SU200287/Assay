@@ -464,6 +464,11 @@ export class ChatHost {
     return [...this.lives.values()].filter((live) => live.lastActive < before && this.isIdle(live)).map((live) => live.conversationId)
   }
 
+  // Every live chat that is idle right now, for a launch-time setting change to take effect.
+  allIdle(): string[] {
+    return [...this.lives.values()].filter((live) => this.isIdle(live)).map((live) => live.conversationId)
+  }
+
   private isIdle(live: Live): boolean {
     return live.attached && live.driver.ready() && live.driver.activity() === 'idle' && this.queued(live).length === 0
   }

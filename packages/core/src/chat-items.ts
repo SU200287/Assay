@@ -1,5 +1,7 @@
 import { validChatReferences, type ChatReference, type ChatItem } from '@antumi/protocol'
 
+type TurnTiming = { ttftMs: number | null; decodeMs: number | null; toolMs: number | null }
+
 // An item as a driver writes it; the book stamps the stage, revision and first-seen time.
 export type ChatItemBody = ChatItem extends infer Item
   ? Item extends ChatItem
@@ -50,7 +52,36 @@ export class ChatItems {
     this.references.set(`u:${ref}`, references)
   }
 
-  constructor(private readonly stageId: string) {}
+  constructor(private readonly stageId: string, private readonly now: () => number = () => Date.now()) {}
+
+  // Stream timing for the turn under way: the first delta and every streamed item's span. Each
+  // turn's timings are consumed by the turn item written at its end.
+  private streamFirstAt: number | null = null
+  private readonly streamSpans = new Map<string, { first: number; last: number }>()
+
+  private takeTiming(turnEndAt: number, durationMs: number | null): TurnTiming | null {
+    const turnStart = durationMs !== null ? turnEndAt - durationMs : null
+    const spans = [...this.streamSpans.values()].filter((span) => turnStart === null || span.first >= turnStart)
+    const decodeTotal = spans.reduce((total, span) => total + Math.max(0, span.last - span.first), 0)
+    const firstAt = this.streamFirstAt
+    const ttftMs = turnStart !== null && firstAt !== null && firstAt >= turnStart ? firstAt - turnStart : null
+    let toolMs: number | null = null
+    if (turnStart !== null) {
+      let total = 0
+      let any = false
+      for (const item of this.items.values()) {
+        if (item.kind !== 'tool' || item.status === 'running' || item.durationMs === undefined) continue
+        if (item.at < turnStart) continue
+        total += item.durationMs
+        any = true
+      }
+      toolMs = any ? total : null
+    }
+    this.streamFirstAt = null
+    this.streamSpans.clear()
+    if (ttftMs === null && decodeTotal === 0 && toolMs === null) return null
+    return { ttftMs, decodeMs: decodeTotal > 0 ? decodeTotal : null, toolMs }
+  }
 
   get(id: string): ChatItem | undefined {
     return this.items.get(id)
@@ -64,6 +95,14 @@ export class ChatItems {
       if (references) body = { ...body, references: validChatReferences(body.text, references) }
     }
     const previous = this.items.get(body.id)
+    if (body.kind === 'turn' && body.timing === undefined) {
+      if (previous?.kind === 'turn' && previous.timing !== undefined) {
+        body = { ...body, timing: previous.timing }
+      } else {
+        const timing = this.takeTiming(at, body.durationMs ?? null)
+        if (timing !== null) body = { ...body, timing }
+      }
+    }
     const item: ChatItem = { ...body, stageId: this.stageId, revision: (previous?.revision ?? 0) + 1, at: previous?.at ?? at }
     if (!previous) {
       this.order.push(body.id)
@@ -86,13 +125,17 @@ export class ChatItems {
   }
 
   // Streamed text: sent on as a delta unless the whole item goes out in the same batch anyway.
-  append(id: string, text: string): void {
+  append(id: string, text: string, at: number = this.now()): void {
     const item = this.items.get(id)
     if (!text || !item || (item.kind !== 'assistant' && item.kind !== 'reasoning')) {
       return
     }
     this.items.set(id, { ...item, text: item.text + text })
     this.deltas.set(id, (this.deltas.get(id) ?? '') + text)
+    if (this.streamFirstAt === null || at < this.streamFirstAt) this.streamFirstAt = at
+    const span = this.streamSpans.get(id)
+    if (span) span.last = Math.max(span.last, at)
+    else this.streamSpans.set(id, { first: at, last: at })
   }
 
   // Calls still running when their turn ends never finish: the turn stopped under them.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { AgentKind, AgentProfile, ChatContextUse, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
+import { AgentKind, AgentProfile, ChatContextUse, Conversation, ConversationChannel, ConversationMessage, ConversationStage, Goal, GoalBlocker, MessageFeedback, ProviderRoute, TaskSource } from '@antumi/protocol'
 import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
@@ -87,6 +87,32 @@ function stage(row: Record<string, unknown>): ConversationStage {
 function message(row: Record<string, unknown>): ConversationMessage {
   return ConversationMessage.parse({ ...row, complete: Boolean(row.complete) })
 }
+function goal(row: Record<string, unknown>): Goal {
+  return Goal.parse({
+    id: row.id,
+    conversationId: row.conversation_id,
+    objective: row.objective,
+    phase: row.phase,
+    blocker: parsedJson(row.blocker, GoalBlocker),
+    revision: Number(row.revision),
+    maxGoalRounds: Number(row.max_goal_rounds),
+    roundsStarted: Number(row.rounds_started),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at)
+  })
+}
+function feedbackRow(row: Record<string, unknown>): MessageFeedback {
+  return MessageFeedback.parse({
+    conversationId: row.conversation_id,
+    stageId: row.stage_id,
+    itemId: row.item_id,
+    rating: row.rating,
+    category: row.category ?? null,
+    note: row.note ?? null,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at)
+  })
+}
 
 export class ConversationStore {
   private readonly db: DatabaseSync
@@ -96,6 +122,33 @@ export class ConversationStore {
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+    // Long-running goals: one current goal per conversation, kept apart from the conversation row
+    // so a goal's revisions and round counter never rewrite the conversation itself.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS goals (
+      conversation_id TEXT PRIMARY KEY,
+      id TEXT NOT NULL,
+      objective TEXT NOT NULL,
+      phase TEXT NOT NULL,
+      blocker TEXT,
+      revision INTEGER NOT NULL,
+      max_goal_rounds INTEGER NOT NULL,
+      rounds_started INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`)
+    // Feedback on finalized assistant replies: one row per (conversation, stage, item), kept out
+    // of the conversation log and never sent to the agent.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS message_feedback (
+      conversation_id TEXT NOT NULL,
+      stage_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      rating TEXT NOT NULL,
+      category TEXT,
+      note TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (conversation_id, stage_id, item_id)
+    )`)
     // Columns added after TaskStore created the table. Each ALTER keeps every existing row: a
     // missing lifecycle value reads as the default (not settled, awake, auto-settle on).
     try {
@@ -116,6 +169,89 @@ export class ConversationStore {
   close(): void {
     if (this.chatOffsetRetry) clearTimeout(this.chatOffsetRetry)
     this.db.close()
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Conversation goals
+
+  getGoal(conversationId: string): Goal | null {
+    const row = this.db.prepare('SELECT * FROM goals WHERE conversation_id = ?').get(conversationId) as Record<string, unknown> | undefined
+    return row ? goal(row) : null
+  }
+
+  saveGoal(goal: Goal): void {
+    this.db.prepare(`INSERT INTO goals
+      (conversation_id, id, objective, phase, blocker, revision, max_goal_rounds, rounds_started, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET
+        id = excluded.id,
+        objective = excluded.objective,
+        phase = excluded.phase,
+        blocker = excluded.blocker,
+        revision = excluded.revision,
+        max_goal_rounds = excluded.max_goal_rounds,
+        rounds_started = excluded.rounds_started,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at`).run(
+      goal.conversationId,
+      goal.id,
+      goal.objective,
+      goal.phase,
+      goal.blocker === null ? null : JSON.stringify(goal.blocker),
+      goal.revision,
+      goal.maxGoalRounds,
+      goal.roundsStarted,
+      goal.createdAt,
+      goal.updatedAt
+    )
+  }
+
+  deleteGoal(conversationId: string): void {
+    this.db.prepare('DELETE FROM goals WHERE conversation_id = ?').run(conversationId)
+  }
+
+  listGoals(): Goal[] {
+    return (this.db.prepare('SELECT * FROM goals').all() as Record<string, unknown>[]).map(goal)
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Assistant message feedback
+
+  listFeedback(conversationId: string): MessageFeedback[] {
+    return (this.db.prepare('SELECT * FROM message_feedback WHERE conversation_id = ? ORDER BY created_at').all(conversationId) as Record<string, unknown>[]).map(feedbackRow)
+  }
+
+  getFeedback(conversationId: string, stageId: string, itemId: string): MessageFeedback | null {
+    const row = this.db.prepare('SELECT * FROM message_feedback WHERE conversation_id = ? AND stage_id = ? AND item_id = ?').get(conversationId, stageId, itemId) as Record<string, unknown> | undefined
+    return row ? feedbackRow(row) : null
+  }
+
+  saveFeedback(feedback: MessageFeedback): void {
+    this.db.prepare(`INSERT INTO message_feedback
+      (conversation_id, stage_id, item_id, rating, category, note, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(conversation_id, stage_id, item_id) DO UPDATE SET
+        rating = excluded.rating,
+        category = excluded.category,
+        note = excluded.note,
+        updated_at = excluded.updated_at`).run(
+      feedback.conversationId,
+      feedback.stageId,
+      feedback.itemId,
+      feedback.rating,
+      feedback.category,
+      feedback.note,
+      feedback.createdAt,
+      feedback.updatedAt
+    )
+  }
+
+  deleteFeedback(conversationId: string, stageId: string, itemId: string): void {
+    this.db.prepare('DELETE FROM message_feedback WHERE conversation_id = ? AND stage_id = ? AND item_id = ?').run(conversationId, stageId, itemId)
+  }
+
+  deleteConversationFeedback(conversationId: string): void {
+    this.db.prepare('DELETE FROM message_feedback WHERE conversation_id = ?').run(conversationId)
   }
 
   list(): Conversation[] {
@@ -534,6 +670,13 @@ export class ConversationStore {
 
   setProviderSession(id: string, providerSessionId: string): void {
     this.db.prepare('UPDATE conversation_stages SET provider_session_id = ? WHERE id = ?').run(providerSessionId, id)
+  }
+
+  // When the conversation last stored a user/assistant message; null before any. Used for the
+  // agent start note's elapsed time.
+  lastMessageAt(conversationId: string): number | null {
+    const row = this.db.prepare('SELECT created_at AS createdAt FROM conversation_messages WHERE conversation_id = ? ORDER BY sequence DESC LIMIT 1').get(conversationId) as { createdAt?: unknown } | undefined
+    return row ? Number(row.createdAt) : null
   }
 
   messages(id: string, after = 0): ConversationMessage[] {

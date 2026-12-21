@@ -21,7 +21,12 @@ const records = (name: string): ChatRecord[] => readFileSync(new URL(`./fixtures
 const items = <K extends ChatItem['kind']>(driver: PiRpc, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 const state = (driver: PiRpc) => items(driver, 'state').at(-1)
 // What a client sees, apart from when each item first showed and how often it changed.
-const shown = (driver: PiRpc) => driver.items.list().filter((item) => item.kind !== 'state').map(({ at: _at, revision: _revision, ...item }) => item)
+// Turn timing comes from transient stream deltas, which the logged frames leave out (live-only).
+const shown = (driver: PiRpc) => driver.items.list().filter((item) => item.kind !== 'state').map(({ at: _at, revision: _revision, ...item }) => {
+  if (item.kind !== 'turn') return item
+  const { timing: _timing, ...rest } = item
+  return rest
+})
 const Sent = z.looseObject({ id: z.string().optional(), type: z.string(), message: z.string().optional() })
 
 function play(name: string, options: ChatStageOptions = CAPTURED): { live: PiRpc; replayed: PiRpc } {

@@ -14,6 +14,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal as Xterm } from '@xterm/xterm'
 import type { RpcConnection, Terminal } from '@antumi/protocol'
+import { createPortal } from 'react-dom'
 import { matchesKeybindingAction } from '../app/keybindings-store'
 import { useShell } from '../app/store'
 import { useCore } from '../core/core'
@@ -45,6 +46,7 @@ import {
 import { registerTerminal, unregisterTerminal } from './terminal-registry'
 import { trackTerminalSelection, type TerminalSelectionPoint } from './terminal-selection'
 import { terminalTheme } from './terminal-theme'
+import { TerminalLinkPreviewCard, cachedLinkPreview, rememberLinkPreview, type TerminalLinkPreviewState } from './TerminalLinkPreview'
 import './terminal.css'
 
 function token(name: string, fallback: string): string {
@@ -165,7 +167,9 @@ function terminalLinks(
   lineNumber: number,
   cwd: string,
   onPreview: (url: string) => boolean,
-  onFile?: (path: string, line?: number, col?: number) => void
+  onFile?: (path: string, line?: number, col?: number) => void,
+  onHover?: (url: string, event: MouseEvent) => void,
+  onLeave?: (url: string) => void
 ) {
   const buffer = xterm.buffer.active
   let first = lineNumber - 1
@@ -201,10 +205,13 @@ function terminalLinks(
         end: { x: link.endCol, y: link.endLine + first + 1 }
       },
       activate: (_event: MouseEvent, text: string) => {
+        onLeave?.(text)
         if (!_event.shiftKey && isLocalPreview(text) && onPreview(text)) return
         // 按住 Shift 可明确选择系统浏览器。
         window.open(text, '_blank', 'noopener,noreferrer')
-      }
+      },
+      ...(onHover ? { hover: (event: MouseEvent, text: string) => onHover(text, event) } : {}),
+      ...(onLeave ? { leave: (_event: MouseEvent, text: string) => onLeave(text) } : {})
     })),
     ...files.map((file) => ({
       text: file.path,
@@ -251,6 +258,15 @@ const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function 
   const [searchFocusToken, setSearchFocusToken] = useState(0)
   const [menu, setMenu] = useState<{ x: number; y: number; selection: string } | null>(null)
   const [picked, setPicked] = useState<(TerminalSelectionPoint & { text: string }) | null>(null)
+  const [linkPreview, setLinkPreview] = useState<TerminalLinkPreviewState | null>(null)
+  const linkPreviewRef = useRef<TerminalLinkPreviewState | null>(null)
+  linkPreviewRef.current = linkPreview
+  const showPreviewTimer = useRef<number | undefined>(undefined)
+  const hidePreviewTimer = useRef<number | undefined>(undefined)
+  const hoveredLink = useRef<string | null>(null)
+  const cardHovered = useRef(false)
+  const linkHoverRef = useRef<(url: string, event: MouseEvent) => void>(() => {})
+  const linkLeaveRef = useRef<(url: string) => void>(() => {})
   const preferences = useTerminalPreferences((state) => state.preferences)
   const preferencesRef = useRef(preferences)
   preferencesRef.current = preferences
@@ -312,6 +328,59 @@ const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function 
       })
   }
 
+  const hideLinkPreviewSoon = (url?: string) => {
+    if (url && hoveredLink.current !== url) return
+    if (cardHovered.current) return
+    window.clearTimeout(showPreviewTimer.current)
+    hoveredLink.current = null
+    window.clearTimeout(hidePreviewTimer.current)
+    hidePreviewTimer.current = window.setTimeout(() => {
+      if (!hoveredLink.current) setLinkPreview(null)
+    }, 180)
+  }
+  const requestLinkPreview = (url: string, x: number, y: number) => {
+    const cached = cachedLinkPreview(url)
+    if (cached) {
+      setLinkPreview({ url, x, y, status: 'ready', data: cached })
+      return
+    }
+    setLinkPreview({ url, x, y, status: 'loading' })
+    void rpc
+      .call('links.preview', { url })
+      .then((data) => {
+        rememberLinkPreview(url, data)
+        if (hoveredLink.current === url || linkPreviewRef.current?.url === url) {
+          setLinkPreview({ url, x, y, status: 'ready', data })
+        }
+      })
+      .catch((reason: unknown) => {
+        if (hoveredLink.current === url || linkPreviewRef.current?.url === url) {
+          setLinkPreview({ url, x, y, status: 'error', error: failureText(reason) })
+        }
+      })
+  }
+  linkHoverRef.current = (url, event) => {
+    if (!/^https?:\/\//i.test(url) || !rpc.features.includes('link-previews')) return
+    window.clearTimeout(hidePreviewTimer.current)
+    hoveredLink.current = url
+    if (linkPreviewRef.current?.url === url) return
+    window.clearTimeout(showPreviewTimer.current)
+    const x = event.clientX
+    const y = event.clientY
+    // Keep the destination immediate and wait before making a network request on a passing pointer.
+    showPreviewTimer.current = window.setTimeout(() => {
+      if (hoveredLink.current === url) requestLinkPreview(url, x, y)
+    }, 350)
+  }
+  linkLeaveRef.current = (url) => {
+    hideLinkPreviewSoon(url)
+  }
+
+  useEffect(() => () => {
+    window.clearTimeout(showPreviewTimer.current)
+    window.clearTimeout(hidePreviewTimer.current)
+  }, [])
+
   useImperativeHandle(
     ref,
     () => ({
@@ -338,6 +407,13 @@ const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function 
   useEffect(() => {
     if (!active || !visible) setMenu(null)
     if (!active || !visible) setPicked(null)
+    if (!active || !visible) {
+      hoveredLink.current = null
+      cardHovered.current = false
+      window.clearTimeout(showPreviewTimer.current)
+      window.clearTimeout(hidePreviewTimer.current)
+      setLinkPreview(null)
+    }
   }, [active, visible])
 
   // 查找条开着时切回终端，把焦点放回输入框，而不是 xterm。
@@ -485,7 +561,9 @@ const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function 
               lineNumber,
               terminal.cwd,
               (url) => previewRef.current(url),
-              (path, line, col) => fileLinkRef.current(path, line, col)
+              (path, line, col) => fileLinkRef.current(path, line, col),
+              (url, event) => linkHoverRef.current(url, event),
+              (url) => linkLeaveRef.current(url)
             )
           )
         } catch {
@@ -679,6 +757,22 @@ const TerminalView = forwardRef<TerminalViewHandle, TerminalViewProps>(function 
             引用到对话
           </button>
         </TerminalSelectionAction>
+      ) : null}
+      {linkPreview ? createPortal(
+        <TerminalLinkPreviewCard
+          state={linkPreview}
+          onEnter={() => {
+            cardHovered.current = true
+            window.clearTimeout(hidePreviewTimer.current)
+            hoveredLink.current = linkPreview.url
+          }}
+          onLeave={() => {
+            cardHovered.current = false
+            hideLinkPreviewSoon()
+          }}
+          onRetry={() => requestLinkPreview(linkPreview.url, linkPreview.x, linkPreview.y)}
+        />,
+        document.body
       ) : null}
       {menu ? (
         <TerminalMenu

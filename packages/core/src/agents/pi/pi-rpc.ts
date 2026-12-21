@@ -645,7 +645,7 @@ export class PiRpc implements ChatDriver {
     if (event.type === 'text_delta' || event.type === 'thinking_delta') {
       const kind = event.type === 'text_delta' ? 'assistant' : 'reasoning'
       const id = `${kind}:${turn.ref}:${turn.messages}:${event.contentIndex ?? 0}`
-      if (this.items.get(id)) this.items.append(id, event.delta ?? '')
+      if (this.items.get(id)) this.items.append(id, event.delta ?? '', at)
       else this.items.put({ id, kind, text: event.delta ?? '', streaming: true }, at)
     }
     if (update.usage) {

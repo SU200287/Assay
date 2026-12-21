@@ -13,7 +13,9 @@ import {
   type AgentKind,
   type ChatPermissionMode,
   type ChatSettings,
+  type TitleNaming,
   type ComputerAuditEntry,
+  type ComputerAwakeStatus,
   type ComputerCapabilities,
   type ComputerMonitor,
   type LocalSkillFolder,
@@ -37,14 +39,17 @@ import {
   CARD_ACCOUNTS,
   CARD_AGENT_CLI,
   CARD_APPEARANCE_SCOPE,
+  CARD_COMPACTION,
   CARD_COMPUTER,
   CARD_DATA_DIRECTORY,
   CARD_DIAGNOSTICS,
   CARD_ENVIRONMENT,
+  CARD_LINK_PREVIEW,
   CARD_MCP,
   CARD_ONBOARDING,
   CARD_PERMISSION,
   CARD_PLUGINS,
+  CARD_POWER,
   CARD_PROVIDERS,
   CARD_SCHEDULES,
   CARD_SHORTCUTS,
@@ -132,6 +137,7 @@ import './settings.css'
 import './settings-redesign.css'
 import './settings-extensions.css'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
+import { CopyButton } from '../ui/CopyButton'
 
 type BadgeTone = 'ok' | 'warn' | 'bad' | 'neutral' | 'accent'
 
@@ -1331,6 +1337,14 @@ function GeneralCategory({
   const [audit, setAudit] = useState<ComputerAuditEntry[] | null>(null)
   const [auditLoading, setAuditLoading] = useState(false)
   const [auditError, setAuditError] = useState<string | null>(null)
+  const [awake, setAwake] = useState<ComputerAwakeStatus | null>(null)
+  const [awakeBusy, setAwakeBusy] = useState(false)
+  const [awakeStatus, setAwakeStatus] = useState<WriteStatus | null>(null)
+  const [linkPreviewBusy, setLinkPreviewBusy] = useState(false)
+  const [linkPreviewStatus, setLinkPreviewStatus] = useState<WriteStatus | null>(null)
+  const keepAwakeSupported = rpc.features.includes('keep-awake')
+  const keepScreenSupported = rpc.features.includes('keep-screen-on')
+  const linkPreviewsSupported = rpc.features.includes('link-previews')
 
   const loadComputer = useCallback(async () => {
     setComputerLoading(true)
@@ -1383,6 +1397,54 @@ function GeneralCategory({
     void loadSettings()
   }, [loadSettings])
 
+  // 保持唤醒状态由 core 维护：打开设置页读取一次，之后跟随 core 的推送更新。
+  useEffect(() => {
+    if (!keepAwakeSupported) {
+      setAwake(null)
+      return
+    }
+    let disposed = false
+    void rpc.call('system.awakeStatus', {}).then(
+      (status) => { if (!disposed) setAwake(status) },
+      (reason: unknown) => { if (!disposed) setAwakeStatus(failStatus(reason, '读取保持唤醒状态失败')) }
+    )
+    const off = rpc.on('system.awakeChanged', ({ status }) => {
+      if (!disposed) setAwake(status)
+    })
+    return () => {
+      disposed = true
+      off()
+    }
+  }, [keepAwakeSupported, rpc])
+
+  const applyAwake = async (patch: { mode?: ComputerAwakeStatus['mode']; keepScreenOn?: boolean }) => {
+    if (!awake || awakeBusy) return
+    setAwakeBusy(true)
+    setAwakeStatus({ tone: 'busy', message: '正在保存保持唤醒设置…' })
+    try {
+      const updated = await rpc.call('system.setAwakeMode', {
+        mode: patch.mode ?? awake.mode,
+        ...(keepScreenSupported ? { keepScreenOn: patch.keepScreenOn ?? awake.keepScreenOn === true } : {})
+      })
+      setAwake(updated)
+      setAwakeStatus(null)
+    } catch (reason) {
+      setAwakeStatus(failStatus(reason, '更新保持唤醒设置失败'))
+    } finally {
+      setAwakeBusy(false)
+    }
+  }
+
+  // 应用刚启动或旧宿主退出时，浏览器宿主文件可能还没就绪；桌面控制已开启时静默重试，
+  // 宿主一起来就能显示能力，不必让用户手动点重试。
+  useEffect(() => {
+    if (!settings?.computerUse || !computerError || !computerError.includes('Assay 应用')) return
+    const timer = window.setInterval(() => {
+      void loadComputer()
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [settings?.computerUse, computerError, loadComputer])
+
   const applyComputer = async (next: boolean) => {
     setBusy(true)
     setComputerStatus({ tone: 'busy', message: next ? '正在开启桌面控制…' : '正在关闭桌面控制…' })
@@ -1403,6 +1465,20 @@ function GeneralCategory({
       setComputerStatus(failStatus(reason, '更新桌面控制失败'))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const toggleLinkPreviews = async (next: boolean) => {
+    setLinkPreviewBusy(true)
+    setLinkPreviewStatus({ tone: 'busy', message: '正在保存链接预览设置…' })
+    try {
+      const updated = await rpc.call('system.setChatSettings', { linkPreviews: next })
+      setSettings(updated)
+      setLinkPreviewStatus({ tone: 'ok', message: next ? '已开启链接预览' : '已关闭网页链接预览' })
+    } catch (reason) {
+      setLinkPreviewStatus(failStatus(reason, '保存链接预览设置失败'))
+    } finally {
+      setLinkPreviewBusy(false)
     }
   }
 
@@ -1453,7 +1529,93 @@ function GeneralCategory({
   const monitorSelected = (monitor: ComputerMonitor): boolean =>
     allMonitors || monitorScopeIds.includes(monitor.id)
 
+  const awakeCount = (awake?.workingAgents ?? 0) + (awake?.scheduledRuns ?? 0)
   const cards: readonly CardContent[] = [
+    {
+      id: CARD_POWER.id,
+      content: keepAwakeSupported ? (
+        awake ? (
+          <>
+            <SettingRow
+              id="power-awake"
+              label="保持电脑唤醒"
+              description="阻止电脑进入休眠，避免正在运行的 Agent 和等待中的预约任务被睡眠打断。"
+              control={
+                <FieldSelect
+                  value={awake.mode}
+                  options={[
+                    { value: 'on', label: '始终' },
+                    { value: 'auto', label: 'Agent 工作或预约任务等待时' },
+                    { value: 'off', label: '关闭' }
+                  ]}
+                  ariaLabel="保持电脑唤醒"
+                  disabled={awakeBusy}
+                  busy={awakeBusy}
+                  onChange={(mode) => void applyAwake({ mode: mode as ComputerAwakeStatus['mode'] })}
+                />
+              }
+            />
+            {keepScreenSupported ? (
+              <SettingRow
+                id="keep-screen-on"
+                label="保持屏幕常亮"
+                description={
+                  awake.screenSupported === false
+                    ? '当前系统或后台版本不支持单独保持屏幕常亮，屏幕会随系统设置熄灭。'
+                    : '仅在保持电脑唤醒生效时阻止屏幕关闭；默认关闭，屏幕可正常熄灭。'
+                }
+                control={
+                  <Switch
+                    checked={awake.keepScreenOn === true && awake.screenSupported !== false}
+                    disabled={awakeBusy || awake.screenSupported === false}
+                    label="保持屏幕常亮"
+                    onChange={(next) => void applyAwake({ keepScreenOn: next })}
+                  />
+                }
+              />
+            ) : null}
+            <InlineStatus status={awakeStatus} />
+            <p className="sr-note">
+              {awake.supported
+                ? awake.active
+                  ? '当前正在阻止休眠' + (awakeCount > 0 ? '（' + awake.workingAgents + ' 个工作中 Agent，' + (awake.scheduledRuns ?? 0) + ' 个等待中的预约）' : '') + '。'
+                  : '当前未生效：没有正在工作的 Agent 或等待中的预约任务，或已设为关闭。'
+                : '当前环境不支持保持唤醒：' + (awake.problem ?? '未知原因')}
+            </p>
+          </>
+        ) : (
+          <CardSkeleton rows={1} label="正在读取保持唤醒状态…" />
+        )
+      ) : (
+        <p className="sr-note">当前 core 不支持保持唤醒设置。</p>
+      )
+    },
+    {
+      id: CARD_LINK_PREVIEW.id,
+      content: !linkPreviewsSupported ? (
+        <p className="sr-note">当前 core 不支持链接预览。</p>
+      ) : !settings ? (
+        <CardSkeleton rows={1} label="正在读取链接预览设置…" />
+      ) : (
+        <>
+          <SettingRow
+            id="link-previews"
+            label="链接预览"
+            description="悬停终端里的链接约 0.35 秒后显示标题、摘要或 GitHub PR 信息；只访问公网地址。"
+            control={
+              <Switch
+                checked={settings.linkPreviews !== false}
+                disabled={linkPreviewBusy}
+                label="链接预览"
+                onChange={(next) => void toggleLinkPreviews(next)}
+              />
+            }
+          />
+          <InlineStatus status={linkPreviewStatus} />
+          <p className="sr-note">关闭后悬停不再请求普通网页；GitHub PR/Issue 仍会通过已登录的 gh 或 GitHub 插件读取，读取失败时退回仅显示地址。</p>
+        </>
+      )
+    },
     {
       id: CARD_COMPUTER.id,
       content: (
@@ -1756,6 +1918,13 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
   const [permissionLoading, setPermissionLoading] = useState(true)
   const [permissionLoadError, setPermissionLoadError] = useState<string | null>(null)
   const [permissionStatus, setPermissionStatus] = useState<WriteStatus | null>(null)
+  const [compaction, setCompaction] = useState(false)
+  const [titleNaming, setTitleNaming] = useState<TitleNaming>('first')
+  const [titleNamingBusy, setTitleNamingBusy] = useState(false)
+  const [titleNamingStatus, setTitleNamingStatus] = useState<WriteStatus | null>(null)
+  const [compactionBusy, setCompactionBusy] = useState(false)
+  const [compactionStatus, setCompactionStatus] = useState<WriteStatus | null>(null)
+  const compactionSupported = rpc.features.includes('background-compaction')
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
   const [accountFeedback, setAccountFeedback] = useState<Record<string, WriteStatus>>({})
   const [confirmAccount, setConfirmAccount] = useState<string | null>(null)
@@ -2115,6 +2284,8 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
     try {
       const current = await rpc.call('system.chatSettings', {})
       setDefaultPermission(current.defaultPermissionMode ?? null)
+      setCompaction(current.backgroundCompaction === true)
+      setTitleNaming(current.titleNaming ?? 'first')
     } catch (reason) {
       setPermissionLoadError(errorText(reason))
     } finally {
@@ -2130,6 +2301,8 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
   useEffect(() => {
     const stop = rpc.on('system.chatSettingsChanged', ({ settings }) => {
       setDefaultPermission(settings.defaultPermissionMode ?? null)
+      setCompaction(settings.backgroundCompaction === true)
+      setTitleNaming(settings.titleNaming ?? 'first')
     })
     return stop
   }, [rpc])
@@ -2146,6 +2319,44 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
       setPermissionStatus({ tone: 'error', message: reason instanceof Error ? reason.message : String(reason) })
     } finally {
       setPermissionBusy(false)
+    }
+  }
+
+  const chooseBackgroundCompaction = async (next: boolean) => {
+    setCompactionBusy(true)
+    setCompactionStatus({ tone: 'busy', message: '正在保存后台压缩设置…' })
+    try {
+      const updated = await rpc.call('system.setChatSettings', { backgroundCompaction: next })
+      setCompaction(updated.backgroundCompaction === true)
+      setCompactionStatus({
+        tone: 'ok',
+        message: next ? '已开启后台压缩；空闲会话会在下次发消息时按新设置启动' : '已关闭后台压缩；空闲会话会在下次发消息时按新设置启动'
+      })
+    } catch (reason) {
+      setCompactionStatus(failStatus(reason, '保存后台压缩设置失败'))
+    } finally {
+      setCompactionBusy(false)
+    }
+  }
+
+  const chooseTitleNaming = async (value: TitleNaming) => {
+    setTitleNamingBusy(true)
+    setTitleNamingStatus({ tone: 'busy', message: '正在保存标题生成设置…' })
+    try {
+      const updated = await rpc.call('system.setChatSettings', { titleNaming: value })
+      setTitleNaming(updated.titleNaming ?? 'first')
+      setTitleNamingStatus({
+        tone: 'ok',
+        message: value === 'off'
+          ? '已关闭模型标题生成；新会话直接截取第一条用户消息作标题'
+          : value === 'latest'
+            ? '已开启：每轮完成后按最新用户消息更新标题'
+            : '已开启：第一次回复完成后生成标题'
+      })
+    } catch (reason) {
+      setTitleNamingStatus(failStatus(reason, '保存标题生成设置失败'))
+    } finally {
+      setTitleNamingBusy(false)
     }
   }
 
@@ -2599,6 +2810,49 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
           <p className="sr-note">
             这只决定之后新建的普通会话。输入框输入 <code>/plan</code> 只让这一条消息使用规划模式，结束后恢复原权限。
           </p>
+          <div className="sr-default-row" id="settings-row-title-naming">
+            <span>会话标题生成</span>
+            <FieldSelect
+              value={titleNaming}
+              options={[
+                { value: 'off', label: '关闭（截取第一条消息）' },
+                { value: 'first', label: '第一次回复后概括' },
+                { value: 'latest', label: '每轮后按最新消息更新' }
+              ]}
+              ariaLabel="会话标题生成"
+              disabled={Boolean(permissionLoadError)}
+              busy={titleNamingBusy}
+              onChange={(value) => void chooseTitleNaming(value as TitleNaming)}
+            />
+          </div>
+          <InlineStatus status={titleNamingStatus} />
+          <p className="sr-note">
+            开启后用这个会话的 Agent 小模型概括用户消息，只改自动生成的标题；手动改过的标题、任务、群聊和例程会话不会被自动改名。
+          </p>
+        </>
+      )
+    },
+    {
+      id: CARD_COMPACTION.id,
+      content: !compactionSupported ? (
+        <p className="sr-note">当前 core 不支持后台压缩设置。</p>
+      ) : (
+        <>
+          <SettingRow
+            id="background-compaction"
+            label="后台压缩"
+            description="Claude Code、Codex、OpenCode 工作中提前准备上下文摘要；Pi 暂未接入。默认关闭，避免提前消耗额度。"
+            control={
+              <Switch
+                checked={compaction}
+                disabled={compactionBusy}
+                label="后台压缩"
+                onChange={(next) => void chooseBackgroundCompaction(next)}
+              />
+            }
+          />
+          <InlineStatus status={compactionStatus} />
+          <p className="sr-note">开启后会在 Agent 工作时额外调用模型预生成摘要，可能消耗更多额度；空闲会话会在下次发消息时按新设置重新启动。</p>
         </>
       )
     }
@@ -4058,29 +4312,23 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
     void loadStatuses()
   }, [loadStatuses])
 
-  const copyDiagnostics = () => {
-    void navigator.clipboard
-      .writeText(
-        JSON.stringify(
-          {
-            app: 'Assay',
-            version: packageJson.version,
-            home: rpc.home?.path ?? null,
-            platform: navigator.userAgent,
-            features: rpc.features.length,
-            agents: statuses.map((each) => ({
-              agent: each.agent,
-              availability: each.availability,
-              version: each.currentVersion
-            }))
-          },
-          null,
-          2
-        )
-      )
-      .then(() => notify('诊断信息已复制'))
-      .catch(() => notify('复制诊断信息失败'))
-  }
+  const diagnosticsText = () =>
+    JSON.stringify(
+      {
+        app: 'Assay',
+        version: packageJson.version,
+        home: rpc.home?.path ?? null,
+        platform: navigator.userAgent,
+        features: rpc.features.length,
+        agents: statuses.map((each) => ({
+          agent: each.agent,
+          availability: each.availability,
+          version: each.currentVersion
+        }))
+      },
+      null,
+      2
+    )
 
   // The report is written by core beside the data directory; reveal it so the user can attach it
   // to a bug report without hunting through the home folder.
@@ -4149,11 +4397,7 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
             id="diagnostics-copy"
             label="复制诊断信息"
             description="包含应用版本、数据目录、平台、能力数量与各 Agent 的检测结果；不含密钥。"
-            control={
-              <button type="button" className="btn small" onClick={copyDiagnostics}>
-                复制
-              </button>
-            }
+            control={<CopyButton text={diagnosticsText} label="复制" className="btn small" />}
           />
           <div className="sr-inset">
             <span>版本：v{packageJson.version}</span>

@@ -45,6 +45,8 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
     ...userMcp.flatMap((server) => ['-c', `mcp_servers.${server.name}=${codexServer(server)}`]),
     ...(note ? ['-c', `developer_instructions=${JSON.stringify(note)}`] : []),
     ...(launch.nativeMemory === 'off' ? NO_CODEX_MEMORIES : []),
+    // Codex 0.163+ can precompute the next compaction while a turn works. Off unless asked for.
+    ...(launch.backgroundCompaction === true ? ['-c', 'features.async_compaction=true', '-c', 'suppress_unstable_features_warning=true'] : []),
     ...(onProvider?.args ?? [])
   ] }
 }

@@ -786,7 +786,7 @@ export class ZCodeAppServer implements ChatDriver {
         const text = TextRow.safeParse(delta ? this.rows.get(delta.rowId) : undefined).data
         if (!delta || !text || delta.rowId <= this.baseline) return
         this.rows.set(delta.rowId, { ...text, text: text.text + delta.append })
-        this.items.append(`${text.kind === 'assistantText' ? 'assistant' : 'reasoning'}:${delta.rowId}`, delta.append)
+        this.items.append(`${text.kind === 'assistantText' ? 'assistant' : 'reasoning'}:${delta.rowId}`, delta.append, at)
         return
       }
       case 'state.updated': {

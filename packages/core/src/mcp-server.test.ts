@@ -93,7 +93,7 @@ describe('antumi MCP server', () => {
       }
     })
     const listed = (await chat(frame('tools/list')))?.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] }
-    expect(listed.tools.map((tool) => tool.name)).toEqual(['show_preview', 'browser_navigate', 'browser_snapshot', 'browser_screenshot', 'browser_click', 'browser_type', 'browser_press', 'browser_hover', 'browser_scroll', 'browser_select', 'browser_wait', 'browser_tabs', 'browser_console', 'browser_upload', 'browser_downloads'])
+    expect(listed.tools.map((tool) => tool.name)).toEqual(['show_preview', 'browser_navigate', 'browser_snapshot', 'browser_screenshot', 'browser_click', 'browser_type', 'browser_press', 'browser_hover', 'browser_scroll', 'browser_select', 'browser_drag', 'browser_evaluate', 'browser_wait', 'browser_tabs', 'browser_console', 'browser_upload', 'browser_downloads'])
     expect(listed.tools.find((tool) => tool.name === 'browser_snapshot')?.annotations.readOnlyHint).toBe(true)
     const bad = await chat(frame('tools/call', { name: 'browser_click', arguments: { ref: 'nope' } }))
     expect(bad?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('参数不对') }] })
@@ -174,6 +174,66 @@ describe('antumi MCP server', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('adds the web tools read-only when core supplies them and validates their arguments', async () => {
+    const called: Array<[string, unknown]> = []
+    const chat = createMcpHandler({
+      preview: checkPreviewFile,
+      web: {
+        call: async (kind, args) => {
+          called.push([kind, args])
+          return { text: `${kind} result` }
+        }
+      }
+    })
+    const listed = (await chat(frame('tools/list')))?.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] }
+    expect(listed.tools.map((tool) => tool.name)).toEqual(['show_preview', 'web_search', 'web_fetch'])
+    expect(listed.tools.every((tool) => tool.annotations.readOnlyHint)).toBe(true)
+    const bad = await chat(frame('tools/call', { name: 'web_search', arguments: { queries: [] } }))
+    expect(bad?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('参数不对') }] })
+    expect(called).toEqual([])
+    const ok = await chat(frame('tools/call', { name: 'web_fetch', arguments: { url: 'https://example.com/' } }))
+    expect(resultText(ok)).toBe('fetch result')
+    expect(called).toEqual([['fetch', { url: 'https://example.com/' }]])
+  })
+
+  it('adds goal tools when provided and hides state-changing ones in planning mode', async () => {
+    const chat = createMcpHandler({ preview: checkPreviewFile, goal: { call: async () => ({ text: 'goal' }) } })
+    const listed = (await chat(frame('tools/list')))?.result as { tools: { name: string }[] }
+    expect(listed.tools.map((tool) => tool.name)).toEqual(['show_preview', 'goal_get', 'goal_create', 'goal_update'])
+    const planning = createMcpHandler({ preview: checkPreviewFile, planOnly: true, goal: { call: async () => ({ text: 'goal' }) } })
+    const planned = (await planning(frame('tools/list')))?.result as { tools: { name: string }[] }
+    expect(planned.tools.map((tool) => tool.name)).toEqual(['show_preview', 'goal_get'])
+  })
+
+  it('passes a tool result through the retention hook before replying', async () => {
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      retain: async (name, result) => ({ ...result, content: [{ type: 'text', text: `retained:${name}` }] }),
+      history: { call: async () => ({ text: 'huge result' }) }
+    })
+    const response = await server(frame('tools/call', { name: 'history_list', arguments: {} }))
+    expect(resultText(response)).toBe('retained:history_list')
+  })
+
+  it('adds a repeat reminder on the third consecutive identical tool call without blocking it', async () => {
+    let calls = 0
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      history: { call: async () => { calls++; return { text: 'same result' } } }
+    })
+    for (let index = 0; index < 3; index++) {
+      const response = await server(frame('tools/call', { name: 'history_list', arguments: {} }))
+      const content = (response?.result as { content: Array<{ type: string; text?: string }> }).content
+      const joined = content.filter((block) => block.type === 'text').map((block) => block.text ?? '').join('\n')
+      if (index < 2) expect(joined).not.toContain('连续调用同一个工具')
+      else expect(joined).toContain('连续调用同一个工具')
+    }
+    expect(calls).toBe(3)
+    // Different arguments reset the chain.
+    const other = await server(frame('tools/call', { name: 'history_list', arguments: { limit: 1 } }))
+    expect(resultText(other)).toBe('same result')
   })
 
   it('rejects unknown tools, unknown methods and garbage', async () => {

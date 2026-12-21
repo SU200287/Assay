@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import type { PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview, PullRequestReviewCapabilities, PullRequestReviewFile, PullRequestReviewThread, PullRequestReviewThreadComment } from '@antumi/protocol'
+import type { LinkPreviewGithub, PullRequestCheck, PullRequestComment, PullRequestMergeMethod, PullRequestRepo, PullRequestReview, PullRequestReviewCapabilities, PullRequestReviewFile, PullRequestReviewThread, PullRequestReviewThreadComment } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
 import { HostError, isoTime as at, pullRequestProblem, readTail, type HostPull, type HostReviewFiles, type HostReviewSubmission, type HostReviewThreads, type PullRequestHost } from './pull-request-host'
 import { actionsRun } from './pull-request-handoff'
@@ -90,6 +90,17 @@ const Pull = z.object({
   mergeable: z.boolean().nullable().optional(),
   merged_at: z.string().nullable(),
   updated_at: z.string()
+})
+// What a link preview reads of a pull request or issue, beside the Pull fields above.
+const LinkPull = Pull.extend({
+  comments: z.number().int().nonnegative().optional(),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional()
+})
+const LinkIssue = z.object({
+  title: z.string(),
+  state: z.enum(['open', 'closed']),
+  comments: z.number().int().nonnegative().optional()
 })
 const CheckRuns = z.object({
   check_runs: z.array(z.object({
@@ -268,6 +279,37 @@ export class GitHubClient implements PullRequestHost {
 
   async defaultBranch(repo: PullRequestRepo): Promise<string> {
     return (await this.choose(repo)).defaultBranch
+  }
+
+  // The card shown when a GitHub link is hovered in chat or a terminal. Pull requests carry their
+  // checks and diff size; a failed check lookup still leaves the title and state.
+  async linkPreview(owner: string, name: string, kind: 'pull' | 'issue', number: number): Promise<{ title: string; github: LinkPreviewGithub }> {
+    const repo: PullRequestRepo = { host: 'github', owner, name }
+    const path = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+    if (kind === 'issue') {
+      const issue = LinkIssue.parse(await this.call(repo, 'GET', `${path}/issues/${number}`))
+      return {
+        title: issue.title,
+        github: { kind: 'issue', number, state: issue.state, ...(issue.comments !== undefined ? { comments: issue.comments } : {}) }
+      }
+    }
+    const pull = LinkPull.parse(await this.call(repo, 'GET', `${path}/pulls/${number}`))
+    let checks: LinkPreviewGithub['checks'] = 'none'
+    try {
+      const list = await this.checks(repo, { headSha: pull.head.sha })
+      if (list.length > 0) checks = list.some((check) => check.state === 'failure') ? 'failing' : list.some((check) => check.state === 'queued' || check.state === 'running') ? 'pending' : 'passing'
+    } catch {
+      checks = undefined
+    }
+    return {
+      title: pull.title,
+      github: {
+        kind: 'pull', number, state: pull.merged_at ? 'merged' : pull.state, draft: pull.draft ?? false,
+        ...(checks ? { checks } : {}),
+        additions: pull.additions ?? null, deletions: pull.deletions ?? null,
+        ...(pull.comments !== undefined ? { comments: pull.comments } : {})
+      }
+    }
   }
 
   async pull(repo: PullRequestRepo, number: number): Promise<HostPull> {

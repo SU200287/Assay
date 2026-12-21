@@ -26,7 +26,12 @@ function replay(records: readonly ChatRecord[], options = OPTIONS): CodexAppServ
 
 const ofKind = <K extends ChatItem['kind']>(items: ChatItem[], kind: K) =>
   items.filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
-const shown = (items: ChatItem[]) => items.map(({ revision: _revision, at: _at, ...item }) => item)
+// Turn timing comes from transient stream deltas, which the logged frames leave out (live-only).
+const shown = (items: ChatItem[]) => items.map(({ revision: _revision, at: _at, ...item }) => {
+  if (item.kind !== 'turn') return item
+  const { timing: _timing, ...rest } = item
+  return rest
+})
 
 describe('CodexAppServer', () => {
   it.each([0, 1, 2, null])('keeps a completed command separate from exit %s when replaying its record', (exitCode) => {

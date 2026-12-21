@@ -58,7 +58,7 @@ export type DaemonHandlers = {
 const NOT_STARTED: HostedProcess = { write() {}, resize() {}, requestExit() {}, kill() {} }
 
 type AwakeController = {
-  set(active: boolean, leaseMs: number): AwakeBackendStatus
+  set(active: boolean, leaseMs: number, screen?: boolean): AwakeBackendStatus
   status(): AwakeBackendStatus
 }
 
@@ -224,8 +224,8 @@ export function createSessionHost(emit: (event: DaemonEvent) => void, awake: Awa
       sessions.delete(sessionId)
       return { ok: true }
     },
-    awakeSet({ active, leaseMs }) {
-      return awake.set(active, leaseMs)
+    awakeSet({ active, leaseMs, screen }) {
+      return awake.set(active, leaseMs, screen)
     },
     awakeStatus() {
       return awake.status()

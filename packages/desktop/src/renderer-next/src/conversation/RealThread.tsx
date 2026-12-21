@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type TurnEvidence } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, LANGUAGE_NAMES, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, TRANSLATE_LANGUAGES, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type TranslateLanguage, type TurnEvidence } from '@antumi/protocol'
 import { hasEarlierChatPage, useCore } from '../core/core'
 import { projectDisplayKey, projectFolderName, useProjectDisplay } from '../core/project-display'
-import { Icon, type IconName } from '../ui/Icon'
+import { Icon } from '../ui/Icon'
+import { CopyButton } from '../ui/CopyButton'
 import { AgentMark } from '../ui/AgentMark'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { PermissionPicker } from '../ui/PermissionPicker'
@@ -16,6 +17,18 @@ import { confirmAction } from '../ui/confirm'
 import { toolIcon, toolLabel, toolStatusLabel } from '../ui/tool-label'
 import { useShell } from '../app/store'
 import { RunConfigEditor } from './RunConfigEditor'
+import { GoalBar } from './GoalBar'
+import { MessageFeedbackControl } from './MessageFeedbackControl'
+import {
+  reasoningNeedsTranslation,
+  reasoningTranslationKey,
+  reasoningTranslationOf,
+  readReasoningTranslateTo,
+  subscribeReasoningTranslations,
+  translateReasoning,
+  writeReasoningTranslateTo
+} from './reasoning-translation'
+import './reasoning-translation.css'
 import { ComposerImages, imageFilesOf, useComposerImages } from './ComposerImages'
 import { ComposerFiles, filesFromDrop, useComposerFileUploads } from './composer-file-uploads'
 import { RealDelegation } from './RealDelegation'
@@ -328,10 +341,6 @@ function useAgentAccounts(): AgentAccounts | null {
   return accounts
 }
 
-/** 复制结果在按钮上停留多久：够看清结果，又不会长期占住按钮文字。 */
-const COPY_FEEDBACK_MS = 1600
-type CopyFeedback = 'idle' | 'copied' | 'failed'
-
 /**
  * 把 Markdown 近似转成可读纯文本，只用于“复制文本”，不参与消息渲染。
  * 保留代码块正文与链接文字，去掉标题、列表、引用和强调记号；宁可少转换，
@@ -363,65 +372,6 @@ function markdownToPlain(markdown: string): string {
 }
 
 /**
- * 就地反馈的复制按钮。
- *
- * 成功/失败都只改按钮文字，不弹 toast，避免盖住用户正在对照的输出；
- * 剪贴板被拒绝时正文仍然可以手动选中复制，所以失败只作提示，不阻断操作。
- */
-function CopyButton({
-  text,
-  label,
-  className = 'message-action',
-  title,
-  copiedLabel = '已复制',
-  failedLabel = '复制失败',
-  icon
-}: {
-  /** 要写入剪贴板的内容；延迟计算可避免流式输出时每次都转换整段回复。 */
-  text: string | (() => string)
-  /** 默认按钮文字；图标按钮传空字符串，只留图标和提示。 */
-  label: string
-  className?: string
-  title?: string
-  copiedLabel?: string
-  failedLabel?: string
-  /** 可选前缀图标，用于工具栏里一眼认出复制动作。 */
-  icon?: IconName
-}) {
-  const [state, setState] = useState<CopyFeedback>('idle')
-  const timer = useRef<number | undefined>(undefined)
-
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-
-  const copy = async () => {
-    window.clearTimeout(timer.current)
-    try {
-      await navigator.clipboard.writeText(typeof text === 'function' ? text() : text)
-      setState('copied')
-    } catch {
-      // 剪贴板可能被权限拒绝；保留失败提示，正文仍可手动复制。
-      setState('failed')
-    }
-    timer.current = window.setTimeout(() => setState('idle'), COPY_FEEDBACK_MS)
-  }
-
-  return (
-    <button
-      type="button"
-      className={className}
-      title={title ?? label}
-      aria-live="polite"
-      data-copied={state === 'copied' ? 'true' : undefined}
-      data-failed={state === 'failed' ? 'true' : undefined}
-      onClick={() => void copy()}
-    >
-      {icon ? <Icon name={icon} size={11} /> : null}
-      {state === 'copied' ? copiedLabel : state === 'failed' ? failedLabel : label}
-    </button>
-  )
-}
-
-/**
  * 一条消息的操作条：复制 Markdown、复制纯文本、重试失败轮、分叉、改写、回复。
  * 只渲染当前消息适用的按钮；隐藏与显示由 message-actions.css 的 hover/focus-within 控制，
  * 触屏设备（没有 hover）上常驻显示。
@@ -437,7 +387,8 @@ function MessageActions({
   retryLabel = '重试本轮',
   onFork,
   onRewrite,
-  onReply
+  onReply,
+  feedback
 }: {
   markdown?: string
   /** 单条消息的纯文本；传入函数时在点击复制时才转换，流式输出期间不重复解析。 */
@@ -453,7 +404,10 @@ function MessageActions({
   onRewrite?: () => void
   /** 把这条消息引用到输入框上方，发送时作为引用块带给 Agent。 */
   onReply?: () => void
+  /** 已完成的助手回复：在操作条上给这条回复点赞/点踩（存在本会话的反馈表里，不进模型上下文）。 */
+  feedback?: { conversationId: string; stageId: string; itemId: string }
 }) {
+  const rpc = useCore((state) => state.rpc)
   return (
     <div className="msg-actions message-action-bar">
       {showCopy && replyCopy ? <CopyButton text={replyCopy} label="复制整条回复" icon="copy" /> : null}
@@ -480,6 +434,14 @@ function MessageActions({
         <button type="button" className="message-action" onClick={onReply} title="引用这条消息回复">
           回复
         </button>
+      ) : null}
+      {feedback && rpc && rpc.features.includes('message-feedback') ? (
+        <MessageFeedbackControl
+          rpc={rpc}
+          conversationId={feedback.conversationId}
+          stageId={feedback.stageId}
+          itemId={feedback.itemId}
+        />
       ) : null}
     </div>
   )
@@ -1581,10 +1543,13 @@ function UsageLimitCard({ item }: { item: Extract<ChatItem, { kind: 'usageLimit'
 
 function ReasoningView({
   item,
+  conversationId,
   duration,
   revealed = false
 }: {
   item: Extract<ChatItem, { kind: 'reasoning' }>
+  /** 当前会话：有它才能把思考翻译成别的语言（译文只存在本窗口内存里）。 */
+  conversationId?: string
   duration?: string
   /** 聊天查找跳到这条思考时自动展开，让命中内容可见。 */
   revealed?: boolean
@@ -1592,6 +1557,14 @@ function ReasoningView({
   const [openState, setOpenState] = useState<boolean | null>(null)
   const body = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const rpc = useCore((state) => state.rpc)
+  const [translateTo, setTranslateTo] = useState<TranslateLanguage>(() => readReasoningTranslateTo())
+  const [showOriginal, setShowOriginal] = useState(false)
+  const translationKey = conversationId ? reasoningTranslationKey(conversationId, item.id, translateTo) : ''
+  const translation = useSyncExternalStore(subscribeReasoningTranslations, () => (translationKey ? reasoningTranslationOf(translationKey) : undefined))
+  const canTranslate = Boolean(conversationId) && !item.streaming && item.text.trim().length >= 8
+  const foreign = canTranslate && reasoningNeedsTranslation(item.text, translateTo)
+  const shownText = translation?.status === 'done' && !showOriginal ? translation.text : item.text
   const open = openState ?? (item.streaming || revealed)
   useEffect(() => {
     if (revealed) setOpenState(true)
@@ -1610,6 +1583,49 @@ function ReasoningView({
       onToggle={(event) => setOpenState(event.currentTarget.open)}
     >
       <summary>{item.streaming ? '正在思考…' : duration ? `思考了 ${duration}` : '思考'}</summary>
+      {canTranslate ? (
+        <div className="reasoning-toolbar">
+          <select
+            className="reasoning-translate-select"
+            aria-label="思考翻译的目标语言"
+            value={translateTo}
+            onChange={(event) => {
+              const next = event.target.value as TranslateLanguage
+              setTranslateTo(next)
+              writeReasoningTranslateTo(next)
+              setShowOriginal(false)
+            }}
+          >
+            {TRANSLATE_LANGUAGES.map((code) => (
+              <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>
+            ))}
+          </select>
+          {translation?.status === 'pending' ? (
+            <span className="reasoning-translate-pending" role="status">翻译中…</span>
+          ) : translation?.status === 'done' ? (
+            <button
+              type="button"
+              className="reasoning-translate-btn"
+              title={translation.model ? `由 ${translation.model} 翻译；原文保留在会话记录里` : '原文保留在会话记录里'}
+              onClick={() => setShowOriginal((value) => !value)}
+            >
+              {showOriginal ? '看译文' : '看原文'}
+            </button>
+          ) : foreign || translation?.status === 'failed' ? (
+            <button
+              type="button"
+              className="reasoning-translate-btn"
+              data-failed={translation?.status === 'failed' || undefined}
+              title={translation?.status === 'failed' ? `翻译失败：${translation.error}；点击重试` : '把这段思考翻译成所选语言，原文不会改变'}
+              onClick={() => {
+                if (conversationId) void translateReasoning(rpc, conversationId, item.id, item.text, translateTo)
+              }}
+            >
+              {translation?.status === 'failed' ? '翻译失败，重试' : '翻译思考'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div
         ref={body}
         onScroll={(event) => {
@@ -1618,7 +1634,7 @@ function ReasoningView({
           stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
         }}
       >
-        {item.text}
+        {shownText}
       </div>
     </details>
   )
@@ -1941,11 +1957,12 @@ const ItemView = memo(function ItemView({
           showMarkdownCopy
           onFork={() => void forkHere()}
           onReply={onReply ? () => onReply({ author, text: markdownToPlain(item.text) }) : undefined}
+          feedback={activeId && !item.streaming && item.text.trim().length > 0 ? { conversationId: activeId, stageId: item.stageId, itemId: item.id } : undefined}
         />
       </div>
     )
   }
-  if (item.kind === 'reasoning') return <ReasoningView item={item} duration={duration} revealed={revealed} />
+  if (item.kind === 'reasoning') return <ReasoningView item={item} conversationId={activeId ?? undefined} duration={duration} revealed={revealed} />
   if (item.kind === 'tool') {
     const kind = toolKindOf(item)
     const running = item.status === 'running'
@@ -2051,17 +2068,29 @@ const ItemView = memo(function ItemView({
     const cacheRead = turnUsageCacheRead(item)
     const calls = item.metering?.calls ?? null
     const seconds = item.durationMs === null ? null : item.durationMs / 1000
-    const rate = output > 0 && seconds && seconds > 0 ? output / seconds : null
+    const timing = item.timing
+    const decodeMs = timing?.decodeMs ?? null
+    // 生成速度：输出 tokens ÷ 流式生成耗时（首 token 到各段输出结束，不含工具与请求间隔）。
+    // 没有流式计时的旧回合退回整轮吞吐，并明确标注为“整轮”，避免把含等待的耗时当成生成速度。
+    const decodeRate = decodeMs !== null && decodeMs > 0 && output > 0 ? output / (decodeMs / 1000) : null
+    const rate = decodeRate === null && output > 0 && seconds && seconds > 0 ? output / seconds : null
     const date = new Date(item.at)
     const when = `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
     const duration = item.durationMs === null ? null : chineseDurationLabel(item.durationMs)
+    const metaTitle = [
+      timing ? '首字=回合开始到第一段流式输出；生成=输出 tokens ÷ 流式生成耗时（不含工具与请求间隔）' : null,
+      cacheRead > 0 ? `缓存命中 ${compactTokens(cacheRead)} tokens` : null
+    ].filter(Boolean).join('；') || undefined
     const parts = [
       when,
       failed ? '失败' : item.state === 'completed' ? '完成' : '中断',
       duration,
       usageLabel,
       thinkingMs && thinkingMs > 0 ? `思考 ${chineseElapsedLabel(thinkingMs)}` : null,
-      rate !== null ? `${rate.toFixed(1)} tok/s` : null,
+      timing?.ttftMs != null ? `首字 ${chineseElapsedLabel(timing.ttftMs)}` : null,
+      decodeRate !== null ? `生成 ${decodeRate.toFixed(1)} tok/s` : null,
+      timing?.toolMs != null && timing.toolMs > 0 ? `工具 ${chineseDurationLabel(timing.toolMs)}` : null,
+      rate !== null ? `整轮 ${rate.toFixed(1)} tok/s` : null,
       calls !== null && calls > 0 ? `${calls} 次请求` : null
     ].filter((part): part is string => Boolean(part))
     return (
@@ -2073,7 +2102,7 @@ const ItemView = memo(function ItemView({
               <Icon name="check" size={9} />
             </span>
           ) : null}
-          <span className="turn-meta" title={cacheRead > 0 ? `缓存命中 ${compactTokens(cacheRead)} tokens` : undefined}>{parts.join(' · ')}</span>
+          <span className="turn-meta" title={metaTitle}>{parts.join(' · ')}</span>
           <CopyButton
             className="message-action turn-copy"
             text={parts.join(' · ')}
@@ -6378,6 +6407,7 @@ export function RealThread() {
             enabled={!findOpen && !agentHandoff && !editingConfig}
           />
         ) : null}
+        {activeId ? <GoalBar conversationId={activeId} rpc={rpc} /> : null}
         {/* 等待回答时输入框仍然可用：审批可以直接用一条消息拒绝并改变方向，草稿也不会丢。 */}
         <div
           className={`composer${dragging ? ' dragging' : ''}${turnRunning ? ' is-running' : ''}`}
@@ -6487,19 +6517,12 @@ export function RealThread() {
               <button type="button" className="composer-error-retry" onClick={() => flushDraft(activeId)}>
                 重试保存
               </button>
-              <button
-                type="button"
+              <CopyButton
+                text={() => withQuotes(replyQuotes, text)}
+                label="复制草稿文字"
                 className="composer-error-retry"
                 disabled={!text && !replyQuotes.length}
-                onClick={() => {
-                  void navigator.clipboard.writeText(withQuotes(replyQuotes, text)).then(
-                    () => notify('已复制草稿文字和引用'),
-                    () => notify('复制失败，请选中文字手动复制')
-                  )
-                }}
-              >
-                复制草稿文字
-              </button>
+              />
             </div>
           ) : null}
           <ComposerFiles

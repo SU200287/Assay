@@ -18,7 +18,12 @@ const records = (name: string): ChatRecord[] => readFileSync(new URL(`./fixtures
 })
 const items = <K extends ChatItem['kind']>(driver: ZCodeAppServer, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 const state = (driver: ZCodeAppServer) => items(driver, 'state').at(-1)
-const shown = (driver: ZCodeAppServer) => driver.items.list().map(({ at: _at, revision: _revision, ...item }) => item)
+// Turn timing comes from transient stream deltas, which the logged frames leave out (live-only).
+const shown = (driver: ZCodeAppServer) => driver.items.list().map(({ at: _at, revision: _revision, ...item }) => {
+  if (item.kind !== 'turn') return item
+  const { timing: _timing, ...rest } = item
+  return rest
+})
 const Sent = z.looseObject({ id: z.string(), method: z.string(), params: z.looseObject({ type: z.string().optional(), payload: z.looseObject({}).optional() }).optional() })
 
 // The stage as it ran, and as its log rebuilds it.

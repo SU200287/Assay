@@ -169,6 +169,26 @@ describe('chatCommand', () => {
     expect(chatCommand('cursor', null, false, null, [], { nativeMemory: 'off' }).args).toEqual(['acp'])
   })
 
+  it('turns background compaction on and off through each agent that supports it', () => {
+    const settings = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}')
+    const on = chatCommand('claude', 's', false, null, [], { backgroundCompaction: true })
+    expect(settings(on.args)).toEqual({ precomputeCompactionEnabled: true })
+    const off = chatCommand('claude', 's', false, null, [], { backgroundCompaction: false, nativeMemory: 'off' })
+    expect(off.args.filter((arg) => arg === '--settings')).toHaveLength(1)
+    expect(settings(off.args)).toEqual({ autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, precomputeCompactionEnabled: false })
+    expect(chatCommand('claude', 's', false, null, []).args).not.toContain('--settings')
+
+    expect(chatCommand('codex', null, false, null, [], { backgroundCompaction: true }).args).toEqual([
+      'app-server', '-c', 'features.async_compaction=true', '-c', 'suppress_unstable_features_warning=true'
+    ])
+    expect(chatCommand('codex', null, false, null, [], { backgroundCompaction: false }).args).toEqual(['app-server'])
+
+    const opencode = (backgroundCompaction: boolean) => JSON.parse(chatCommand('opencode', null, false, null, [], { backgroundCompaction }).env?.OPENCODE_CONFIG_CONTENT ?? '{}')
+    expect(opencode(true).compaction).toEqual({ background: true })
+    expect(opencode(false).compaction).toEqual({ background: false })
+    expect(JSON.parse(chatCommand('opencode', null, false, null, []).env?.OPENCODE_CONFIG_CONTENT ?? '{}')).not.toHaveProperty('compaction')
+  })
+
   it.each(['markdown', 'obsidian'] as const)('passes %s instructions to Claude and Codex without changing folder access', (kind) => {
     const base = { path: '/notes', write: true, kind }
     const format = kind === 'markdown' ? '普通 Markdown' : 'Obsidian Markdown'

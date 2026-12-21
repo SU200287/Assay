@@ -12,9 +12,15 @@ export function shouldKeepComputerAwake(mode: ComputerAwakeMode, workingAgents: 
 
 export class ComputerAwakeService {
   private mode: ComputerAwakeMode = 'auto'
+  private keepScreenOn = false
   private workingAgents = 0
   private scheduledRuns = 0
-  private backend = { active: false, supported: true, problem: null as string | null }
+  private backend: {
+    active: boolean
+    supported: boolean
+    problem: string | null
+    screenSupported?: boolean
+  } = { active: false, supported: true, problem: null }
   private timer: NodeJS.Timeout | null = null
 
   constructor(
@@ -24,19 +30,30 @@ export class ComputerAwakeService {
   ) {}
 
   async start(): Promise<void> {
-    this.mode = await this.config.load()
+    const saved = await this.config.load()
+    this.mode = saved.mode
+    this.keepScreenOn = saved.keepScreenOn
     await this.sync()
     this.timer = setInterval(() => void this.sync(), RENEW_MS)
     this.timer.unref()
   }
 
   status(): ComputerAwakeStatus {
-    return { mode: this.mode, workingAgents: this.workingAgents, scheduledRuns: this.scheduledRuns, ...this.backend }
+    return {
+      mode: this.mode,
+      keepScreenOn: this.keepScreenOn,
+      workingAgents: this.workingAgents,
+      scheduledRuns: this.scheduledRuns,
+      ...this.backend,
+      // Older daemons cannot hold the display on; the setting stays hidden rather than failing.
+      screenSupported: this.backend.screenSupported === true
+    }
   }
 
-  async setMode(mode: ComputerAwakeMode): Promise<ComputerAwakeStatus> {
-    await this.config.save(mode)
-    this.mode = mode
+  async setMode(mode: ComputerAwakeMode, keepScreenOn?: boolean): Promise<ComputerAwakeStatus> {
+    const saved = await this.config.save(keepScreenOn === undefined ? { mode } : { mode, keepScreenOn })
+    this.mode = saved.mode
+    this.keepScreenOn = saved.keepScreenOn
     await this.sync()
     return this.status()
   }
@@ -64,12 +81,17 @@ export class ComputerAwakeService {
 
   private async sync(): Promise<void> {
     try {
-      this.backend = await this.daemon.request('awakeSet', { active: this.wanted(), leaseMs: LEASE_MS })
+      this.backend = await this.daemon.request('awakeSet', {
+        active: this.wanted(),
+        leaseMs: LEASE_MS,
+        screen: this.keepScreenOn
+      })
     } catch (error) {
       this.backend = {
         active: false,
         supported: false,
-        problem: error instanceof Error ? error.message : String(error)
+        problem: error instanceof Error ? error.message : String(error),
+        screenSupported: false
       }
     }
     this.emit(this.status())

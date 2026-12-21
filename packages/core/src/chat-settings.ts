@@ -12,7 +12,8 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 // history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
-// otherwise; worktrees under Antumi's home. Each field falls back on its own, so one bad value resets nothing else.
+// otherwise; worktrees under Antumi's home; background compaction off, link previews on. Each field
+// falls back on its own, so one bad value resets nothing else.
 export const DEFAULT_AGENT_CONCURRENCY = 6
 const DEFAULTS = {
   agentProxy: DEFAULT_AGENT_PROXY_SETTINGS,
@@ -35,7 +36,9 @@ const DEFAULTS = {
   resetAnnouncements: true,
   disabledAgents: [],
   pullRequestAutoAccept: false,
-  computerUse: false
+  computerUse: false,
+  backgroundCompaction: false,
+  linkPreviews: true
 } satisfies Required<ChatSettings>
 // A run nobody watches is meant to go on without them: a new install lets it. Written at once, so
 // it is what that install keeps; one from before keeps what it had, even with no file yet.
@@ -61,7 +64,9 @@ const Saved = z.object({
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
-  computerUse: z.boolean().catch(DEFAULTS.computerUse)
+  computerUse: z.boolean().catch(DEFAULTS.computerUse),
+  backgroundCompaction: z.boolean().catch(DEFAULTS.backgroundCompaction),
+  linkPreviews: z.boolean().catch(DEFAULTS.linkPreviews)
 }).catch(DEFAULTS)
 
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
@@ -133,7 +138,9 @@ export class ChatSettingsStore {
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
-      computerUse: patch.computerUse ?? this.settings.computerUse
+      computerUse: patch.computerUse ?? this.settings.computerUse,
+      backgroundCompaction: patch.backgroundCompaction ?? this.settings.backgroundCompaction,
+      linkPreviews: patch.linkPreviews ?? this.settings.linkPreviews
     }
     await writePrivateJson(this.file, { version: 1, ...next })
     this.settings = next

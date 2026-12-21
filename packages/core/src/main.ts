@@ -80,6 +80,7 @@ import { TfsService } from './tfs-service'
 import { TfsSettingsStore } from './tfs-settings'
 import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
+import { GoalService } from './goal-service'
 import { ScheduleService } from './schedule-service'
 import { RoutineService } from './routine-service'
 import { ShiftService } from './shift-service'
@@ -755,6 +756,17 @@ const automation = new UsageAutomation(paths.database, {
   },
   restored: (agent) => schedules.quotaRestored(agent)
 })
+// Long-running goals: one persistent objective per conversation, continued in bounded rounds after
+// each turn settles. Process-local activation means a restart waits for a human message/resume.
+const goals = new GoalService({
+  store: conversationsStore,
+  conversations,
+  emit: (conversationId, goal) => { server?.broadcast('goal.changed', { conversationId, goal, armed: goals.isArmed(conversationId) }) }
+})
+conversations.setGoalHooks({
+  activity: (id) => goals.onActivity(id),
+  userMessage: (id) => goals.onUserMessage(id)
+})
 // Speaks for the scheduler on the usage-limit cards; built after it, called only once runs change.
 const limits = new UsageLimitResumes(schedules, conversations, standingUsage, notifyChatItems, Date.now, (agent, spent) => accounts.switchFrom(agent, spent, usage.list(), Date.now()))
 // Makes the scheduler's runs for what comes due; built after it, called only from its passes.
@@ -974,6 +986,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
+  conversations.setBackgroundCompaction(settings.backgroundCompaction ?? false)
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
@@ -1081,6 +1094,7 @@ conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
+conversations.setBackgroundCompaction(initialChatSettings.backgroundCompaction ?? false)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
@@ -1463,7 +1477,7 @@ server = await startRpcServer({
     store: conversationSplitStore,
     changed: (batch) => server?.broadcast('conversations.splitChanged', { parentConversationId: batch.parentConversationId, batch }),
     ready: (service) => { conversationSplit = service }
-  }, shift, projectMemories)
+  }, shift, projectMemories, goals)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 channels.start()

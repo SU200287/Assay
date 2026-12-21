@@ -219,6 +219,39 @@ export const CONTINUE_TEXT = 'I hit my usage limit while you were working, but i
 // What a scheduled message says when the user left it empty: go on with the plan the chat has.
 export const SCHEDULED_GO_TEXT = '按上面定下的计划开始实现。'
 
+// The agent's clock: current local time, weekday, zone and offset, plus how long since the
+// conversation's previous stored message. External agent CLIs often know the date but not the
+// user's zone or how stale the last turn is; this note gives every agent the same reference.
+export function timeContextNote(now: Date = new Date(), lastAt?: number | null): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  const local = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+  const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()]
+  const offset = -now.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  const hours = pad(Math.floor(Math.abs(offset) / 60))
+  const minutes = pad(Math.abs(offset) % 60)
+  let zone = '本机时区'
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || zone
+  } catch {
+    // Keep the generic label when the runtime has no zone database.
+  }
+  const elapsed = lastAt !== undefined && lastAt !== null && now.getTime() > lastAt
+    ? `距上一条消息已过去 ${durationLabel(now.getTime() - lastAt)}。`
+    : ''
+  return `当前时间：${local}（${weekday}，${zone}，UTC${sign}${hours}:${minutes}）。${elapsed}用户消息、文件或网页里未注明时区的日期和时间，按这个时区理解；判断“今天/明天”或时间先后时以这个时间为准。`
+}
+
+function durationLabel(milliseconds: number): string {
+  const seconds = Math.max(1, Math.round(milliseconds / 1000))
+  if (seconds < 60) return `${seconds} 秒`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = minutes / 60
+  if (hours < 24) return `${hours.toFixed(1)} 小时`
+  return `${(hours / 24).toFixed(1)} 天`
+}
+
 // What the agent is told once as it starts, through its system prompt where it has one, else
 // ahead of its first message: where the user's notes are, and, where Antumi's tools are at hand,
 // when to note down what is left for the user. The tools' own descriptions say how; an agent that
@@ -247,7 +280,7 @@ export function teamCallsNote(tool: (name: string) => string): string {
 // whole paragraphs that are one of these notes come off, and only from the start: what the user wrote is never touched, even when it
 // quotes one of them.
 export function withoutStartNote(text: string): string {
-  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
+  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph) || TIME_NOTE.test(paragraph)
   let rest = text
   for (;;) {
     const end = rest.indexOf('\n\n')
@@ -273,6 +306,7 @@ function isCallsNote(paragraph: string): boolean {
 const TOOL_SLOT = '\u0000tool\u0000'
 const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。仅在用户要求时写入；/
 const ROLE_NOTE = /^你是用户配置的智能体「[^」\n]+」。\n/
+const TIME_NOTE = /^当前时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/
 
 // Where the user's notes are and how to treat them.
 export function knowledgeBaseNote(base: KnowledgeBase): string {

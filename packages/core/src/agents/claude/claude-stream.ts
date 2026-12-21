@@ -1014,10 +1014,10 @@ ${text}` : text
       this.items.put({ id, kind: 'assistant', text: event.content_block.text ?? '', streaming: true }, at)
       this.streaming.set(message, [...(this.streaming.get(message) ?? []), id])
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
-      this.items.append(id, event.delta.text ?? '')
+      this.items.append(id, event.delta.text ?? '', at)
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'thinking_delta' && event.delta.thinking) {
       if (!this.items.get(id)) this.items.put({ id, kind: 'reasoning', text: '', streaming: true }, at)
-      this.items.append(id, event.delta.thinking)
+      this.items.append(id, event.delta.thinking, at)
     }
   }
 
