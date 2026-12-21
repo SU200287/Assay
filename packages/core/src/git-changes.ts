@@ -93,16 +93,42 @@ function parseDiffSummary(output: string): ChangedFile[] {
   return files.map((file) => ({ ...file, ...(counts.get(file.path) ?? { additions: null, deletions: null }) }))
 }
 
+// 工作区每一行的暂存状态：X 位是暂存区相对 HEAD 的改动，Y 位是工作区相对暂存区的改动。
+// 传 --untracked-files=no 避免与 ls-files 重复扫描；未跟踪文件由调用方统一记为未暂存。
+function parseStatus(output: string): Map<string, { staged: boolean; unstaged: boolean }> {
+  const states = new Map<string, { staged: boolean; unstaged: boolean }>()
+  const tokens = output.split('\0')
+  for (let index = 0; index < tokens.length; index++) {
+    const entry = tokens[index]
+    if (!entry) continue
+    const x = entry[0] ?? ' '
+    const y = entry[1] ?? ' '
+    const file = entry.slice(3)
+    // -z 下重命名/复制的原路径紧跟在后；记录里的路径已经是新路径，与 diff 结果一致。
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') index += 1
+    if (x === '?') {
+      states.set(file, { staged: false, unstaged: true })
+      continue
+    }
+    if (x === '!' || (!x.trim() && !y.trim())) continue
+    states.set(file, { staged: x !== ' ', unstaged: y !== ' ' })
+  }
+  return states
+}
+
 // Everything in the working tree that differs from `base`, committed or not, plus untracked files.
 // With no base (a repo without commits yet) staged additions and untracked files count.
 export async function changedFiles(root: string, base: string | null): Promise<ChangedFile[]> {
-  const [summary, untracked] = await Promise.all([
+  const [summary, untracked, status] = await Promise.all([
     git(root, base ? ['diff', '--raw', '--numstat', '-z', '-M', base] : ['diff', '--cached', '--raw', '--numstat', '-z', '-M']),
-    git(root, ['ls-files', '--others', '--exclude-standard', '-z'])
+    git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+    git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=no']).catch(() => '')
   ])
-  const tracked = parseDiffSummary(summary)
+  const states = parseStatus(status)
+  const stagedOf = (file: string) => states.get(file) ?? { staged: false, unstaged: false }
+  const tracked = parseDiffSummary(summary).map((file) => ({ ...file, ...stagedOf(file.path) }))
   const added = untracked.split('\0').filter(Boolean)
-    .map((file) => ({ kind: 'untracked' as const, path: file, oldPath: null, additions: null, deletions: null }))
+    .map((file) => ({ kind: 'untracked' as const, path: file, oldPath: null, additions: null, deletions: null, staged: false, unstaged: true }))
   return [...tracked, ...added].sort((a, b) => a.path.localeCompare(b.path))
 }
 

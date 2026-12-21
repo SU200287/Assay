@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AttachmentStore } from './attachment-store'
 
@@ -10,6 +10,9 @@ import type { AttachmentStore } from './attachment-store'
 
 export const MCP_INLINE_TOKEN_LIMIT = 16_000
 export const MCP_IMAGE_INLINE_TOKENS = 1_200
+// Spilled results are large by nature; each conversation keeps the newest few up to a byte budget.
+export const MCP_SPILL_MAX_FILES = 40
+export const MCP_SPILL_MAX_BYTES = 64 * 1024 * 1024
 
 export type RetainableMcpContent =
   | { type: 'text'; text: string }
@@ -24,6 +27,8 @@ export type OutcomeRetentionOptions = {
   directory: string
   attachments?: AttachmentStore
   maxInlineTokens?: number
+  maxFiles?: number
+  maxBytes?: number
   now?: () => number
   nonce?: () => string
 }
@@ -118,6 +123,31 @@ async function saveImage(image: Extract<RetainableMcpContent, { type: 'image' }>
   return file
 }
 
+// Keep the newest spilled files up to a count and a byte budget; the file just written (newest)
+// always stays so its notice keeps pointing at a real file.
+async function pruneSpill(directory: string, keep: number, maxBytes: number): Promise<void> {
+  let names: string[]
+  try {
+    names = await readdir(directory)
+  } catch {
+    return
+  }
+  const files = (await Promise.all(names.map(async (name) => {
+    const file = path.join(directory, name)
+    const info = await stat(file).catch(() => null)
+    return info?.isFile() ? { file, size: info.size, mtimeMs: info.mtimeMs } : null
+  }))).filter((entry): entry is { file: string; size: number; mtimeMs: number } => entry !== null)
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file))
+  let kept = 0
+  for (const [index, entry] of files.entries()) {
+    if (index > 0 && (index >= keep || kept + entry.size > maxBytes)) {
+      await rm(entry.file, { force: true }).catch(() => {})
+      continue
+    }
+    kept += entry.size
+  }
+}
+
 export function createOutcomeRetention(options: OutcomeRetentionOptions): OutcomeRetention {
   const cap = options.maxInlineTokens ?? MCP_INLINE_TOKEN_LIMIT
   const now = options.now ?? (() => Date.now())
@@ -143,6 +173,7 @@ export function createOutcomeRetention(options: OutcomeRetentionOptions): Outcom
         text
       ].join('\n\n')
       await writeFile(textPath, fullText, { encoding: 'utf8', mode: 0o600 })
+      await pruneSpill(options.directory, options.maxFiles ?? MCP_SPILL_MAX_FILES, options.maxBytes ?? MCP_SPILL_MAX_BYTES).catch(() => {})
 
       // Keep images inline only when they fit comfortably and still leave room for real text.
       const keepImageCount = cap >= MCP_IMAGE_INLINE_TOKENS + 800 ? Math.min(images.length, 1) : 0

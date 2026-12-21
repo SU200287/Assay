@@ -1,4 +1,4 @@
-import { agentDescriptor, chatReferencesFor, conversationReference, hasLeadingChatReference, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
+import { agentDescriptor, chatReferencesFor, conversationReference, hasLeadingChatReference, withoutBranchSwitchNote, withoutDelegationWritingNote, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
 
 const MAX_PROJECTS = 8
 // What a copy out of the input carries beside its text: the mentions in it.
@@ -147,6 +147,21 @@ export function writeMentionedText(value: MentionedText, agent: AgentKind): { te
 
 export function writeMentions(value: MentionedText, agent: AgentKind): string {
   return writeMentionedText(value, agent).text
+}
+
+// 消息气泡只展示用户写下的部分；core 为 Agent 加在开头的分支切换、委派占用说明不显示，
+// 同时把正文里的引用区间按去掉的前缀长度平移，短名替换才仍然对得上原文。
+export function displayUserMessage(text: string, references: readonly ChatReference[] = []): { text: string; references: ChatReference[] } {
+  const shown = withoutBranchSwitchNote(withoutDelegationWritingNote(text))
+  if (shown === text) return { text, references: [...references] }
+  const removed = text.length - shown.length
+  if (removed <= 0 || !text.endsWith(shown)) return { text, references: [...references] }
+  const shifted = references.flatMap((reference) => {
+    const start = Math.max(0, reference.start - removed)
+    const end = Math.min(shown.length, reference.end - removed)
+    return end <= start ? [] : [{ ...reference, start, end }]
+  })
+  return { text: shown, references: shifted }
 }
 
 // 斜杠命令必须位于消息开头；行首引用展开出的 / 路径是普通正文，不是命令。

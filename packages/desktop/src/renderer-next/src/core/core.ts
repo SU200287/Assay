@@ -295,25 +295,51 @@ export function hasEarlierChatPage(page: { before: string | null; cursor?: strin
 }
 
 // 内存里保留已加载条目的会话数：够在最近的会话间来回切换，又不让长会话的条目长期占着内存。
-const CACHED_CONVERSATIONS = 5
+export const CACHED_CONVERSATIONS = 5
+// 除了会话数，再按条目文本的粗略字节预算收紧，避免 5 个超长会话同时常驻。
+export const CACHED_CONVERSATION_BYTES = 32 * 1024 * 1024
+const CHAT_ITEM_OVERHEAD_BYTES = 512
+
+function estimateChatItemBytes(item: ChatItem): number {
+  const record = item as unknown as Record<string, unknown>
+  let bytes = CHAT_ITEM_OVERHEAD_BYTES
+  for (const key of ['text', 'input', 'output', 'detail']) {
+    const value = record[key]
+    if (typeof value === 'string') bytes += value.length * 2
+  }
+  return bytes
+}
+
+function estimateConversationBytes(items: readonly ChatItem[]): number {
+  let total = 0
+  for (const item of items) total += estimateChatItemBytes(item)
+  return total
+}
 const CACHE_SAVE_DELAY = 800
 const cacheSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // 当前连接对应的 core 进程；core 重启后 chat item 序号从头开始，旧 afterSequence 不能再用。
 let coreInstance: string | null = null
 
-function keepCachedConversation(
+export function keepCachedConversation(
   state: CoreState,
   id: string
 ): Pick<CoreState, 'cacheOrder' | 'itemsByConversation' | 'pages'> {
   const cacheOrder = [...state.cacheOrder.filter((each) => each !== id), id]
-  const excess = cacheOrder.length - CACHED_CONVERSATIONS
-  if (excess <= 0) {
-    return { cacheOrder, itemsByConversation: state.itemsByConversation, pages: state.pages }
+  const sizes = new Map<string, number>()
+  let totalBytes = 0
+  for (const conversationId of cacheOrder) {
+    const bytes = estimateConversationBytes(state.itemsByConversation[conversationId] ?? [])
+    sizes.set(conversationId, bytes)
+    totalBytes += bytes
   }
   const evicted = new Set<string>()
+  let remaining = cacheOrder.length
   for (const each of cacheOrder) {
-    if (evicted.size >= excess) break
-    if (each !== id && each !== state.activeId) evicted.add(each)
+    if (remaining <= CACHED_CONVERSATIONS && totalBytes <= CACHED_CONVERSATION_BYTES) break
+    if (each === id || each === state.activeId) continue
+    evicted.add(each)
+    remaining -= 1
+    totalBytes -= sizes.get(each) ?? 0
   }
   if (evicted.size === 0) {
     return { cacheOrder, itemsByConversation: state.itemsByConversation, pages: state.pages }
@@ -359,8 +385,10 @@ export function prefetchConversation(id: string): void {
 // 流式输出可能在一帧内到达很多条增量；先攒起来，在下一帧（后台用定时器兜底）合并成一次
 // store 更新，避免每个 token 都重渲染整棵会话树。
 const pendingChatDeltas: ChatDelta[] = []
+const CHAT_DELTA_MIN_INTERVAL_MS = 24
 let chatDeltaFrame: number | null = null
 let chatDeltaTimer: ReturnType<typeof setTimeout> | null = null
+let lastChatDeltaFlushAt = 0
 
 function clearChatDeltaSchedule(): void {
   if (chatDeltaFrame !== null && typeof cancelAnimationFrame === 'function') {
@@ -377,6 +405,7 @@ function clearChatDeltaSchedule(): void {
 function flushPendingChatDeltas(): void {
   clearChatDeltaSchedule()
   if (!pendingChatDeltas.length) return
+  lastChatDeltaFlushAt = Date.now()
   const deltas = pendingChatDeltas.splice(0, pendingChatDeltas.length)
   useCore.setState((state) => {
     const itemsByConversation = applyChatDeltas(state.itemsByConversation, deltas)
@@ -386,17 +415,30 @@ function flushPendingChatDeltas(): void {
 
 function scheduleChatDeltaFlush(): void {
   if (chatDeltaFrame !== null || chatDeltaTimer !== null) return
-  if (typeof requestAnimationFrame === 'function') {
-    chatDeltaFrame = requestAnimationFrame(() => {
-      chatDeltaFrame = null
+  // 流式输出约 25–30fps 的观感已经足够；帧内到达的增量仍会合并，但两次 store 更新至少间隔
+  // 24ms，避免 60fps 让 RealThread 根组件每秒多跑一倍多的重渲染。
+  const wait = Math.max(0, CHAT_DELTA_MIN_INTERVAL_MS - (Date.now() - lastChatDeltaFlushAt))
+  const armFlush = (): void => {
+    if (typeof requestAnimationFrame === 'function') {
+      chatDeltaFrame = requestAnimationFrame(() => {
+        chatDeltaFrame = null
+        flushPendingChatDeltas()
+      })
+    }
+    // 后台标签页会暂停 rAF：保留定时器兜底，避免整段输出一直攒在内存里才一次性写入。
+    chatDeltaTimer = setTimeout(() => {
+      chatDeltaTimer = null
       flushPendingChatDeltas()
-    })
+    }, 50)
   }
-  // 后台标签页会暂停 rAF：保留定时器兜底，避免整段输出一直攒在内存里才一次性写入。
+  if (wait <= 0) {
+    armFlush()
+    return
+  }
   chatDeltaTimer = setTimeout(() => {
     chatDeltaTimer = null
-    flushPendingChatDeltas()
-  }, 50)
+    armFlush()
+  }, wait)
 }
 
 export const useCore = create<CoreState>((set, get) => ({

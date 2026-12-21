@@ -23,6 +23,8 @@ import {
   type ModelProvider,
   type RpcConnection,
   type ScheduledRun,
+  type StorageTarget,
+  type StorageUsage,
   type SkillActivation,
   type SkillRepo
 } from '@antumi/protocol'
@@ -158,6 +160,13 @@ function accountKeyOf(account: Pick<AgentAccount, 'agent' | 'id'>): string {
 
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
+}
+
+function storageSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 // 行内写操作反馈：busy 表示请求进行中，ok/error 在操作结束后留在原位置直到下一次操作。
@@ -1922,6 +1931,10 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
   const [titleNaming, setTitleNaming] = useState<TitleNaming>('first')
   const [titleNamingBusy, setTitleNamingBusy] = useState(false)
   const [titleNamingStatus, setTitleNamingStatus] = useState<WriteStatus | null>(null)
+  const [mcpToolExposure, setMcpToolExposure] = useState<'auto' | 'full'>('auto')
+  const [mcpToolExposureBusy, setMcpToolExposureBusy] = useState(false)
+  const [mcpToolExposureStatus, setMcpToolExposureStatus] = useState<WriteStatus | null>(null)
+  const mcpGatewaySupported = rpc.features.includes('mcp-tool-gateway')
   const [compactionBusy, setCompactionBusy] = useState(false)
   const [compactionStatus, setCompactionStatus] = useState<WriteStatus | null>(null)
   const compactionSupported = rpc.features.includes('background-compaction')
@@ -2286,6 +2299,7 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
       setDefaultPermission(current.defaultPermissionMode ?? null)
       setCompaction(current.backgroundCompaction === true)
       setTitleNaming(current.titleNaming ?? 'first')
+      setMcpToolExposure(current.mcpToolExposure ?? 'auto')
     } catch (reason) {
       setPermissionLoadError(errorText(reason))
     } finally {
@@ -2303,6 +2317,7 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
       setDefaultPermission(settings.defaultPermissionMode ?? null)
       setCompaction(settings.backgroundCompaction === true)
       setTitleNaming(settings.titleNaming ?? 'first')
+      setMcpToolExposure(settings.mcpToolExposure ?? 'auto')
     })
     return stop
   }, [rpc])
@@ -2336,6 +2351,25 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
       setCompactionStatus(failStatus(reason, '保存后台压缩设置失败'))
     } finally {
       setCompactionBusy(false)
+    }
+  }
+
+  const chooseMcpToolExposure = async (value: 'auto' | 'full') => {
+    setMcpToolExposureBusy(true)
+    setMcpToolExposureStatus({ tone: 'busy', message: '正在保存 MCP 工具设置…' })
+    try {
+      const updated = await rpc.call('system.setChatSettings', { mcpToolExposure: value })
+      setMcpToolExposure(updated.mcpToolExposure ?? 'auto')
+      setMcpToolExposureStatus({
+        tone: 'ok',
+        message: value === 'auto'
+          ? '已开启按需显示：不常用工具改用 tool_search / tool_call 调用'
+          : '已开启全部直接列出：Agent 下次启动时列出全部工具'
+      })
+    } catch (reason) {
+      setMcpToolExposureStatus(failStatus(reason, '保存 MCP 工具设置失败'))
+    } finally {
+      setMcpToolExposureBusy(false)
     }
   }
 
@@ -2829,6 +2863,28 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
           <p className="sr-note">
             开启后用这个会话的 Agent 小模型概括用户消息，只改自动生成的标题；手动改过的标题、任务、群聊和例程会话不会被自动改名。
           </p>
+          {mcpGatewaySupported ? (
+            <>
+              <div className="sr-default-row" id="settings-row-mcp-tools">
+                <span>MCP 工具列表</span>
+                <FieldSelect
+                  value={mcpToolExposure}
+                  options={[
+                    { value: 'auto', label: '按需显示（推荐）' },
+                    { value: 'full', label: '全部直接列出' }
+                  ]}
+                  ariaLabel="MCP 工具列表"
+                  disabled={Boolean(permissionLoadError)}
+                  busy={mcpToolExposureBusy}
+                  onChange={(value) => void chooseMcpToolExposure(value as 'auto' | 'full')}
+                />
+              </div>
+              <InlineStatus status={mcpToolExposureStatus} />
+              <p className="sr-note">
+                按需显示时，常用工具直接列出；本机桌面控制、Assay 界面操作、管理配置、历史、书签、图片视频、PR 和浏览器高级操作通过 tool_search / tool_call 调用，减少每次请求的工具定义。改动在 Agent 下次启动时生效。
+              </p>
+            </>
+          ) : null}
         </>
       )
     },
@@ -4293,6 +4349,9 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
   const [statuses, setStatuses] = useState<AgentCliStatus[]>([])
   const [loading, setLoading] = useState(true)
   const [exporting, setExporting] = useState(false)
+  const [storageUsage, setStorageUsage] = useState<StorageUsage | null>(null)
+  const [storageBusy, setStorageBusy] = useState<StorageTarget | 'refresh' | null>(null)
+  const storageSupported = rpc.features.includes('storage-maintenance')
   const [statusError, setStatusError] = useState<string | null>(null)
 
   const loadStatuses = useCallback(async () => {
@@ -4350,6 +4409,44 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
     }
   }
 
+  const refreshStorage = useCallback(async () => {
+    if (!rpc.features.includes('storage-maintenance')) return
+    try {
+      setStorageUsage(await rpc.call('system.storageStatus', {}))
+    } catch (reason) {
+      notify(`读取存储占用失败：${errorText(reason)}`)
+    }
+  }, [rpc, notify])
+
+  useEffect(() => {
+    void refreshStorage()
+  }, [refreshStorage])
+
+  const cleanupStorage = async (target: StorageTarget, label: string) => {
+    if (!storageSupported || storageBusy) return
+    const confirmed = await confirmAction({
+      title: `清理${label}？`,
+      description: target === 'wire'
+        ? '删除所有会话的 Wire 调试日志；聊天记录不受影响。开启 Wire 日志后会重新生成。'
+        : target === 'spills'
+          ? '删除所有会话的溢出缓存文件。之前被裁剪过的工具结果无法再从缓存路径读取，完整结果需要重新获取。'
+          : '删除导出目录里的全部 Markdown / ZIP 文件，删除后不可恢复。',
+      confirmLabel: `清理${label}`,
+      danger: true
+    })
+    if (!confirmed) return
+    setStorageBusy(target)
+    try {
+      const result = await rpc.call('system.cleanupStorage', { targets: [target] })
+      setStorageUsage(result.status)
+      notify(`已清理${label}，释放 ${storageSize(result.freedBytes)}`)
+    } catch (reason) {
+      notify(`清理${label}失败：${errorText(reason)}`)
+    } finally {
+      setStorageBusy(null)
+    }
+  }
+
   const openDataDirectory = () => {
     const reveal = window.antumi?.revealFile
     if (!reveal) {
@@ -4372,6 +4469,36 @@ function DiagnosticsCategory({ rpc, query }: { rpc: RpcConnection; query: string
               打开数据目录
             </button>
           </div>
+          {storageSupported ? (
+            <>
+              {storageUsage ? (
+                <div className="sr-inset" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                  <span>会话数据：{storageSize(storageUsage.sessionsBytes)}（阶段日志 {storageSize(storageUsage.stagesBytes)} · Wire 调试日志 {storageSize(storageUsage.wireBytes)} · 溢出缓存 {storageSize(storageUsage.spillBytes)}）</span>
+                  <span>导出：{storageSize(storageUsage.exportsBytes)} · 数据库备份：{storageSize(storageUsage.backupsBytes)} · 附件：{storageSize(storageUsage.attachmentsBytes)}</span>
+                  <span>合计：{storageSize(storageUsage.totalBytes)}</span>
+                </div>
+              ) : (
+                <p className="sr-note">正在读取存储占用…</p>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button type="button" className="btn small" onClick={() => { setStorageBusy('refresh'); void refreshStorage().finally(() => setStorageBusy(null)) }} disabled={storageBusy !== null}>
+                  {storageBusy === 'refresh' ? '刷新中…' : '刷新占用'}
+                </button>
+                <button type="button" className="btn small" onClick={() => void cleanupStorage('wire', '调试日志')} disabled={storageBusy !== null || (storageUsage?.wireBytes ?? 0) === 0}>
+                  清理调试日志
+                </button>
+                <button type="button" className="btn small" onClick={() => void cleanupStorage('spills', '溢出缓存')} disabled={storageBusy !== null || (storageUsage?.spillBytes ?? 0) === 0}>
+                  清理溢出缓存
+                </button>
+                <button type="button" className="btn small" onClick={() => void cleanupStorage('exports', '导出')} disabled={storageBusy !== null || (storageUsage?.exportsBytes ?? 0) === 0}>
+                  清理导出
+                </button>
+              </div>
+              <p className="sr-note">
+                自动清理：Wire 调试日志保留 7 天且总量不超过 256MB；溢出缓存保留 14 天；导出保留 30 天；对话删除时会一并删除它的溢出缓存。阶段日志、附件与数据库备份不在自动清理范围内。
+              </p>
+            </>
+          ) : null}
         </>
       ) : (
         <p className="sr-note">core 没有提供数据目录。</p>

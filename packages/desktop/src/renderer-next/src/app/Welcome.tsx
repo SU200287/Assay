@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { pickProjectFolder, useCore } from '../core/core'
 import { startNewChat } from './start-new-chat'
 import { openProjectDialog, projectDialogNote } from './project-dialog'
@@ -11,10 +11,11 @@ import {
 import { useShell } from './store'
 import { Icon } from '../ui/Icon'
 import { AgentMark } from '../ui/AgentMark'
-import { OnboardingChecklist } from './OnboardingChecklist'
 import { openSettingsAt } from './settings-deeplink'
 import { useOnboardingState } from './onboarding-store'
 import './welcome.css'
+
+const OnboardingChecklist = lazy(() => import('./OnboardingChecklist').then((module) => ({ default: module.OnboardingChecklist })))
 
 export function Welcome() {
   const status = useCore((state) => state.status)
@@ -194,7 +195,9 @@ export function Welcome() {
             </button>
           </div>
 
-          <OnboardingChecklist />
+          <Suspense fallback={null}>
+        <OnboardingChecklist />
+      </Suspense>
 
           {!onboardingActive ? (
             <div className="welcome-card">

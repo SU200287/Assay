@@ -1,8 +1,11 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { useCore } from '../core/core'
 import { matchesKeybindingAction } from './keybindings-store'
 import { useShell } from './store'
-import { SettingsPanel } from './SettingsPanel'
+
+// The settings panel (and its large settings page tree) is split out of the first-screen bundle.
+const loadSettingsPanel = () => import('./SettingsPanel')
+const SettingsPanel = lazy(() => loadSettingsPanel().then((module) => ({ default: module.SettingsPanel })))
 
 // The gear is wired in the sidebar later; the shortcut works from anywhere now.
 export function SettingsHost() {
@@ -25,5 +28,17 @@ export function SettingsHost() {
     }
   }, [setOpen])
 
-  return open && rpc ? <SettingsPanel rpc={rpc} onClose={() => setOpen(false)} /> : null
+  // Warm the settings chunk after the first screen settles, so the usual first open is immediate.
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadSettingsPanel() }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  return (
+    open && rpc ? (
+      <Suspense fallback={null}>
+        <SettingsPanel rpc={rpc} onClose={() => setOpen(false)} />
+      </Suspense>
+    ) : null
+  )
 }

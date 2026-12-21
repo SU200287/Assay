@@ -38,7 +38,8 @@ const DEFAULTS = {
   pullRequestAutoAccept: false,
   computerUse: false,
   backgroundCompaction: false,
-  linkPreviews: true
+  linkPreviews: true,
+  mcpToolExposure: 'auto'
 } satisfies Required<ChatSettings>
 // A run nobody watches is meant to go on without them: a new install lets it. Written at once, so
 // it is what that install keeps; one from before keeps what it had, even with no file yet.
@@ -66,7 +67,8 @@ const Saved = z.object({
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
   computerUse: z.boolean().catch(DEFAULTS.computerUse),
   backgroundCompaction: z.boolean().catch(DEFAULTS.backgroundCompaction),
-  linkPreviews: z.boolean().catch(DEFAULTS.linkPreviews)
+  linkPreviews: z.boolean().catch(DEFAULTS.linkPreviews),
+  mcpToolExposure: z.enum(['auto', 'full']).catch(DEFAULTS.mcpToolExposure)
 }).catch(DEFAULTS)
 
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
@@ -140,7 +142,8 @@ export class ChatSettingsStore {
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
       computerUse: patch.computerUse ?? this.settings.computerUse,
       backgroundCompaction: patch.backgroundCompaction ?? this.settings.backgroundCompaction,
-      linkPreviews: patch.linkPreviews ?? this.settings.linkPreviews
+      linkPreviews: patch.linkPreviews ?? this.settings.linkPreviews,
+      mcpToolExposure: patch.mcpToolExposure ?? this.settings.mcpToolExposure
     }
     await writePrivateJson(this.file, { version: 1, ...next })
     this.settings = next

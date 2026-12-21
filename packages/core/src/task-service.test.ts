@@ -680,7 +680,7 @@ describe('TaskService', () => {
     const running = await service.start(task.id)
     writeFileSync(path.join(running.repos[0]!.worktreePath!, 'theme.css'), 'body {}\n')
     expect((await service.changes(task.id))[0]?.files).toEqual([
-      { path: 'theme.css', oldPath: null, kind: 'untracked', additions: null, deletions: null }
+      { path: 'theme.css', oldPath: null, kind: 'untracked', additions: null, deletions: null, staged: false, unstaged: true }
     ])
     expect((await service.diff(task.id, repo, 'theme.css')).diff).toContain('+body {}')
     await expect(service.diff(task.id, dir, 'theme.css')).rejects.toMatchObject({ reason: 'repo-not-found' })

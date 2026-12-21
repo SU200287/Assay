@@ -99,7 +99,11 @@ export const ChatSettings = z.object({
   backgroundCompaction: z.boolean().optional(),
   // Whether hovering a link may fetch its preview card (web pages; GitHub metadata still uses the
   // API). On by default; older cores omit it.
-  linkPreviews: z.boolean().optional()
+  linkPreviews: z.boolean().optional(),
+  // How the antumi MCP server shows its tools at each agent start: auto (default) lists the common
+  // tools and keeps the large, rarely needed groups (OS computer use, Assay UI control, management,
+  // history, …) behind tool_search/tool_call; full lists every tool directly. Older cores omit it.
+  mcpToolExposure: z.enum(['auto', 'full']).optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -490,6 +494,13 @@ export function antumiToolName(name: string): string | null {
 // Shows the user a file the agent wrote, in the conversation: an HTML page or an SVG in a frame of
 // its own, a picture (a screenshot, a chart it rendered) as an image.
 export const SHOW_PREVIEW_TOOL = 'show_preview'
+// The antumi MCP server's gateway to tools it does not list directly (see mcpToolExposure):
+// tool_search finds them and returns their schema, tool_call runs one by name.
+export const TOOL_SEARCH_NAME = 'tool_search'
+export const TOOL_CALL_NAME = 'tool_call'
+// Current local time on this machine: launch instructions cannot stay current in a long-running
+// agent process, so an agent that needs the time asks for it when it matters.
+export const CURRENT_TIME_TOOL = 'get_current_time'
 export const PREVIEW_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp'])
 export const PREVIEW_EXTENSIONS: ReadonlySet<string> = new Set(['html', 'htm', 'svg', ...PREVIEW_IMAGE_EXTENSIONS])
 export function isPreviewImage(path: string): boolean {

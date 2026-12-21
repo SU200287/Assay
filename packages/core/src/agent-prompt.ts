@@ -242,6 +242,17 @@ export function timeContextNote(now: Date = new Date(), lastAt?: number | null):
   return `当前时间：${local}（${weekday}，${zone}，UTC${sign}${hours}:${minutes}）。${elapsed}用户消息、文件或网页里未注明时区的日期和时间，按这个时区理解；判断“今天/明天”或时间先后时以这个时间为准。`
 }
 
+// Deliverable rule carried in every conversation's launch instructions: after normal regression
+// verification, also simulate the user's stated development requirements end to end in an isolated
+// environment, so each requirement is seen actually working before the user tests it.
+export const ISOLATED_SIMULATION_RULE =
+  '开发或修复任务完成后，除了回归验证，还要按用户定下的开发需求做一次隔离模拟测试：' +
+  '先把本次需求与验收点逐条列出；在隔离环境（临时副本或工作副本、临时数据库或可回滚事务、本地启动的服务，不写正式库与正式目录，用完还原并清理）里，' +
+  '用贴近真实业务的数据，从真实入口（页面或接口 → 业务逻辑 → 数据访问 → 数据库/外部依赖 → 返回 → 前端展示）把每一条需求完整跑通并观察实际结果。' +
+  '逐条确认需求是否满足；有任何一条没通过或结果不符，就修复并重新执行，直到全部需求在隔离环境中跑通为止。' +
+  '隔离模拟测试以及为测试生成的脚本、SQL、模拟数据等文件，全部放在项目的测试目录下（Test/Tests，或项目已有约定的测试目录，例如项目根目录的 Tests/Regression/<任务号>-<功能简述>/）；不要放到 Scripts 或其他源码、业务目录；发现测试用例的 SQL/脚本放在 Scripts 下时，一并整理到对应测试目录。' +
+  '最终回复按需求逐条列出隔离环境、执行的入口或操作路径/命令、实际结果与是否通过；未做或失败的项单独写明，不要只用“回归通过”代替。'
+
 function durationLabel(milliseconds: number): string {
   const seconds = Math.max(1, Math.round(milliseconds / 1000))
   if (seconds < 60) return `${seconds} 秒`
@@ -280,7 +291,7 @@ export function teamCallsNote(tool: (name: string) => string): string {
 // whole paragraphs that are one of these notes come off, and only from the start: what the user wrote is never touched, even when it
 // quotes one of them.
 export function withoutStartNote(text: string): string {
-  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph) || TIME_NOTE.test(paragraph)
+  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || paragraph === ISOLATED_SIMULATION_RULE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph) || TIME_NOTE.test(paragraph)
   let rest = text
   for (;;) {
     const end = rest.indexOf('\n\n')

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectHead, TaskRepo } from '@antumi/protocol'
-import { gitRepoGroups, repoActionBlocker, repoBranchLabel, type GitRepoGroup, type RepoChangeView } from './multi-repo'
+import {
+  canDiscardFile,
+  commitActionTitle,
+  fileStagingState,
+  gitRepoGroups,
+  repoActionBlocker,
+  repoBranchLabel,
+  stagedFileCount,
+  type GitRepoGroup,
+  type RepoChangeView
+} from './multi-repo'
 import { gitTargetFor } from './git-target'
 
 function taskRepo(path: string, extra: Partial<TaskRepo> = {}): TaskRepo {
@@ -133,6 +143,7 @@ describe('multi-repo action blockers', () => {
     const detached = group({ branch: null })
     expect(repoActionBlocker(detached, 'fetch')).toBeNull()
     expect(repoActionBlocker(detached, 'stage')).toBeNull()
+    expect(repoActionBlocker(detached, 'discard')).toBeNull()
     expect(repoActionBlocker(detached, 'commit', { message: 'msg' })).toBe('仓库没有可用分支，请先完成 worktree 准备。')
     expect(repoActionBlocker(detached, 'push')).toBe('仓库没有可用分支，请先完成 worktree 准备。')
     expect(repoActionBlocker(detached, 'pull')).toBe('仓库没有可用分支，请先完成 worktree 准备。')
@@ -144,6 +155,36 @@ describe('multi-repo action blockers', () => {
     expect(repoActionBlocker(group(), 'commit', { message: 'fix api' })).toBeNull()
     expect(repoActionBlocker(group(), 'pull')).toBe('当前分支没有 upstream，请先推送建立跟踪。')
     expect(repoActionBlocker(group({ upstream: 'origin/antumi/app' }), 'pull')).toBeNull()
+  })
+})
+
+describe('changed file staging state', () => {
+  it('offers stage or unstage according to what the core reports', () => {
+    expect(fileStagingState({ staged: false, unstaged: true })).toEqual({ staged: false, canStage: true, canUnstage: false })
+    expect(fileStagingState({ staged: true, unstaged: false })).toEqual({ staged: true, canStage: false, canUnstage: true })
+    expect(fileStagingState({ staged: true, unstaged: true })).toEqual({ staged: true, canStage: true, canUnstage: true })
+    // 任务里只存在于提交中的文件既不在暂存区也不在工作区改动里，不给无效按钮。
+    expect(fileStagingState({ staged: false, unstaged: false })).toEqual({ staged: false, canStage: false, canUnstage: false })
+  })
+
+  it('keeps both actions for an older core that does not report staging state', () => {
+    expect(fileStagingState({})).toEqual({ staged: false, canStage: true, canUnstage: true })
+  })
+
+  it('offers discard only for files with uncommitted work, keeping it for an older core', () => {
+    expect(canDiscardFile({ staged: false, unstaged: true })).toBe(true)
+    expect(canDiscardFile({ staged: true, unstaged: false })).toBe(true)
+    expect(canDiscardFile({ staged: false, unstaged: false })).toBe(false)
+    expect(canDiscardFile({})).toBe(true)
+  })
+
+  it('tells what a commit will include from the staged files', () => {
+    const files = [{ staged: true }, { staged: false }]
+    expect(stagedFileCount(files)).toBe(1)
+    expect(commitActionTitle('app', files)).toBe('只提交已暂存的 1 个文件到「app」')
+    expect(commitActionTitle('app', [{ staged: true }])).toBe('提交已暂存的 1 个文件到「app」')
+    expect(commitActionTitle('app', [{ staged: false }])).toBe('提交全部 1 个改动到「app」')
+    expect(commitActionTitle('app', [])).toBe('提交到「app」')
   })
 })
 

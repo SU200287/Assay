@@ -60,6 +60,17 @@ describe('commit messages', () => {
     for (const file of files) expect(context.changes).toContain(`新文件 ${file}：\nNew file contents.`)
   })
 
+  it('describes only the staged changes when the commit will take only those', async () => {
+    writeFileSync(path.join(repo, 'app.ts'), 'export const answer = 42\n')
+    writeFileSync(path.join(repo, 'unstaged.ts'), 'export const draft = true\n')
+    git('add', 'app.ts')
+
+    const context = await commitContext(repo)
+
+    expect(context.changes).toContain('app.ts')
+    expect(context.changes).not.toContain('unstaged.ts')
+  })
+
   it('keeps the tracked diff when listing untracked files fails', async () => {
     writeFileSync(path.join(repo, 'app.ts'), 'export const answer = 42\n')
     const run = gitChanges.git

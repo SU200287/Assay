@@ -47,17 +47,22 @@ async function newFileOpening(root: string, file: string): Promise<string> {
   return lines.slice(0, NEW_FILE_LINES).join('\n') + (lines.length > NEW_FILE_LINES ? `\n…（共 ${lines.length} 行）` : '')
 }
 
-// Everything a commit of the whole repo would take, as Commit & Push does: tracked changes against
-// HEAD, and new files that git does not ignore.
+// What the next commit will take: the staged changes when anything is staged, otherwise tracked
+// changes against HEAD and new files git does not ignore — matching commitStagedOrAll.
 export async function commitContext(dir: string): Promise<CommitContext> {
   const root = await gitOrNull(dir, ['rev-parse', '--show-toplevel'])
   if (!root) throw new Rejection('repo-not-git')
-  if (!(await gitOrNull(root, ['status', '--porcelain']))) throw new Rejection('git-no-changes')
+  const staged = await git(root, ['diff', '--cached', '--name-only', '-z']).catch(() => '')
+  if (!staged && !(await gitOrNull(root, ['status', '--porcelain']))) throw new Rejection('git-no-changes')
   const head = await gitOrNull(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])
   const [stat, diff, untracked, log] = await Promise.all([
-    head ? git(root, ['diff', 'HEAD', '--no-color', '--stat']) : Promise.resolve(''),
-    head ? git(root, ['diff', 'HEAD', '--no-color']) : Promise.resolve(''),
-    git(root, ['ls-files', '--others', '--exclude-standard', '-z']).catch(() => ''),
+    staged
+      ? git(root, ['diff', '--cached', '--no-color', '--stat'])
+      : head ? git(root, ['diff', 'HEAD', '--no-color', '--stat']) : Promise.resolve(''),
+    staged
+      ? git(root, ['diff', '--cached', '--no-color'])
+      : head ? git(root, ['diff', 'HEAD', '--no-color']) : Promise.resolve(''),
+    staged ? Promise.resolve('') : git(root, ['ls-files', '--others', '--exclude-standard', '-z']).catch(() => ''),
     head ? gitOrNull(root, ['log', '-15', '--format=%s']) : Promise.resolve(null)
   ])
   const added = untracked.split('\0').filter(Boolean)

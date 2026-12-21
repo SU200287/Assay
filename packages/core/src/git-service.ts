@@ -6,8 +6,9 @@ import type { ConversationService } from './conversation-service'
 import { git, gitOrNull } from './git-changes'
 import { folderHead } from './conversation-changes'
 import { projectHead } from './workspace'
-import { commitAll } from './project-commit'
+import { commitStagedOrAll } from './project-commit'
 import { Rejection } from './rejection'
+import { discardChanges } from './git-discard'
 import { checkoutKey, checkoutKeys, commitRef, committedDiff, conflictFiles, filesBetween, gitOperation, logCommits, picking, repositoryKey, writeGit } from './git-repository'
 import { abortOperation, clearDirectRebase, continueOperation, parseTrack, pickCommit, rebaseBranch, rebasing, updateBranch } from './git-update'
 import { outgoingCommits, pushBranch, trackBranch } from './git-push'
@@ -345,9 +346,20 @@ export class GitService {
         const here = new Set(folders.filter((_, index) => roots[index] === root))
         const checkedOut = action.kind === 'switch' || action.kind === 'detach' || (action.kind === 'create' && action.checkout)
         const starts = new Map(checkedOut ? await Promise.all([...here].map(async (folder) => [folder, await folderHead(folder)] as const)) : [])
+        // 只有切换/重命名分支才算“切换了分支”；pull、merge、rebase 等只移动 HEAD，不能把当前分支名当成切换结果。
+        const renamed = action.kind === 'rename' && action.ref === `refs/heads/${status.branch}`
+        const branchAfter = after.branch ?? null
+        const switchedBranch = (checkedOut || renamed) && branchAfter !== status.branch
         for (const conversation of conversations) {
           for (const project of conversation.projectPaths) {
-            if (here.has(project)) this.conversations.recordGitChange(conversation.id, project, after.branch ?? '分离 HEAD', starts.get(project) ?? undefined)
+            if (here.has(project)) {
+              this.conversations.recordGitChange(
+                conversation.id,
+                project,
+                switchedBranch ? after.branch ?? '分离 HEAD' : null,
+                starts.get(project) ?? undefined
+              )
+            }
           }
         }
       }
@@ -434,13 +446,19 @@ export class GitService {
         await writeGit(dir, ['add', '--', ...action.files])
         break
       case 'unstage':
-        // restore --staged leaves the working tree alone; a repo without a commit has nothing
-        // staged yet, and git answers that with a harmless error.
-        await writeGit(dir, ['restore', '--staged', '--', ...action.files]).catch(() => undefined)
+        // restore --staged 需要 HEAD；还没有提交的仓库要直接从暂存区移除条目，否则取消暂存会静默失败。
+        if (await gitOrNull(dir, ['rev-parse', '--verify', '--quiet', 'HEAD'])) {
+          await writeGit(dir, ['restore', '--staged', '--', ...action.files]).catch(() => undefined)
+        } else {
+          await writeGit(dir, ['rm', '--cached', '-r', '--', ...action.files]).catch(() => undefined)
+        }
+        break
+      case 'discard':
+        await discardChanges(dir, action.files)
         break
       case 'commit': {
         requireBranch()
-        const commit = await commitAll(dir, action.message, action.amend)
+        const commit = await commitStagedOrAll(dir, action.message, action.amend)
         if (!action.push) return { state: 'done', ...commit }
         try { return { ...await push(), commit: commit.commit } }
         catch (error) { throw new Rejection('git-push-after-commit-failed', `已提交 ${commit.commit}，但推送失败，本地提交已保留。${error instanceof Error ? error.message : ''}`) }

@@ -24,6 +24,7 @@ import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { SourceWritebackStore } from './source-writeback-store'
 import { SourceWriteback } from './source-writeback'
+import { ChatDeltaCoalescer } from './chat-delta-coalescer'
 import { redact, withoutMachinePaths } from './channel-output'
 import { channelReportInstruction, reportInstruction } from './source-report-prompt'
 import { ChannelTaskReports } from './channel-task-reports'
@@ -134,6 +135,7 @@ import { ChannelService } from './channel-service'
 import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 import { backupDatabase } from './database-backup'
+import { MAINTENANCE_INTERVAL_MS, runStorageMaintenance, type StoragePaths } from './storage-maintenance'
 import { DiagnosticLog } from './diagnostics-log'
 import { DiagnosticsService } from './diagnostics-service'
 
@@ -222,7 +224,17 @@ let conversationSplit: ConversationSplitService | null = null
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
+// 流式文本增量合并：同一个会话、同一个 item 在窗口内到达的连续 append 合成一条广播，
+// 减少 IPC 与 JSON 序列化。任何非增量事件（特别是 chatItems、会话状态变化/删除）到来前先冲刷
+// 该会话的待发增量，保证客户端先收到旧增量、再合并新条目，顺序与逐条发送时一致。
+const chatDeltas = new ChatDeltaCoalescer((delta) => {
+  for (const connection of server?.connections ?? []) {
+    if (connection.watching.has(delta.conversationId)) connection.notify('conversations.chatDelta', delta)
+  }
+})
+
 const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string, sequence?: number) => {
+  chatDeltas.flush(conversationId)
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
     connection.notify('conversations.chatItems', { conversationId, items, ...(replaceStage ? { replaceStage } : {}), ...(sequence !== undefined ? { sequence } : {}) })
@@ -241,6 +253,18 @@ const memoryStore = new AgentMemoryStore(paths.database)
 const conversations = new ConversationService(
   conversationsStore, daemon, paths.sessions,
   (event) => {
+    // 除了增量本身，其余事件都可能改变客户端对条目的理解；先冲刷同一会话攒着的文本增量，
+    // 防止旧的 append 在新条目合并之后才到、把文本重复追加。
+    if (event.type !== 'chatDelta') {
+      const flushId = event.type === 'changed'
+        ? event.conversation.id
+        : event.type === 'deleted'
+          ? event.id
+          : 'conversationId' in event
+            ? event.conversationId
+            : null
+      if (typeof flushId === 'string') chatDeltas.flush(flushId)
+    }
     // Only a task's conversation or an issue's can change what is shown of an issue's comments.
     const ownsIssue = (conversation: { source?: unknown; taskId?: string | null } | null) => Boolean(conversation?.source || conversation?.taskId)
     if (event.type === 'deleted' || (event.type === 'changed' && ownsIssue(event.conversation)) ||
@@ -254,7 +278,6 @@ const conversations = new ConversationService(
         else wechat?.observe(event.conversationId, event.items)
       } catch { console.error('[antumi-core] WeChat remote could not process a conversation event') }
     })
-    const watchers = (id: string) => [...(server?.connections ?? [])].filter((c) => c.watching.has(id))
     // One opened for a chat platform's asker is no client's to list: nobody is told of it but the
     // channel service, and whoever watches its chat.
     if (event.type === 'changed' && event.conversation.channel) {
@@ -353,8 +376,9 @@ const conversations = new ConversationService(
       // 本轮工作区改动落盘后通知客户端重新读取；客户端按自己的当前会话过滤。
       server?.broadcast('conversations.turnChangesChanged', { conversationId: event.conversationId })
     } else {
+      // 最后一个分支只接 chatDelta：按会话/条目合并连续 append，窗口结束后一次广播。
       const { conversationId, stageId, itemId, append } = event
-      watchers(conversationId).forEach((c) => c.notify('conversations.chatDelta', { conversationId, stageId, itemId, append }))
+      chatDeltas.push(conversationId, stageId, itemId, append)
     }
   },
   projects,
@@ -1524,6 +1548,21 @@ setInterval(() => void conversations.releaseIdle(), 60_000).unref()
 // Wire logs are for looking at soon after: a week on, they go.
 wire.prune()
 setInterval(() => wire.prune(), 6 * 60 * 60_000).unref()
+// Debug wire logs also have a total budget; old spills and exports go. A conversation's own
+// deletion removes its spill directory with it.
+const storagePaths: StoragePaths = {
+  sessions: paths.sessions,
+  attachments: paths.attachments,
+  exports: path.join(paths.home, 'exports'),
+  backups: path.join(paths.home, 'backups')
+}
+const maintainStorage = (): void => {
+  void runStorageMaintenance(storagePaths).then((freed) => {
+    if (freed > 0) console.log(`[antumi-core] storage maintenance freed ${Math.round(freed / 1024 / 1024)} MB`)
+  }).catch((error: unknown) => console.error('[antumi-core] storage maintenance failed:', error))
+}
+maintainStorage()
+setInterval(maintainStorage, MAINTENANCE_INTERVAL_MS).unref()
 // How long it took is what tells a slow machine from a stuck one in a log sent from elsewhere.
 console.log(`[antumi-core] listening on 127.0.0.1:${server.port} (home ${paths.home}) after ${process.uptime().toFixed(1)}s`)
 

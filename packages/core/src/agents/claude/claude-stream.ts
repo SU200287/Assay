@@ -127,7 +127,14 @@ const ModelRow = z.looseObject({
   supportsAutoMode: z.boolean().optional()
 })
 type ModelRow = z.infer<typeof ModelRow>
-const CommandRow = z.looseObject({ name: z.string().min(1), description: z.string().nullish(), argumentHint: z.string().nullish() })
+const CommandRow = z.looseObject({
+  name: z.string().min(1),
+  description: z.string().nullish(),
+  argumentHint: z.string().nullish(),
+  // 描述符行里，内置命令带 builtin: true；用户/项目/插件技能不带该标记，描述末尾另附来源后缀（如 " (user)"）。
+  builtin: z.boolean().optional().catch(undefined),
+  descriptionEnding: z.string().nullish().catch(undefined)
+})
 const InitResponse = z.looseObject({
   current_permission_mode: z.string().optional(),
   models: z.array(z.unknown()).catch([]).optional(),
@@ -267,17 +274,58 @@ function providerRows(models: readonly ChatModel[]): ModelRow[] {
   return fallback ? [...rows, { value: 'default', resolvedModel: parseClaudeModelId(fallback.id).id, defaultValue: fallback.id }] : rows
 }
 
+// 描述末尾的来源后缀（如 " (user)"）只用于区分技能归属，不进入菜单文案。
+function withoutScopeSuffix(description: string | null | undefined, ending: string | null | undefined): string | null | undefined {
+  if (!description || !ending || !description.endsWith(ending)) return description
+  return description.slice(0, -ending.length).trimEnd()
+}
+
+// Claude 内置但在 Antumi 输入框里要么已失效、要么是 TUI 专用/一次性配置工具的命令，不放进菜单。
+// 兜底：这里只筛选带 builtin: true 的内置行，用户同名技能不受影响；手动输入 /name 仍可发送。
+const HIDDEN_BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
+  'agents', // 已被 Claude 移除
+  'auto-mode-setup', // 一次性配置向导
+  'autocompact', // 与设置项重复的配置命令
+  'claude-approvals', // 权限策略配置工具
+  'color', // Claude TUI 提示条颜色
+  'design', // Claude Design 集成
+  'design-consent',
+  'design-revoke',
+  'design-sync',
+  'fewer-permission-prompts', // 一次性权限配置分析
+  'focus', // Claude TUI 专注视图
+  'heapdump', // 调试 Claude 桌面进程
+  'output-style', // Claude TUI 输出风格
+  'plugin-authoring', // 插件/技能作者工具
+  'run-skill-generator',
+  'skill-doctor',
+  'team-onboarding',
+  'update-config',
+  'workflow-authoring',
+  'workflow-launch-exec' // 服务端工作流交接内部命令
+])
+
 // Names with a leading __ are the CLI's own plumbing, not for a person to type.
 function commandRows(value: unknown, skillNames?: ReadonlySet<string>): ChatCommand[] {
-  return (Array.isArray(value) ? value : []).flatMap((row) => {
+  const rows = (Array.isArray(value) ? value : []).flatMap((row) => {
     const parsed = CommandRow.safeParse(row)
     if (!parsed.success || parsed.data.name.startsWith('__')) return []
+    if (parsed.data.builtin === true && HIDDEN_BUILTIN_COMMANDS.has(parsed.data.name)) return []
+    return [parsed.data]
+  })
+  // 探测命令时不会发 system init（其中才带 skills 名单），因此还要从描述符判断：
+  // CLI 用 builtin: true 标记内置命令，非内置的就是技能；老版本 CLI 不带该标记时退回 skills 名单。
+  const marksBuiltins = rows.some((row) => row.builtin === true)
+  return rows.map((row) => {
+    const description = withoutScopeSuffix(row.description, row.descriptionEnding)
     const command = offeredCommand(
-      parsed.data.name,
-      claudeCommandDescription(parsed.data.name, parsed.data.description),
-      parsed.data.argumentHint
+      row.name,
+      claudeCommandDescription(row.name, description),
+      row.argumentHint
     )
-    return [skillNames?.has(command.name) ? { ...command, kind: 'skill' } : command]
+    const skill = skillNames?.has(row.name)
+      || (row.builtin !== true && (marksBuiltins || Boolean(row.descriptionEnding?.trim())))
+    return skill ? { ...command, kind: 'skill' as const } : command
   })
 }
 

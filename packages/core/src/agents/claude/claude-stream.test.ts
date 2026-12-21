@@ -577,6 +577,32 @@ describe('ClaudeStream slash commands', () => {
     ])
   })
 
+  it('tells skills from built-in commands by their descriptors before any turn reports skills', () => {
+    const commands = stateOf(replay([init, answer([
+      { name: 'compact', description: 'Free up context', argumentHint: '', builtin: true },
+      { name: 'review-pr', description: 'Review a pull request.', argumentHint: '<pr#>', descriptionEnding: ' (user)' },
+      { name: 'deploy', description: 'Ship it.', argumentHint: '', descriptionEnding: ' (plugin)' }
+    ])]))?.commands
+    expect(commands).toEqual([
+      { name: 'compact', description: '通过总结当前对话腾出上下文，可附带自定义总结要求', argumentHint: null },
+      { name: 'review-pr', description: 'Review a pull request.', argumentHint: '<pr#>', kind: 'skill' },
+      { name: 'deploy', description: 'Ship it.', argumentHint: null, kind: 'skill' }
+    ])
+  })
+
+  it('leaves TUI-only and removed built-ins out of the menu without hiding a user skill of the same name', () => {
+    const commands = stateOf(replay([init, answer([
+      { name: 'compact', description: 'Free up context', argumentHint: '', builtin: true },
+      { name: 'color', description: 'Set the prompt bar color for this session', argumentHint: '', builtin: true },
+      { name: 'agents', description: '(removed)', argumentHint: '', builtin: true },
+      { name: 'design', description: 'My own design notes.', argumentHint: '', descriptionEnding: ' (user)' }
+    ])]))?.commands
+    expect(commands?.map((command) => [command.name, command.kind ?? 'command'])).toEqual([
+      ['compact', 'command'],
+      ['design', 'skill']
+    ])
+  })
+
   it('keeps a description the user already wrote in Chinese', () => {
     const commands = stateOf(replay([init, answer([{ name: 'brainstorming', description: '先想清楚需求再动手' }])]))?.commands
     expect(commands).toEqual([{ name: 'brainstorming', description: '先想清楚需求再动手', argumentHint: null }])

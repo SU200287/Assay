@@ -17,8 +17,8 @@
   padding: 0 10px 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface-glass);
-  backdrop-filter: blur(16px) saturate(1.2);
+  /* 常驻悬浮在对话滚动区上方，用实色底代替模糊，滚动时不再重算背后内容的模糊。 */
+  background: var(--surface-raised);
   box-shadow: var(--shadow-xs), var(--inner-hi);
   color: var(--text-3);
   font-size: var(--fs-caption);

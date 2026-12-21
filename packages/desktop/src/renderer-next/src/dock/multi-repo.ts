@@ -89,12 +89,46 @@ export function repoBranchLabel(group: Pick<GitRepoGroup, 'name' | 'branch' | 'd
   return `${group.name} · ${branch}`
 }
 
-export type RepoGitAction = 'commit' | 'generate' | 'push' | 'pull' | 'fetch' | 'stage' | 'unstage'
+export type RepoGitAction = 'commit' | 'generate' | 'push' | 'pull' | 'fetch' | 'stage' | 'unstage' | 'discard'
 
-const REPO_GIT_ACTIONS: readonly string[] = ['commit', 'generate', 'push', 'pull', 'fetch', 'stage', 'unstage']
+const REPO_GIT_ACTIONS: readonly string[] = ['commit', 'generate', 'push', 'pull', 'fetch', 'stage', 'unstage', 'discard']
 
 export function isRepoGitAction(value: string): value is RepoGitAction {
   return REPO_GIT_ACTIONS.some((action) => action === value)
+}
+
+// 文件行的暂存状态与可用动作：有已暂存改动可取消暂存，有未暂存改动能继续暂存；
+// 旧 core 不返回 staged/unstaged 时保留原有“暂存/取消”两个入口。
+export function fileStagingState(file: Pick<ChangedFile, 'staged' | 'unstaged'>): {
+  staged: boolean
+  canStage: boolean
+  canUnstage: boolean
+} {
+  const known = file.staged !== undefined || file.unstaged !== undefined
+  return {
+    staged: file.staged === true,
+    canStage: file.unstaged ?? true,
+    canUnstage: known ? file.staged === true : true
+  }
+}
+
+export function stagedFileCount(files: readonly Pick<ChangedFile, 'staged'>[]): number {
+  return files.filter((file) => file.staged === true).length
+}
+
+// 只有存在未提交改动的文件才能取消更改；旧 core 不返回状态字段时保留入口。
+export function canDiscardFile(file: Pick<ChangedFile, 'staged' | 'unstaged'>): boolean {
+  if (file.staged === undefined && file.unstaged === undefined) return true
+  return file.staged === true || file.unstaged === true
+}
+
+// 提交按钮的说明与 core 提交策略一致：有已暂存文件时只提交这些文件，否则提交全部改动。
+export function commitActionTitle(name: string, files: readonly Pick<ChangedFile, 'staged'>[]): string {
+  const staged = stagedFileCount(files)
+  if (staged > 0 && staged < files.length) return `只提交已暂存的 ${staged} 个文件到「${name}」`
+  if (staged > 0) return `提交已暂存的 ${staged} 个文件到「${name}」`
+  if (files.length > 0) return `提交全部 ${files.length} 个改动到「${name}」`
+  return `提交到「${name}」`
 }
 
 // 返回 null 表示可以执行；否则是给用户看的原因，UI 直接用作禁用提示。
@@ -107,8 +141,8 @@ export function repoActionBlocker(
   if (!group) return '没有找到这个仓库。'
   if (options.busy) return 'Git 操作进行中，请稍候。'
   if (!group.hasWorktree) return '任务还没有 worktree，请先开始执行任务。'
-  // 只读操作和暂存不需要分支；提交、推送、拉取都需要一个可写的分支。
-  if (action === 'fetch' || action === 'generate' || action === 'stage' || action === 'unstage') return null
+  // 只读操作、暂存与取消更改不需要分支；提交、推送、拉取都需要一个可写的分支。
+  if (action === 'fetch' || action === 'generate' || action === 'stage' || action === 'unstage' || action === 'discard') return null
   if (!group.branch) return '仓库没有可用分支，请先完成 worktree 准备。'
   if (action === 'pull' && !group.upstream) return '当前分支没有 upstream，请先推送建立跟踪。'
   if (action === 'commit' && !options.message?.trim()) return '请填写这个仓库的提交信息。'

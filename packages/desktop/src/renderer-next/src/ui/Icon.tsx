@@ -32,6 +32,9 @@ export type IconName =
   | 'focus'
   | 'sidebar'
   | 'shield'
+  | 'sliders'
+  | 'folderPlus'
+  | 'fold'
 
 const paths: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -42,6 +45,19 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+  folderPlus: (
+    <>
+      <path d="M3 7a2 2 0 0 1 2-2h3.7a2 2 0 0 1 1.4.6L11.7 7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <path d="M12 10.5v6M9 13.5h6" />
+    </>
+  ),
+  sliders: (
+    <>
+      <path d="M4 6h6M14 6h6M4 12h4M12 12h8M4 18h9M17 18h3" />
+      <path d="M12 3.8v4.4M10 9.8v4.4M15.5 15.8v4.4" />
+    </>
+  ),
+  fold: <path d="m7 6 5 5 5-5M7 13l5 5 5-5" />,
   check: <path d="M5 13l4 4L19 7" />,
   alert: (
     <>

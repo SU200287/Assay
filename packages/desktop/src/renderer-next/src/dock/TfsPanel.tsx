@@ -6,6 +6,7 @@ import { useShell } from '../app/store'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 import { confirmAction } from '../ui/confirm'
 import { Icon } from '../ui/Icon'
+import { RefreshCoalescer } from './refresh-coalescer'
 import './tfs-panel.css'
 
 const KIND_LABEL: Record<TfsChangeKind, string> = {
@@ -358,19 +359,31 @@ export function TfsPanel({ project }: { project: string }) {
     })
   }, [])
 
+  // 连发的 tfs.changed 合并成单飞刷新（至多一次尾部重跑），避免全量 tf status 堆积把刷新拖上几分钟。
+  const refresher = useMemo(
+    () =>
+      new RefreshCoalescer(async () => {
+        if (!rpc || !project) return
+        try {
+          const next = await rpc.call('tfs.status', { project })
+          applyStatus(next, true)
+          setError(null)
+        } catch (failure) {
+          setError(errorText(failure))
+        }
+      }),
+    [rpc, project, applyStatus]
+  )
+
   const refresh = useCallback(async () => {
     if (!rpc || !project) return
-    setRefreshing(true)
+    if (!refresher.running) setRefreshing(true)
     try {
-      const next = await rpc.call('tfs.status', { project })
-      applyStatus(next, true)
-      setError(null)
-    } catch (failure) {
-      setError(errorText(failure))
+      await refresher.run()
     } finally {
-      setRefreshing(false)
+      if (!refresher.running) setRefreshing(false)
     }
-  }, [rpc, project, applyStatus])
+  }, [rpc, project, refresher])
 
   // 扫描 TFVC 里“检测到但未加入”的文件（watcher 启动前创建、或事件漏掉），补 add 后再读状态。
   const scanAndRefresh = async () => {

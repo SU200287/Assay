@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { caretOutside, fileTarget, insertMention, isSlashCommand, markedRuns, matchConversations, matchProjects, mentionBeside, mentionLabel, mentionQuery, mentionText, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './composer-content'
-import { conversationReference, type Conversation } from '@antumi/protocol'
+import { caretOutside, displayUserMessage, fileTarget, insertMention, isSlashCommand, markedRuns, matchConversations, matchProjects, mentionBeside, mentionLabel, mentionQuery, mentionText, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './composer-content'
+import { branchSwitchMessage, conversationReference, delegationWritingMessage, type Conversation } from '@antumi/protocol'
 
 describe('mentionQuery', () => {
   it('reads the @word up to the caret, leaving text to the right untouched', () => {
@@ -304,6 +304,25 @@ describe('isSlashCommand', () => {
     expect(isSlashCommand({ text: '/work/a.ts 看一下', mentions: [ref] })).toBe(false)
     expect(isSlashCommand({ text: '> /work/a.ts\n\n看一下', mentions: [] })).toBe(false)
     expect(isSlashCommand({ text: '  /work/a.ts 看一下', mentions: [{ ...ref, start: 2, end: 12 }] })).toBe(false)
+  })
+})
+
+describe('displayUserMessage', () => {
+  it('hides the branch switch and delegation notes the agent was given, keeping the user text and mention spans', () => {
+    const body = '看看 @file.ts'
+    const prefixed = delegationWritingMessage(
+      ['Developer 在 /work/app'],
+      branchSwitchMessage(['app 现在在分支 main'], body)
+    )
+    const start = prefixed.indexOf('@file.ts')
+    const reference = { start, end: start + '@file.ts'.length, target: { kind: 'file' as const, path: '/repo/file.ts', relative: null } }
+    const shown = displayUserMessage(prefixed, [reference])
+    expect(shown.text).toBe(body)
+    expect(shown.references).toEqual([{ ...reference, start: 3, end: 11 }])
+  })
+
+  it('leaves an ordinary message and its references untouched', () => {
+    expect(displayUserMessage('普通消息', [])).toEqual({ text: '普通消息', references: [] })
   })
 })
 

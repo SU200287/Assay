@@ -46,11 +46,11 @@ describe('task changes', () => {
     const changes = await repoChanges({ path: repo, worktreePath: dir, branch: 'antumi/x', startRef: null, start: null })
     expect(changes.commits.map((commit) => commit.subject)).toEqual(['edit a, rename old'])
     expect(changes.files).toEqual([
-      { path: 'a.txt', oldPath: null, kind: 'modified', additions: 2, deletions: 1 },
-      { path: 'b.txt', oldPath: null, kind: 'deleted', additions: 0, deletions: 1 },
-      { path: 'c.txt', oldPath: null, kind: 'untracked', additions: null, deletions: null },
-      { path: 'logo.bin', oldPath: null, kind: 'added', additions: null, deletions: null },
-      { path: 'new.txt', oldPath: 'old.txt', kind: 'renamed', additions: 0, deletions: 0 }
+      { path: 'a.txt', oldPath: null, kind: 'modified', additions: 2, deletions: 1, staged: false, unstaged: false },
+      { path: 'b.txt', oldPath: null, kind: 'deleted', additions: 0, deletions: 1, staged: false, unstaged: true },
+      { path: 'c.txt', oldPath: null, kind: 'untracked', additions: null, deletions: null, staged: false, unstaged: true },
+      { path: 'logo.bin', oldPath: null, kind: 'added', additions: null, deletions: null, staged: true, unstaged: false },
+      { path: 'new.txt', oldPath: 'old.txt', kind: 'renamed', additions: 0, deletions: 0, staged: false, unstaged: false }
     ])
   })
 

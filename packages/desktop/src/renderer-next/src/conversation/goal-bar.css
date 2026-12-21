@@ -1,29 +1,4 @@
-/* 长期目标条：放在输入框上方，颜色取自 tokens.css。 */
-
-.goal-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 780px;
-  margin: 0 auto 6px;
-  padding: 0 2px;
-  min-height: 20px;
-}
-
-.goal-new {
-  border: 0;
-  background: transparent;
-  padding: 2px 4px;
-  font-size: var(--fs-small);
-  color: var(--text-3, var(--text-2));
-  cursor: pointer;
-  border-radius: 6px;
-}
-
-.goal-new:hover {
-  color: var(--accent);
-  background: var(--fill);
-}
+/* 长期目标条：放在输入框上方，颜色取自 tokens.css。没有目标时不渲染任何内容。 */
 
 .goal-bar {
   display: flex;
@@ -98,49 +73,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.goal-form textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  background: var(--fill);
-  color: var(--text);
-  padding: 6px 8px;
-  font: inherit;
-  resize: vertical;
-  min-height: 46px;
-  outline: 0;
-}
-
-.goal-form textarea:focus {
-  border-color: var(--accent);
-}
-
-.goal-form-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.goal-rounds {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-2);
-}
-
-.goal-rounds input {
-  width: 72px;
-  border: 1px solid var(--border-2);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  padding: 3px 6px;
-  font: inherit;
 }
 
 .goal-error {

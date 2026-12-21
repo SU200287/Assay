@@ -69,6 +69,8 @@ export const GitAction = z.discriminatedUnion('kind', [
   // Stages or unstages these paths, relative to the checkout root.
   z.object({ kind: z.literal('stage'), files: z.array(Ref).min(1).max(500) }),
   z.object({ kind: z.literal('unstage'), files: z.array(Ref).min(1).max(500) }),
+  // Discards uncommitted work in these paths: tracked files return to HEAD, untracked files are removed.
+  z.object({ kind: z.literal('discard'), files: z.array(Ref).min(1).max(500) }),
   // amend: folds the changes into the commit checked out, its message replaced; needs git-amend.
   z.object({ kind: z.literal('commit'), message: z.string().trim().min(1).max(10000), push: z.boolean(), amend: z.boolean().optional() }),
   z.object({ kind: z.literal('merge'), ref: Ref }),

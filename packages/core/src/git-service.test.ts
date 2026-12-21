@@ -136,7 +136,8 @@ describe('Git management', () => {
     expect(git(repo, 'rev-parse', 'HEAD')).not.toBe(before)
     expect(git(repo, 'rev-parse', 'keep-original')).toBe(before)
     expect(git(repo, 'show', 'HEAD:topic.txt')).toBe('topic')
-    expect(record).toHaveBeenCalledWith(target.id, repo, 'topic', undefined)
+    // 变基只移动 HEAD，没有切换分支，不应让 Agent 以为分支换了。
+    expect(record).toHaveBeenCalledWith(target.id, repo, null, undefined)
     writeFileSync(path.join(repo, 'topic.txt'), 'unsaved')
     await expect(service.execute(direct, { kind: 'rebase', ref: 'refs/heads/main' })).rejects.toMatchObject({ reason: 'uncommitted-changes' })
   })
@@ -426,6 +427,8 @@ describe('Git management', () => {
     git(root, 'clone', '-q', remote, peer); git(peer, 'config', 'user.name', 'Peer'); git(peer, 'config', 'user.email', 'peer@t')
     writeFileSync(path.join(peer, 'peer.txt'), 'peer'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'peer'); git(peer, 'push', '-q')
     await service.execute(target, { kind: 'pull' }); expect(git(repo, 'log', '-1', '--format=%s')).toBe('peer')
+    // 拉取只快进当前分支，HEAD 变了但分支没切换，不能记录成切换分支。
+    expect(record).toHaveBeenCalledWith(target.id, repo, null, undefined)
     commit('local.txt', 'local')
     writeFileSync(path.join(peer, 'peer.txt'), 'peer2'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'peer2'); git(peer, 'push', '-q')
     const before = git(repo, 'rev-parse', 'HEAD')
@@ -518,6 +521,30 @@ describe('Git management', () => {
     expect(await service.execute(target, { kind: 'commit', message: 'another commit', push: false })).toMatchObject({ state: 'done' })
     expect(git(repo, 'log', '-1', '--format=%B')).toBe('another commit')
   }))
+
+  it('commits only the file staged from the Git page, keeping other changes uncommitted', async () => {
+    writeFileSync(path.join(repo, 'file.txt'), 'changed\n')
+    writeFileSync(path.join(repo, 'other.txt'), 'other\n')
+    await service.execute(target, { kind: 'stage', files: ['file.txt'] })
+
+    expect(await service.execute(target, { kind: 'commit', message: 'only staged', push: false })).toMatchObject({ state: 'done' })
+
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('file.txt')
+    expect(git(repo, 'status', '--porcelain')).toBe('?? other.txt')
+  })
+
+  it('unstages a new file in a repository that has no commit yet', async () => {
+    const fresh = path.join(root, 'fresh-repo')
+    git(root, 'init', '-q', '-b', 'main', fresh)
+    writeFileSync(path.join(fresh, 'new.txt'), 'new\n')
+    const freshTarget: GitTarget = { kind: 'project', project: fresh }
+
+    await service.execute(freshTarget, { kind: 'stage', files: ['new.txt'] })
+    expect(git(fresh, 'status', '--porcelain')).toBe('A  new.txt')
+
+    await service.execute(freshTarget, { kind: 'unstage', files: ['new.txt'] })
+    expect(git(fresh, 'status', '--porcelain')).toBe('?? new.txt')
+  })
 
   it('pushes new branches explicitly and retains a local commit if push fails', async () => {
     await service.execute(target, { kind: 'create', name: 'new', ref: 'HEAD', checkout: true })

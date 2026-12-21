@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   AGENT_KINDS,
   agentDescriptor,
@@ -40,16 +40,12 @@ import {
 import { Dock } from '../dock/Dock'
 import { openBrowserTab } from '../dock/browser-focus'
 import { Welcome } from './Welcome'
-import { OnboardingDialog } from './OnboardingChecklist'
 import { OPEN_ONBOARDING_EVENT } from './onboarding'
 import { StatusBar } from './StatusBar'
 import { ConnectionNotice } from './ConnectionNotice'
 import { AppSkeleton } from './AppSkeleton'
-import { RoutinesPanel } from './RoutinesPanel'
-import { WorkflowPanel } from './WorkflowPanel'
 import { readNewChatDraft, writeNewChatDraft } from './new-chat-draft'
 import { reusableDraftChat, startNewChat } from './start-new-chat'
-import { TaskLaunchDialog } from './TaskLaunchDialog'
 import { openProjectDialog, projectDialogNote } from './project-dialog'
 import { referenceExtrasOf, taskImageRefsOf, taskReferencesOf, taskReposOf, taskTitleOf } from './task-draft'
 import './task-setup.css'
@@ -83,6 +79,12 @@ import './provider-picker.css'
 import '../ui/chrome.css'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 import { useUpdateFeed } from './update-state'
+
+// 只在用户打开时才出现的面板和对话框按需加载，别让它们进入首屏 chunk。
+const RoutinesPanel = lazy(() => import('./RoutinesPanel').then((module) => ({ default: module.RoutinesPanel })))
+const WorkflowPanel = lazy(() => import('./WorkflowPanel').then((module) => ({ default: module.WorkflowPanel })))
+const TaskLaunchDialog = lazy(() => import('./TaskLaunchDialog').then((module) => ({ default: module.TaskLaunchDialog })))
+const OnboardingDialog = lazy(() => import('./OnboardingChecklist').then((module) => ({ default: module.OnboardingDialog })))
 
 // App 自身的菜单、抽屉、主题等本地状态变化很频繁；这些重组件各自订阅需要的 store，
 // 用 memo 包一层，避免父组件重渲染时连带重画整棵会话树、侧栏和右栏。
@@ -1534,11 +1536,13 @@ function Draft() {
         </section>
       </div>
       {launchTaskId ? (
-        <TaskLaunchDialog
-          taskId={launchTaskId}
-          onClose={() => setLaunchTaskId(null)}
-          onStarted={() => useShell.getState().setBoardOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <TaskLaunchDialog
+            taskId={launchTaskId}
+            onClose={() => setLaunchTaskId(null)}
+            onStarted={() => useShell.getState().setBoardOpen(false)}
+          />
+        </Suspense>
       ) : null}
       {splitPreview ? (
         <SplitPreview
@@ -1599,8 +1603,6 @@ export function App() {
   const [headMenu, setHeadMenu] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [workflowsOpen, setWorkflowsOpen] = useState(false)
-  const [importingDeepseek, setImportingDeepseek] = useState(false)
-  const deepseekInputRef = useRef<HTMLInputElement>(null)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const coreStatus = useCore((state) => state.status)
   const rpc = useCore((state) => state.rpc)
@@ -1619,7 +1621,6 @@ export function App() {
   const routinesSupported = coreStatus === 'connected' && rpc?.features.includes('routines') === true
   const workflowsSupported = coreStatus === 'connected' && rpc?.features.includes('workflows') === true
   const exportSupported = coreStatus === 'connected' && rpc?.features.includes('session-export') === true
-  const deepseekImportSupported = coreStatus === 'connected' && rpc?.features.includes('deepseek-import') === true
   const title = active?.title ?? thread.title
   const agent = active ? agentDescriptor(active.agent).label : thread.agent
   const runState = active ? conversationRunState(active) : null
@@ -1940,35 +1941,6 @@ export function App() {
     }
   }
 
-  const importDeepSeekFile = async (file: File) => {
-    setHeadMenu(false)
-    const path = window.antumi?.pathForFile?.(file)
-    if (!path) {
-      notify('读不到所选文件的路径；请在桌面应用里选择 DeepSeek 导出的 ZIP 文件')
-      return
-    }
-    const connection = useCore.getState().rpc
-    if (!connection) return
-    const workspacePath = active && !active.managedWorkspace ? active.projectPaths[0] ?? active.workspacePath : undefined
-    setImportingDeepseek(true)
-    try {
-      const result = await connection.call('deepseekImport.import', { path, ...(workspacePath ? { workspacePath } : {}) })
-      const skipped = result.skipped.length > 0
-        ? `，跳过 ${result.skipped.length} 个（${result.skipped.slice(0, 2).map((item) => item.reason).join('；')}${result.skipped.length > 2 ? '…' : ''}）`
-        : ''
-      notify(`已导入 ${result.imported.length} 个 DeepSeek 会话（导出共 ${result.total} 个${result.omitted ? `，较旧的 ${result.omitted} 个超出上限未导入` : ''}${skipped}）`)
-      const first = result.imported[0]
-      if (first) {
-        useShell.getState().openChat(first.id)
-        await useCore.getState().select(first.id)
-      }
-    } catch (error) {
-      notify(`导入 DeepSeek 会话失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally {
-      setImportingDeepseek(false)
-    }
-  }
-
   const renameActive = async () => {
     if (!active) return
     setHeadMenu(false)
@@ -2229,19 +2201,6 @@ export function App() {
                             </button>
                           </>
                         ) : null}
-                        {deepseekImportSupported ? (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={importingDeepseek}
-                            onClick={() => {
-                              setHeadMenu(false)
-                              deepseekInputRef.current?.click()
-                            }}
-                          >
-                            {importingDeepseek ? '正在导入 DeepSeek 会话…' : '导入 DeepSeek 会话（ZIP）'}
-                          </button>
-                        ) : null}
                         <button type="button" role="menuitem" onClick={() => void renameActive()}>
                           重命名
                         </button>
@@ -2252,17 +2211,6 @@ export function App() {
                     ) : null}
                   </div>
                 ) : null}
-                <input
-                  ref={deepseekInputRef}
-                  type="file"
-                  accept=".zip,application/zip"
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0]
-                    event.target.value = ''
-                    if (file) void importDeepSeekFile(file)
-                  }}
-                />
                 <button
                   type="button"
                   className={`icon-btn${focusMode ? ' is-active' : ''}`}
@@ -2348,11 +2296,17 @@ export function App() {
           例程
         </button>
       ) : null}
-      {routinesOpen && rpc ? <RoutinesPanel rpc={rpc} onClose={() => setRoutinesOpen(false)} /> : null}
+      {routinesOpen && rpc ? (
+        <Suspense fallback={null}>
+          <RoutinesPanel rpc={rpc} onClose={() => setRoutinesOpen(false)} />
+        </Suspense>
+      ) : null}
       {workflowsOpen && rpc && active ? (
         <div className="workflow-overlay" role="dialog" aria-modal="true" aria-label="工作流">
           <div className="workflow-card">
-            <WorkflowPanel conversationId={active.id} onClose={() => setWorkflowsOpen(false)} />
+            <Suspense fallback={null}>
+              <WorkflowPanel conversationId={active.id} onClose={() => setWorkflowsOpen(false)} />
+            </Suspense>
           </div>
         </div>
       ) : null}
@@ -2376,7 +2330,11 @@ export function App() {
           </button>
         </div>
       ) : null}
-      {onboardingOpen ? <OnboardingDialog onClose={() => setOnboardingOpen(false)} /> : null}
+      {onboardingOpen ? (
+        <Suspense fallback={null}>
+          <OnboardingDialog onClose={() => setOnboardingOpen(false)} />
+        </Suspense>
+      ) : null}
     </div>
   )
 }

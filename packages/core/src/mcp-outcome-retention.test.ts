@@ -89,6 +89,18 @@ describe('MCP outcome retention', () => {
     }
   })
 
+  it('keeps only the newest spilled files within the file cap', async () => {
+    const directory = path.join(root, 'prune')
+    const full = { content: [{ type: 'text' as const, text: 'w'.repeat(8_000) }], isError: false }
+    for (let i = 1; i <= 3; i++) {
+      const retain = createOutcomeRetention({ directory, maxInlineTokens: 100, now: () => i, nonce: () => `n${i}`, maxFiles: 2 })
+      await retain('terminal_run', full)
+    }
+    const { readdirSync } = await import('node:fs')
+    expect(readdirSync(directory).filter((name) => name.endsWith('.txt')).sort())
+      .toEqual(['2-terminal_run-n2.txt', '3-terminal_run-n3.txt'])
+  })
+
   it('keeps the original result when the spill directory cannot be written', async () => {
     const directory = path.join(root, 'text')
     const blocker = path.join(root, 'not-a-dir')

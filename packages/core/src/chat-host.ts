@@ -130,7 +130,9 @@ type Live = ChatStage & {
 }
 
 // Where the raw traffic goes, for the user to debug with; it records nothing while switched off.
-export type WireTap = Pick<WireLog, 'record'>
+// `enabled` is optional so test taps that only implement `record` keep receiving entries; the real
+// WireLog reports false while logging is off, letting the host skip building entries nobody reads.
+export type WireTap = Pick<WireLog, 'record'> & { readonly enabled?: boolean }
 
 export function createDriver(stage: ChatStage): ChatDriver {
   return adapterOf(stage.agent).createDriver(stage.stageId, stage.options)
@@ -345,7 +347,7 @@ export class ChatHost {
     if (!live) return
     live.stderr = (live.stderr + data).slice(-STDERR_TAIL_CHARS)
     // Until attached, the snapshot on its way holds this too.
-    if (live.attached) this.tap(live, [{ dir: 'stderr', text: data }])
+    if (live.attached && this.wire && this.wire.enabled !== false) this.tap(live, [{ dir: 'stderr', text: data }])
   }
 
   handleExit(sessionId: string, exitCode: number | null): void {
@@ -1070,7 +1072,10 @@ export class ChatHost {
   private read(live: Live, lines: ReadonlyArray<{ text: string; end: number }>, gap: boolean): void {
     const records: LoggedRecord[] = []
     const gapNote = 'core 不在线时有一部分输出没能保存下来'
-    this.tap(live, [...(gap ? [{ dir: 'note' as const, text: gapNote }] : []), ...lines.map((line) => ({ dir: 'stdout' as const, text: line.text }))])
+    // stdout 每段都要打点给调试界面看；Wire 日志关闭时不构造这组临时数组与对象。
+    if (this.wire && this.wire.enabled !== false) {
+      this.tap(live, [...(gap ? [{ dir: 'note' as const, text: gapNote }] : []), ...lines.map((line) => ({ dir: 'stdout' as const, text: line.text }))])
+    }
     if (gap) {
       const note: LoggedRecord = { dir: 'note', at: this.now(), level: 'warning', text: gapNote }
       live.driver.apply(note)
@@ -1355,6 +1360,7 @@ export class ChatHost {
   }
 
   private tap(live: Live, entries: Parameters<WireTap['record']>[2]): void {
+    if (this.wire?.enabled === false) return
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 

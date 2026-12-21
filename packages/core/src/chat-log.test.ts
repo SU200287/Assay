@@ -50,6 +50,29 @@ describe('ChatLog read cache', () => {
     expect(replaced.records.flatMap((record) => (record.dir === 'item' ? [record.item.id] : []))).toEqual(['u:2'])
   })
 
+  it('keeps one copy of an input frame written twice at the same output offset', () => {
+    const log = new ChatLog(file())
+    const frame = { type: 'result', subtype: 'success' }
+    log.append([
+      { dir: 'in', at: 1, frame, end: 10 },
+      { dir: 'in', at: 2, frame, end: 10 },
+      { dir: 'in', at: 3, frame: { type: 'assistant' }, end: 20 }
+    ])
+    const records = log.read().records
+    expect(records.map((record) => (record.dir === 'in' ? record.end : null))).toEqual([10, 20])
+    expect(log.read().end).toBe(20)
+  })
+
+  it('does not drop input frames that have no output offset', () => {
+    const log = new ChatLog(file())
+    const frame = { type: 'result', subtype: 'success' }
+    log.append([
+      { dir: 'in', at: 1, frame },
+      { dir: 'in', at: 2, frame }
+    ])
+    expect(log.read().records).toHaveLength(2)
+  })
+
   it('keeps queue afterStop and editLease when records are read back', () => {
     const log = new ChatLog(file())
     log.append([

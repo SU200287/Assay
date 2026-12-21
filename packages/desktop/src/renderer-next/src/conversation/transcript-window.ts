@@ -14,8 +14,9 @@ export const TRANSCRIPT_WINDOW_OVERSCAN = 6
  * 超过这个数就让窗口滑动，卸掉最新一侧的块，DOM 和内存因此有界。
  */
 export const TRANSCRIPT_WINDOW_LIMIT = TRANSCRIPT_TAIL_CHUNKS + TRANSCRIPT_WINDOW_OVERSCAN
-/** 一个块最多挂多少条；超过后在用户/助手消息处另起一块。 */
-export const TRANSCRIPT_CHUNK_ITEMS = 160
+/** 一个块最多挂多少条；超过后在用户/助手消息处另起一块。上限越小，超长单阶段会话的
+ *  最坏挂载条数（窗口块数 × 每块条数）越低，回收不可见 DOM 也更快。 */
+export const TRANSCRIPT_CHUNK_ITEMS = 100
 /** 距已挂载内容顶部还有 600px 时开始补齐更早的轮次。 */
 export const TRANSCRIPT_WINDOW_OVERSCAN_PX = 600
 

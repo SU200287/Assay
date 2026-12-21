@@ -249,3 +249,72 @@
   align-items: center;
   color: var(--danger);
 }
+
+/* Git 改动树右键菜单：挂到 body 后按视口坐标定位，样式与 TFS 菜单保持一致。 */
+.git-change-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 190px;
+  max-width: 340px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.git-change-menu-title {
+  padding: 4px 7px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-change-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-change-menu button:hover,
+.git-change-menu button:focus-visible {
+  background: var(--accent-bg);
+  color: var(--accent);
+  outline: none;
+}
+
+.git-change-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.git-change-menu button.danger {
+  color: var(--danger);
+}
+
+.git-change-menu button.danger:hover,
+.git-change-menu button.danger:focus-visible {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.git-change-menu-separator {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}

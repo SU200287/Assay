@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { Markdown } from './Markdown'
+import { Markdown, preloadMarkdownHighlight } from './Markdown'
 import { MermaidDiagram } from './MermaidDiagram'
 
 const fence = '```ts\nconst answer = 42\n```'
@@ -13,7 +13,9 @@ describe('message markdown streaming', () => {
     expect(html).toContain('const answer = 42')
   })
 
-  it('highlights the code once the reply has settled', () => {
+  it('highlights the code once the reply has settled', async () => {
+    // 高亮插件是按需加载的独立 chunk；等它到位后再做静态渲染验证最终效果。
+    await preloadMarkdownHighlight()
     const html = renderToStaticMarkup(createElement(Markdown, { text: fence }))
     expect(html).toContain('hljs')
   })

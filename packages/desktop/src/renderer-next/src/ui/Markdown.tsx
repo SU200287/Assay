@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode
 } from 'react'
@@ -18,7 +19,6 @@ import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import remarkCjkFriendly from 'remark-cjk-friendly'
-import rehypeHighlight from 'rehype-highlight'
 import { CodeBlock } from './CodeBlock'
 import { blockCommand, runsAtOnce } from './code-commands'
 import { FileLink, isFileTarget, openFileInFilesTab } from './FileLink'
@@ -280,16 +280,88 @@ const COMPONENTS: Components = {
 }
 
 type RehypePlugins = NonNullable<ComponentProps<typeof ReactMarkdown>['rehypePlugins']>
+type HighlightPlugin = typeof import('rehype-highlight').default
+
+// rehype-highlight 带着 highlight.js 及常用语言，按需加载：Markdown 先以纯文本代码块渲染，
+// 插件到达后订阅中的块自动重新着色；从没渲染过 Markdown 的启动过程不会拉入这个 chunk。
+let highlightPlugin: HighlightPlugin | null = null
+let highlightLoad: Promise<void> | null = null
+const highlightListeners = new Set<() => void>()
+
+// Starts the one-time import of the highlight plugin and resolves once it is usable. Rendering
+// triggers it on the first block that wants highlighting; tests call it before a server render.
+export function preloadMarkdownHighlight(): Promise<void> {
+  if (highlightPlugin) return Promise.resolve()
+  if (!highlightLoad) {
+    highlightLoad = import('rehype-highlight')
+      .then(({ default: plugin }) => {
+        highlightPlugin = plugin
+        for (const listener of highlightListeners) listener()
+      })
+      .catch(() => {
+        highlightLoad = null
+      })
+  }
+  return highlightLoad
+}
+function loadHighlight(): void {
+  void preloadMarkdownHighlight()
+}
+function subscribeHighlight(listener: () => void): () => void {
+  highlightListeners.add(listener)
+  return () => {
+    highlightListeners.delete(listener)
+  }
+}
+function useHighlightPlugin(): HighlightPlugin | null {
+  return useSyncExternalStore(subscribeHighlight, () => highlightPlugin, () => highlightPlugin)
+}
 
 // 文件预览启用原始 HTML（README 的 details、居中容器等）并按白名单过滤；
 // 聊天回复保持原样，不解析 HTML。
-function rehypePluginsFor(document: boolean, highlight: boolean): RehypePlugins {
-  if (document) {
-    const plugins: RehypePlugins = [rehypeRaw, [rehypeSanitize, DOCUMENT_SANITIZE]]
-    if (highlight) plugins.push([rehypeHighlight, { ignoreMissing: true }])
-    return plugins
-  }
-  return highlight ? [[rehypeHighlight, { ignoreMissing: true }]] : []
+function rehypePluginsFor(document: boolean, highlight: boolean, plugin: HighlightPlugin | null): RehypePlugins {
+  const plugins: RehypePlugins = document ? [rehypeRaw, [rehypeSanitize, DOCUMENT_SANITIZE]] : []
+  if (highlight && plugin) plugins.push([plugin, { ignoreMissing: true }])
+  return plugins
+}
+
+// 流式期间活跃块的 Markdown 解析按约 20fps 合批：整段解析（ReactMarkdown + remark）
+// 每帧执行一次太贵，降低到 50ms 一次既保持连续观感，也给输入和滚动留出主线程。
+const STREAM_MARKDOWN_INTERVAL_MS = 50
+
+function useThrottledText(text: string, streaming: boolean): string {
+  const [shown, setShown] = useState(text)
+  const latest = useRef(text)
+  const last = useRef(Date.now())
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    latest.current = text
+    if (!streaming) {
+      if (timer.current !== null) {
+        clearTimeout(timer.current)
+        timer.current = null
+      }
+      setShown(text)
+      return
+    }
+    const elapsed = Date.now() - last.current
+    if (elapsed >= STREAM_MARKDOWN_INTERVAL_MS) {
+      last.current = Date.now()
+      setShown(text)
+      return
+    }
+    if (timer.current === null) {
+      timer.current = setTimeout(() => {
+        timer.current = null
+        last.current = Date.now()
+        setShown(latest.current)
+      }, STREAM_MARKDOWN_INTERVAL_MS - elapsed)
+    }
+  }, [text, streaming])
+  useEffect(() => () => {
+    if (timer.current !== null) clearTimeout(timer.current)
+  }, [])
+  return streaming ? shown : text
 }
 
 // 已经闭合的 Markdown 块只在文本变化时重渲染；最后一块才是随 delta 增长的活块。
@@ -307,16 +379,26 @@ const MarkdownBlock = memo(function MarkdownBlock({
   document: boolean
   onRunCommand?: (command: string, run: boolean) => void
 }) {
+  const highlightPlugin = useHighlightPlugin()
+  useEffect(() => {
+    if (highlight) loadHighlight()
+  }, [highlight])
+  const displayText = useThrottledText(text, streaming)
+  const plugins = useMemo(() => rehypePluginsFor(document, highlight, highlightPlugin), [document, highlight, highlightPlugin])
+  // 合批后的文本没变时复用同一个 ReactMarkdown 元素，React 可以整棵跳过解析结果的重建。
+  const rendered = useMemo(() => (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
+      rehypePlugins={plugins}
+      components={COMPONENTS}
+    >
+      {displayText}
+    </ReactMarkdown>
+  ), [displayText, plugins])
   return (
     <MarkdownRun.Provider value={onRunCommand ?? null}>
       <MarkdownStreaming.Provider value={streaming}>
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
-          rehypePlugins={rehypePluginsFor(document, highlight)}
-          components={COMPONENTS}
-        >
-          {text}
-        </ReactMarkdown>
+        {rendered}
       </MarkdownStreaming.Provider>
     </MarkdownRun.Provider>
   )
@@ -413,6 +495,8 @@ export function Markdown({
       updateFoldable(false)
       return
     }
+    // 流式期间不逐帧量折叠高度，避免每帧都触发布局读取；结束后在这里补量一次。
+    if (streaming) return
     const measure = () => {
       const over = content.offsetHeight > FOLD_HEIGHT + 8
       updateFoldable(over)
@@ -423,7 +507,7 @@ export function Markdown({
     const observer = new ResizeObserver(measure)
     observer.observe(content)
     return () => observer.disconnect()
-  }, [inReply, fold])
+  }, [inReply, fold, streaming])
 
   const clipped = foldable && !expanded
   const document = filePath !== undefined

@@ -38,6 +38,17 @@ export async function commitAll(dir: string, message: string, amend = false): Pr
   return { commit, branch }
 }
 
+// 提交 Git 页的改动：有已暂存文件时只提交暂存区内容，未暂存的改动留在工作区；
+// 没有任何暂存内容时沿用一键提交全部改动，与既有使用习惯和任务提交保持一致。
+export async function commitStagedOrAll(dir: string, message: string, amend = false): Promise<CommitResult> {
+  const { root, branch } = await repoRoot(dir)
+  const staged = await git(root, ['diff', '--cached', '--name-only', '-z']).catch(() => '')
+  if (!staged) return commitAll(dir, message, amend)
+  await writeGit(root, ['commit', ...amend ? ['--amend'] : [], '-m', message], 'git-commit-failed')
+  const commit = (await git(root, ['rev-parse', '--short', 'HEAD'])).trim()
+  return { commit, branch }
+}
+
 // The branch checked out pushed to its upstream, or to origin, which it then tracks.
 export async function pushBranch(dir: string): Promise<PushResult> {
   const { root, branch } = await repoRoot(dir)

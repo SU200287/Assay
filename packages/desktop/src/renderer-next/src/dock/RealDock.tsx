@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode
 } from 'react'
+import { createPortal } from 'react-dom'
 import {
   isCommandTool,
   RpcError,
@@ -20,8 +21,10 @@ import {
   type GitComparison,
   type GitDetail,
   type GitStatus,
+  type FolderChanges,
   type ProjectBranches,
   type ProjectHead,
+  type RepoChanges,
   type Task,
   type TaskCheck,
   type TfsDetection
@@ -52,7 +55,19 @@ import { deliveryPanelKinds, panelKindsForTab } from './lazy-panel-kinds'
 import { createDockStageSelector, dockItemsOf } from './dock-items'
 import { deliveryTabDomId, dockPanelDomId, dockTabDomId, nextDockTabIndex, rovingTabIndex } from './dock-tabs'
 import { gitRepoPathFor, gitTargetFor } from './git-target'
-import { gitRepoGroups, isRepoGitAction, repoActionBlocker, repoBranchLabel, type GitRepoGroup, type RepoChangeView } from './multi-repo'
+import { subscribeTurnChangesRefresh } from './turn-refresh'
+import {
+  canDiscardFile,
+  commitActionTitle,
+  fileStagingState,
+  gitRepoGroups,
+  isRepoGitAction,
+  repoActionBlocker,
+  repoBranchLabel,
+  stagedFileCount,
+  type GitRepoGroup,
+  type RepoChangeView
+} from './multi-repo'
 import { pausedOperation, pausedOperationText } from './git-operation'
 import { resolveDockTab } from './dock-tab-events'
 import { focusForOpenDiff, parseOpenDiffDetail } from './open-view'
@@ -241,6 +256,15 @@ const changeLabel: Record<string, string> = {
   untracked: '未跟踪'
 }
 
+// tasks.changes 已有 base；conversations.changes 是文件夹改动，补成同一个视图类型。
+function normalizeChanges(raw: readonly (FolderChanges | RepoChanges)[] | null): RepoChangeView[] | null {
+  return raw?.map((folder) => ({
+    ...folder,
+    base: 'base' in folder ? folder.base ?? null : null,
+    commits: folder.commits ?? []
+  })) ?? null
+}
+
 const taskStatusLabel: Record<string, string> = {
   pending: '待开始',
   running: '进行中',
@@ -362,6 +386,10 @@ function treeTotals(node: ChangedTreeNode): TreeTotals {
   return { files, additions, deletions }
 }
 
+function changedTreeFiles(node: ChangedTreeNode): ChangedFile[] {
+  return [...node.files, ...node.dirs.flatMap(changedTreeFiles)]
+}
+
 function fileNameOf(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
@@ -410,7 +438,8 @@ function ChangedTreeRows({
   onToggleDir,
   onOpen,
   actions,
-  conflicts
+  conflicts,
+  onMenu
 }: {
   node: ChangedTreeNode
   depth: number
@@ -420,6 +449,7 @@ function ChangedTreeRows({
   onOpen: (file: ChangedFile) => void
   actions?: (file: ChangedFile) => ReactNode
   conflicts?: readonly string[]
+  onMenu?: (target: { label: string; files: readonly ChangedFile[]; directory: boolean }, x: number, y: number) => void
 }) {
   return (
     <>
@@ -427,7 +457,16 @@ function ChangedTreeRows({
         const dirTotals = treeTotals(dir)
         const isCollapsed = collapsed.has(dir.path)
         return (
-          <div className="changed-dir" key={dir.path}>
+          <div
+            className="changed-dir"
+            key={dir.path}
+            onContextMenu={(event) => {
+              if (!onMenu) return
+              event.preventDefault()
+              event.stopPropagation()
+              onMenu({ label: dir.path, files: changedTreeFiles(dir), directory: true }, event.clientX, event.clientY)
+            }}
+          >
             <button
               type="button"
               className="changed-dir-head"
@@ -454,13 +493,24 @@ function ChangedTreeRows({
                 onOpen={onOpen}
                 actions={actions}
                 conflicts={conflicts}
+                onMenu={onMenu}
               />
             )}
           </div>
         )
       })}
       {node.files.map((file) => (
-        <div className="changed-file" key={file.path} style={{ paddingLeft: 4 + depth * 12 }}>
+        <div
+          className="changed-file"
+          key={file.path}
+          style={{ paddingLeft: 4 + depth * 12 }}
+          onContextMenu={(event) => {
+            if (!onMenu) return
+            event.preventDefault()
+            event.stopPropagation()
+            onMenu({ label: file.path, files: [file], directory: false }, event.clientX, event.clientY)
+          }}
+        >
           <button
             type="button"
             className="changed-file-main"
@@ -478,6 +528,9 @@ function ChangedTreeRows({
               </span>
             ) : null}
             <span className="changed-file-name mono">{fileNameOf(file.path)}</span>
+            {file.staged === true ? (
+              <span className="changed-file-staged" title="已暂存到 Git 暂存区">已暂存</span>
+            ) : null}
             <span className="changed-file-counts">
               {file.additions !== null ? <span className="add">+{file.additions}</span> : null}
               {file.deletions !== null ? <span className="del">−{file.deletions}</span> : null}
@@ -494,12 +547,14 @@ function ChangedFileTree({
   files,
   onOpen,
   actions,
-  conflicts
+  conflicts,
+  onMenu
 }: {
   files: readonly ChangedFile[]
   onOpen: (file: ChangedFile) => void
   actions?: (file: ChangedFile) => ReactNode
   conflicts?: readonly string[]
+  onMenu?: (target: { label: string; files: readonly ChangedFile[]; directory: boolean }, x: number, y: number) => void
 }) {
   const tree = useMemo(() => buildChangedTree(files), [files])
   // 折叠状态放在单个文件树里：同一次改动刷新后仍按目录路径保留，只影响展示。
@@ -513,12 +568,14 @@ function ChangedFileTree({
     })
   }, [])
   const totals = useMemo(() => treeTotals(tree), [tree])
+  const staged = stagedFileCount(files)
   return (
     <div className="changed-tree">
       <div className="changed-tree-summary">
         <span>{totals.files} 个文件</span>
         {totals.additions > 0 ? <span className="add">+{totals.additions}</span> : null}
         {totals.deletions > 0 ? <span className="del">−{totals.deletions}</span> : null}
+        {staged > 0 ? <span className="staged">{staged} 已暂存</span> : null}
       </div>
       <ChangedTreeRows
         node={tree}
@@ -528,6 +585,7 @@ function ChangedFileTree({
         onOpen={onOpen}
         actions={actions}
         conflicts={conflicts}
+        onMenu={onMenu}
       />
     </div>
   )
@@ -627,11 +685,25 @@ export function RealDock() {
   const [reviewBusy, setReviewBusy] = useState(false)
   // 从导览点进来的目标行；null 表示只打开文件，不定位到具体行。
   const [diffFocus, setDiffFocus] = useState<ReviewFocus | null>(null)
+  // Git 改动树右键菜单：目标仓库、文件集合（文件夹会展开为子树全部文件）与视口坐标。
+  const [changeMenu, setChangeMenu] = useState<{
+    x: number
+    y: number
+    project: string
+    label: string
+    directory: boolean
+    files: ChangedFile[]
+  } | null>(null)
   // 每打开一次 diff 就递增，通知 DiffView 重新读取归属并重新定位，避免复用旧记录。
   const [attributionNonce, setAttributionNonce] = useState(0)
   const [loading, setLoading] = useState(false)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<ToolGroupId>>(() => new Set(TOOL_GROUPS.map((group) => group.id)))
   const reloadId = useRef(0)
+  // 定时静默刷新与手动/动作触发的 reload 共用序号，较旧请求的结果不会覆盖较新的列表。
+  const changesRequestRef = useRef(0)
+  const reloadActiveRef = useRef(0)
+  const gitBusyRef = useRef(false)
+  gitBusyRef.current = gitBusy
   const conversation = conversations.find((each) => each.id === activeId)
   // TFVC 项目就地运行，工作区就是会话的项目目录；Git 项目的探测会很快返回 false。
   const tfsProjectPath = conversation?.workspacePath ?? conversation?.projectPaths[0] ?? ''
@@ -903,46 +975,87 @@ export function RealDock() {
 
   const reload = useCallback(async () => {
     if (!rpc || !activeId) return
-    const id = ++reloadId.current
-    setLoading(true)
-    const taskId = conversation?.taskId
-    const [rawChanges, nextBranches, nextBranchOptions] = await Promise.all([
-      taskId
-        ? rpc.call('tasks.changes', { id: taskId }).catch(() => null)
-        : rpc.call('conversations.changes', { id: activeId }).catch(() => null),
-      // 任务的 worktree 分支由任务绑定，git-service 也拒绝在任务会话上切换分支；
-      // 分支状态改用 tasks.branches，它返回用户选择的仓库路径而不是 worktree 路径。
-      taskId
-        ? rpc.call('tasks.branches', { id: taskId }).catch(() => null)
-        : rpc.call('conversations.branches', { id: activeId }).catch(() => null),
-      taskId ? Promise.resolve(null) : rpc.call('conversations.branchOptions', { id: activeId }).catch(() => null)
-    ])
-    // tasks.changes 已有 base；conversations.changes 是文件夹改动，补成同一个视图类型。
-    const nextChanges = rawChanges?.map((folder) => ({
-      ...folder,
-      base: 'base' in folder ? folder.base ?? null : null,
-      commits: folder.commits ?? []
-    })) ?? null
-    if (id !== reloadId.current) return
-    const [nextChecks, nextTask, nextCheckRunning] = taskId
-      ? await Promise.all([
-          rpc.call('tasks.checks', { id: taskId }).catch(() => null),
-          rpc.call('tasks.get', { id: taskId }).catch(() => null),
-          checkRunSupported
-            ? rpc.call('tasks.checkRunning', { id: taskId }).catch(() => ({ running: false }))
-            : Promise.resolve({ running: false })
-        ])
-      : [null, null, { running: false }]
-    if (id !== reloadId.current) return
-    setChanges(nextChanges)
-    setBranches(nextBranches)
-    setBranchOptions(nextBranchOptions)
-    setChecks(nextChecks)
-    setTask(nextTask)
-    setCheckRunning(nextCheckRunning.running)
-    setLoading(false)
-    setGitStatusRevision((value) => value + 1)
+    reloadActiveRef.current += 1
+    try {
+      const id = ++reloadId.current
+      const changesToken = ++changesRequestRef.current
+      setLoading(true)
+      const taskId = conversation?.taskId
+      const [rawChanges, nextBranches, nextBranchOptions] = await Promise.all([
+        taskId
+          ? rpc.call('tasks.changes', { id: taskId }).catch(() => null)
+          : rpc.call('conversations.changes', { id: activeId }).catch(() => null),
+        // 任务的 worktree 分支由任务绑定，git-service 也拒绝在任务会话上切换分支；
+        // 分支状态改用 tasks.branches，它返回用户选择的仓库路径而不是 worktree 路径。
+        taskId
+          ? rpc.call('tasks.branches', { id: taskId }).catch(() => null)
+          : rpc.call('conversations.branches', { id: activeId }).catch(() => null),
+        taskId ? Promise.resolve(null) : rpc.call('conversations.branchOptions', { id: activeId }).catch(() => null)
+      ])
+      const nextChanges = normalizeChanges(rawChanges)
+      if (id !== reloadId.current) return
+      const [nextChecks, nextTask, nextCheckRunning] = taskId
+        ? await Promise.all([
+            rpc.call('tasks.checks', { id: taskId }).catch(() => null),
+            rpc.call('tasks.get', { id: taskId }).catch(() => null),
+            checkRunSupported
+              ? rpc.call('tasks.checkRunning', { id: taskId }).catch(() => ({ running: false }))
+              : Promise.resolve({ running: false })
+          ])
+        : [null, null, { running: false }]
+      if (id !== reloadId.current) return
+      // 定时静默刷新若已带回更新结果，就不再用较旧的 reload 结果覆盖改动与分支。
+      if (changesToken === changesRequestRef.current) {
+        setChanges(nextChanges)
+        setBranches(nextBranches)
+      }
+      setBranchOptions(nextBranchOptions)
+      setChecks(nextChecks)
+      setTask(nextTask)
+      setCheckRunning(nextCheckRunning.running)
+      setLoading(false)
+      setGitStatusRevision((value) => value + 1)
+    } finally {
+      reloadActiveRef.current -= 1
+    }
   }, [rpc, activeId, conversation?.taskId, checkRunSupported])
+
+  // Git 页每 3 秒静默刷新改动与分支：外部编辑器（如 VS）保存文件后几秒内自动出现在列表里。
+  // 不切换 loading、不重置其他面板状态；请求失败或窗口隐藏时保留当前列表。
+  useEffect(() => {
+    if (tab !== 'git' || !rpc || !activeId) return
+    let cancelled = false
+    let busy = false
+    const refresh = async () => {
+      if (cancelled || busy || gitBusyRef.current || reloadActiveRef.current > 0 || document.hidden) return
+      busy = true
+      const taskId = conversation?.taskId
+      const token = ++changesRequestRef.current
+      try {
+        const [rawChanges, nextBranches] = await Promise.all([
+          taskId
+            ? rpc.call('tasks.changes', { id: taskId }).catch(() => undefined)
+            : rpc.call('conversations.changes', { id: activeId }).catch(() => undefined),
+          taskId
+            ? rpc.call('tasks.branches', { id: taskId }).catch(() => undefined)
+            : rpc.call('conversations.branches', { id: activeId }).catch(() => undefined)
+        ])
+        if (cancelled || token !== changesRequestRef.current) return
+        if (rawChanges !== undefined) setChanges(normalizeChanges(rawChanges))
+        if (nextBranches !== undefined) setBranches(nextBranches)
+      } finally {
+        busy = false
+      }
+    }
+    const timer = window.setInterval(() => void refresh(), 3000)
+    const onFocus = () => void refresh()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [tab, rpc, activeId, conversation?.taskId])
 
   // 任务涉及的仓库：任务已加载时以它的 repos 为准（多仓库检查会全部运行），
   // 任务还没读到时先用会话的主工作区，让验收页在首屏也能判断有没有检查。
@@ -998,7 +1111,41 @@ export function RealDock() {
     }
   }, [tab, delivery, reload])
 
+  // 回合结束并记录工作区改动后刷新右栏：停留在 Git 页时也要立即看到本轮改过的文件，
+  // 不必切换页签或手动点刷新。旧 core 没有该通知时保持打开页签时的刷新。
   useEffect(() => {
+    if (!rpc || !activeId) return
+    return subscribeTurnChangesRefresh(rpc, activeId, () => void reload())
+  }, [rpc, activeId, reload])
+
+  // Git 改动树右键菜单打开时，Esc、滚动或点击菜单外都会关闭；菜单项自身点击不受影响。
+  useEffect(() => {
+    if (!changeMenu) return
+    const close = () => setChangeMenu(null)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      // 捕获阶段先吃掉 Esc：只关菜单，不要同时触发聊天停止。
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Element && target.closest('.git-change-menu')) return
+      close()
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onPointer, true)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onPointer, true)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [changeMenu])
+
+  useEffect(() => {
+    setChangeMenu(null)
     setChanges(null)
     setBranches(null)
     setChecks(null)
@@ -1335,9 +1482,52 @@ export function RealDock() {
     void runGit({ kind: 'abort' }, project)
   }
 
-  // 文件行悬停时露出打开 diff、暂存、取消暂存；暂存目标始终是文件所在仓库。
+  // 取消更改：先确认再执行；已跟踪文件恢复到 HEAD，未跟踪文件会被删除。
+  const discardChangedFiles = async (project: string, files: readonly ChangedFile[], label: string) => {
+    const blocker = repoActionBlocker(repoOf(project), 'discard', { busy: gitBusy })
+    if (blocker) {
+      setRepoError(project, blocker)
+      return
+    }
+    const targets = files.filter(canDiscardFile).map((file) => file.path)
+    if (targets.length === 0) return
+    const confirmed = await confirmAction({
+      title: '取消更改？',
+      description:
+        targets.length === 1
+          ? `将丢弃「${label}」未提交的修改并恢复到上次提交；未跟踪文件会被删除，无法恢复。`
+          : `将丢弃「${label}」下 ${targets.length} 个文件未提交的修改并恢复到上次提交；未跟踪文件会被删除，无法恢复。`,
+      details: targets.slice(0, 20).join('\n') + (targets.length > 20 ? `\n…另有 ${targets.length - 20} 个文件` : ''),
+      confirmLabel: '取消更改',
+      danger: true
+    })
+    if (!confirmed) return
+    await runGit({ kind: 'discard', files: targets }, project)
+  }
+
+  const openChangeMenu = (
+    project: string,
+    target: { label: string; files: readonly ChangedFile[]; directory: boolean },
+    x: number,
+    y: number
+  ) => {
+    setChangeMenu({
+      // 菜单贴着指针，但不跑出窗口右边或下边（宽度约 220、完整菜单高约 210）。
+      x: Math.max(8, Math.min(x, window.innerWidth - 220)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 210)),
+      project,
+      label: target.label,
+      directory: target.directory,
+      files: [...target.files]
+    })
+  }
+
+  // 文件行悬停时露出打开 diff、按当前状态可用的暂存动作与取消更改；目标始终是文件所在仓库。
   const fileActions = (group: GitRepoGroup, onOpen: (file: ChangedFile) => void) => (file: ChangedFile) => {
     const blocker = repoActionBlocker(group, 'stage', { busy: gitBusy })
+    const discardBlocker = repoActionBlocker(group, 'discard', { busy: gitBusy })
+    const staging = fileStagingState(file)
+    const discardable = canDiscardFile(file)
     return (
       <>
         <button
@@ -1348,24 +1538,39 @@ export function RealDock() {
         >
           Diff
         </button>
-        <button
-          type="button"
-          className="tool-btn real-file-action changed-file-action"
-          title={blocker ?? `暂存到「${group.name}」`}
-          disabled={Boolean(blocker)}
-          onClick={() => void runGit({ kind: 'stage', files: [file.path] }, group.path)}
-        >
-          暂存
-        </button>
-        <button
-          type="button"
-          className="tool-btn real-file-action changed-file-action"
-          title={blocker ?? `从「${group.name}」取消暂存`}
-          disabled={Boolean(blocker)}
-          onClick={() => void runGit({ kind: 'unstage', files: [file.path] }, group.path)}
-        >
-          取消
-        </button>
+        {staging.canStage ? (
+          <button
+            type="button"
+            className="tool-btn real-file-action changed-file-action"
+            title={blocker ?? `暂存到「${group.name}」`}
+            disabled={Boolean(blocker)}
+            onClick={() => void runGit({ kind: 'stage', files: [file.path] }, group.path)}
+          >
+            暂存
+          </button>
+        ) : null}
+        {staging.canUnstage ? (
+          <button
+            type="button"
+            className="tool-btn real-file-action changed-file-action"
+            title={blocker ?? `从「${group.name}」取消暂存`}
+            disabled={Boolean(blocker)}
+            onClick={() => void runGit({ kind: 'unstage', files: [file.path] }, group.path)}
+          >
+            取消暂存
+          </button>
+        ) : null}
+        {discardable ? (
+          <button
+            type="button"
+            className="tool-btn real-file-action changed-file-action danger"
+            title={discardBlocker ?? `丢弃「${group.name}」中 ${file.path} 未提交的修改`}
+            disabled={Boolean(discardBlocker)}
+            onClick={() => void discardChangedFiles(group.path, [file], file.path)}
+          >
+            取消更改
+          </button>
+        ) : null}
       </>
     )
   }
@@ -1671,6 +1876,7 @@ export function RealDock() {
 
   // 所有计数都从仓库分组取，任务的每个仓库各自贡献自己的文件和提交。
   const changedFiles = repoGroups.flatMap((group) => group.files)
+  const stagedTotal = stagedFileCount(changedFiles)
   const changeTotals = changedFiles.reduce(
     (totals, file) => ({
       additions: totals.additions + (file.additions ?? 0),
@@ -2054,6 +2260,7 @@ export function RealDock() {
                   <div className="git-change-summary">
                     <span>{repoGroups.length} 个仓库</span>
                     <span>{changedFiles.length} 个改动</span>
+                    {stagedTotal > 0 ? <span className="staged">{stagedTotal} 已暂存</span> : null}
                     {changeTotals.additions > 0 ? <span className="add">+{changeTotals.additions}</span> : null}
                     {changeTotals.deletions > 0 ? <span className="del">−{changeTotals.deletions}</span> : null}
                   </div>
@@ -2081,6 +2288,7 @@ export function RealDock() {
                       <div className="repo-groups">
                         {repoGroups.map((group) => {
                           const message = messageFor(group.path)
+                          const stagedCount = stagedFileCount(group.files)
                           const generateBlocker = repoActionBlocker(group, 'generate', { busy: gitBusy || generatingRepo !== null })
                           const commitBlocker = repoActionBlocker(group, 'commit', { message, busy: gitBusy })
                           const pushBlocker = repoActionBlocker(group, 'push', { busy: gitBusy })
@@ -2216,7 +2424,7 @@ export function RealDock() {
                                       className="btn small primary"
                                       aria-busy={pendingBusy('commit') || undefined}
                                       disabled={Boolean(commitBlocker)}
-                                      title={commitBlocker ?? `提交到「${group.name}」`}
+                                      title={commitBlocker ?? commitActionTitle(group.name, group.files)}
                                       onClick={() => void commitChanges(group.path)}
                                     >
                                       {pendingBusy('commit') ? (
@@ -2280,6 +2488,11 @@ export function RealDock() {
                                       )}
                                     </button>
                                   </div>
+                                  {stagedCount > 0 && stagedCount < group.files.length ? (
+                                    <div className="repo-action-note">
+                                      提交只包含已暂存的 {stagedCount} 个文件，其余未暂存改动不会一起提交。
+                                    </div>
+                                  ) : null}
                                   {!group.branch ? <div className="repo-action-note">这个仓库还没有可用分支；抓取仍可用。</div> : null}
                                   {group.branch && !group.upstream ? <div className="repo-action-note">拉取需要先推送建立 upstream。</div> : null}
                                 </div>
@@ -2292,6 +2505,7 @@ export function RealDock() {
                                   conflicts={gitStatuses[group.path]?.conflicts}
                                   onOpen={(file) => void openDiff(group.path, file.path)}
                                   actions={fileActions(group, (file) => void openDiff(group.path, file.path))}
+                                  onMenu={(target, x, y) => openChangeMenu(group.path, target, x, y)}
                                 />
                               ) : (
                                 <DockState action={refreshState}>没有改动。</DockState>
@@ -2806,6 +3020,87 @@ export function RealDock() {
             )
           })}
       </div>
+      {changeMenu
+        ? (() => {
+            const menu = changeMenu
+            const group = repoOf(menu.project)
+            const blocker = group ? repoActionBlocker(group, 'stage', { busy: gitBusy }) : '没有找到这个仓库。'
+            const discardBlocker = group ? repoActionBlocker(group, 'discard', { busy: gitBusy }) : '没有找到这个仓库。'
+            const stageable = menu.files.filter((file) => fileStagingState(file).canStage).map((file) => file.path)
+            const unstageable = menu.files.filter((file) => fileStagingState(file).canUnstage).map((file) => file.path)
+            const discardable = menu.files.filter(canDiscardFile)
+            const suffix = (count: number) => (menu.directory ? ` (${count})` : '')
+            const first = menu.files[0]
+            // 右栏 .dock 带 backdrop-filter，会成为 fixed 定位的包含块并裁剪溢出；挂到 body 才能按视口坐标显示。
+            return createPortal(
+              <div className="git-change-menu" role="menu" aria-label={menu.label} style={{ left: menu.x, top: menu.y }}>
+                <div className="git-change-menu-title" title={menu.label}>
+                  {menu.directory ? '文件夹' : '文件'} · {menu.label}
+                </div>
+                {!menu.directory && first ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    autoFocus
+                    onClick={() => {
+                      setChangeMenu(null)
+                      if (group) void openDiff(group.path, first.path)
+                    }}
+                  >
+                    查看 Diff
+                  </button>
+                ) : null}
+                {stageable.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(blocker)}
+                    title={blocker ?? `暂存到「${group?.name ?? menu.project}」`}
+                    onClick={() => {
+                      setChangeMenu(null)
+                      void runGit({ kind: 'stage', files: stageable }, menu.project)
+                    }}
+                  >
+                    暂存{suffix(stageable.length)}
+                  </button>
+                ) : null}
+                {unstageable.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(blocker)}
+                    title={blocker ?? `从「${group?.name ?? menu.project}」取消暂存`}
+                    onClick={() => {
+                      setChangeMenu(null)
+                      void runGit({ kind: 'unstage', files: unstageable }, menu.project)
+                    }}
+                  >
+                    取消暂存{suffix(unstageable.length)}
+                  </button>
+                ) : null}
+                {stageable.length > 0 || unstageable.length > 0 ? (
+                  <span className="git-change-menu-separator" role="separator" />
+                ) : null}
+                {discardable.length > 0 ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger"
+                    disabled={Boolean(discardBlocker)}
+                    title={discardBlocker ?? `丢弃「${menu.label}」未提交的修改`}
+                    onClick={() => {
+                      setChangeMenu(null)
+                      void discardChangedFiles(menu.project, discardable, menu.label)
+                    }}
+                  >
+                    取消更改{suffix(discardable.length)}
+                  </button>
+                ) : null}
+              </div>,
+              document.body
+            )
+          })()
+        : null}
     </aside>
   )
 }

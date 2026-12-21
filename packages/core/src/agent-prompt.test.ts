@@ -1,7 +1,7 @@
 import { relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@antumi/protocol'
-import { agentCallsNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, timeContextNote, withoutStartNote } from './agent-prompt'
+import { agentCallsNote, agentPrompt, chatPlanPrompt, chatStartPrompt, ISOLATED_SIMULATION_RULE, knowledgeBaseNote, startNote, teamCallsNote, timeContextNote, withoutStartNote } from './agent-prompt'
 import { memoryNote } from './agent-memory-note'
 import { PLAN_NOTE } from './plan-replies'
 import { MEMORY_NOTE_TOOL } from '@antumi/protocol'
@@ -17,6 +17,22 @@ const workspace: Workspace = {
 }
 
 describe('time context note', () => {
+  it('carries the isolated simulation test rule and strips it from imported prompts', () => {
+    expect(ISOLATED_SIMULATION_RULE).toContain('隔离模拟测试')
+    expect(ISOLATED_SIMULATION_RULE).toContain('开发需求')
+    expect(ISOLATED_SIMULATION_RULE).toContain('逐条')
+    expect(ISOLATED_SIMULATION_RULE).toContain('临时')
+    expect(ISOLATED_SIMULATION_RULE).toContain('测试目录')
+    expect(ISOLATED_SIMULATION_RULE).toContain('Tests/Regression')
+    expect(ISOLATED_SIMULATION_RULE).toContain('测试目录')
+    expect(ISOLATED_SIMULATION_RULE).toContain('Scripts')
+    // The rule is about running the user's requirements end to end, not about a type-conversion checklist.
+    expect(ISOLATED_SIMULATION_RULE).not.toContain('BIGINT/INT64')
+    expect(ISOLATED_SIMULATION_RULE).not.toContain('类型转换')
+    expect(withoutStartNote(`${ISOLATED_SIMULATION_RULE}\n\n用户的问题`)).toBe('用户的问题')
+    expect(withoutStartNote(`用户的问题\n\n${ISOLATED_SIMULATION_RULE}`)).toBe(`用户的问题\n\n${ISOLATED_SIMULATION_RULE}`)
+  })
+
   it('states local time, weekday, zone and offset, and elapsed time since the last message', () => {
     const now = new Date(2026, 11, 21, 10, 40, 0)
     const note = timeContextNote(now, now.getTime() - 2 * 60 * 60 * 1000)

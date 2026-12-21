@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, LANGUAGE_NAMES, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, TRANSLATE_LANGUAGES, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type TranslateLanguage, type TurnEvidence } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, LANGUAGE_NAMES, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, TRANSLATE_LANGUAGES, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type RpcConnection, type TranslateLanguage, type TurnEvidence } from '@antumi/protocol'
 import { hasEarlierChatPage, useCore } from '../core/core'
 import { projectDisplayKey, projectFolderName, useProjectDisplay } from '../core/project-display'
 import { Icon } from '../ui/Icon'
@@ -19,6 +19,7 @@ import { useShell } from '../app/store'
 import { RunConfigEditor } from './RunConfigEditor'
 import { GoalBar } from './GoalBar'
 import { MessageFeedbackControl } from './MessageFeedbackControl'
+import { GOAL_COMMAND_USAGE, formatGoalCommandStatus, parseGoalCommand } from './goal-command'
 import {
   reasoningNeedsTranslation,
   reasoningTranslationKey,
@@ -53,7 +54,8 @@ import {
   writeDraftContent,
   writeDraftQuotes
 } from './composer-draft'
-import { fileTarget, isSlashCommand, matchConversations, matchProjects, mentionLabel, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentionedText, type MentionTarget } from './composer-content'
+import { displayUserMessage, fileTarget, isSlashCommand, matchConversations, matchProjects, mentionLabel, pathTarget, placeMention, placeTargets, shiftMentions, shortenMentionedText, writeMentionedText, type MentionTarget } from './composer-content'
+import { commandMenuGroups } from './command-menu'
 import { PASTE_AS_FILE_CHARS, attachmentFiles, keepPastedText, lostPastes } from './composer-files'
 import { forgetQueuedEditRecovery, readQueuedEditRecovery, rememberQueuedEditRecovery, type RecoveredQueuedEdit } from './queue-edit-recovery'
 import { takeQueuedForEdit } from './queue-edit'
@@ -131,6 +133,36 @@ import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
 
 // 输入框逐字输入会让 RealThread 重渲染；这些子组件只依赖会话数据和稳定的回调，memo 后
 // 父组件重渲染不会连带重画消息刻度、分屏面板或委派列表。
+// 会话里的运行计时共用同一个 1 秒节拍：有订阅者才开 interval，活动组、步骤清单和运行中的
+// 工具节点都跟着同一个节拍刷新，不再每个组件各起一个 setInterval。
+const secondTickListeners = new Set<() => void>()
+let secondTickTimer: ReturnType<typeof setInterval> | null = null
+function subscribeSecondTick(listener: () => void): () => void {
+  secondTickListeners.add(listener)
+  if (secondTickTimer === null) {
+    secondTickTimer = setInterval(() => {
+      for (const each of secondTickListeners) each()
+    }, 1000)
+  }
+  return () => {
+    secondTickListeners.delete(listener)
+    if (secondTickListeners.size === 0 && secondTickTimer !== null) {
+      clearInterval(secondTickTimer)
+      secondTickTimer = null
+    }
+  }
+}
+function subscribeNoSecondTick(): () => void {
+  return () => {}
+}
+function useSecondTick(active: boolean): void {
+  useSyncExternalStore(
+    active ? subscribeSecondTick : subscribeNoSecondTick,
+    () => Math.floor(Date.now() / 1000),
+    () => Math.floor(Date.now() / 1000)
+  )
+}
+
 const MemoMessageRail = memo(MessageRail)
 const MemoConversationSplitPanel = memo(ConversationSplitPanel)
 const MemoRealDelegation = memo(RealDelegation)
@@ -215,18 +247,65 @@ const PLAN_COMMAND: ChatCommand = {
   description: '这一条消息使用规划模式：先给出计划，批准后再执行',
   argumentHint: null
 }
-// A query matched against the name beats one that only appears in the description; an exact and
-// then a prefix match beat a match inside the name. -1 means the command does not match at all.
-function commandMatchRank(command: ChatCommand, query: string): number {
-  if (!query) return 0
-  const name = command.name.toLowerCase()
-  if (name === query) return 0
-  if (name.startsWith(query)) return 1
-  if (name.includes(query)) return 2
-  if (command.description.toLowerCase().includes(query)) return 3
-  return -1
+// Antumi's own long-running goal command. Commands run in the UI and do not enter the model request.
+const GOAL_COMMAND: ChatCommand = {
+  name: 'goal',
+  description: '设置或查看长期目标：/goal <目标>、edit <目标>、pause、resume、clear',
+  argumentHint: '<目标> | edit <目标> | pause | resume | clear'
 }
 
+async function runGoalCommand(
+  rpc: RpcConnection,
+  conversationId: string,
+  input: string,
+  notify: (message: string) => void
+): Promise<void> {
+  try {
+    const command = parseGoalCommand(input)
+    if (command.kind === 'status') {
+      const state = await rpc.call('goal.get', { conversationId })
+      notify(formatGoalCommandStatus(state))
+      return
+    }
+    const current = await rpc.call('goal.get', { conversationId })
+    const goal = current.goal
+    if (command.kind === 'create') {
+      const next = await rpc.call('goal.create', { conversationId, objective: command.objective })
+      notify(`已开启长期目标：${next.goal?.objective ?? command.objective}\n每轮结束后自动续行（最多 ${next.goal?.maxGoalRounds ?? 0} 轮）；用 /goal pause 暂停、/goal clear 清除。`)
+      return
+    }
+    if (!goal) {
+      const action = command.kind === 'edit' ? '/goal edit <目标>' : `/goal ${command.kind}`
+      notify(`当前会话没有长期目标；${action} 需要先有一个目标。\n${GOAL_COMMAND_USAGE}`)
+      return
+    }
+    if (command.kind === 'edit') {
+      if (command.objective.length === 0) {
+        notify(`/goal edit 需要新的目标内容。\n${GOAL_COMMAND_USAGE}`)
+        return
+      }
+      const next = await rpc.call('goal.update', {
+        conversationId,
+        goalId: goal.id,
+        revision: goal.revision,
+        action: 'edit',
+        objective: command.objective
+      })
+      notify(`长期目标已更新：${next.goal?.objective ?? command.objective}`)
+      return
+    }
+    if (command.kind === 'clear') {
+      await rpc.call('goal.update', { conversationId, goalId: goal.id, revision: goal.revision, action: 'clear' })
+      notify('已清除长期目标。')
+      return
+    }
+    const next = await rpc.call('goal.update', { conversationId, goalId: goal.id, revision: goal.revision, action: command.kind })
+    if (command.kind === 'pause') notify(`已暂停长期目标：${goal.objective}`)
+    else notify(`长期目标已恢复，每轮结束后继续推进（${next.goal?.roundsStarted ?? goal.roundsStarted}/${next.goal?.maxGoalRounds ?? goal.maxGoalRounds} 轮）。`)
+  } catch (error) {
+    notify(`长期目标操作失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
 /**
  * 空态里的“复现并验证 Bug”起步指令。
  * 只把结构化步骤填进输入框，由用户确认后再发送；不在这里直接启动 Agent。
@@ -477,12 +556,7 @@ const TimelineItem = memo(function TimelineItem({
   revealed: boolean
 }) {
   const running = item.kind === 'tool' && item.status === 'running'
-  const [, tick] = useState(0)
-  useEffect(() => {
-    if (!running) return
-    const timer = setInterval(() => tick((value) => value + 1), 1000)
-    return () => clearInterval(timer)
-  }, [running])
+  useSecondTick(running)
   const duration =
     item.kind === 'tool'
       ? running
@@ -570,12 +644,8 @@ function ActivityGroupView({
   useEffect(() => {
     if (revealed) setManual(null)
   }, [revealed])
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    if (!live) return
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [live])
+  useSecondTick(live)
+  const now = Date.now()
   // 整轮没结束前保持展开：工具之间短暂的空白不能让整组闪一下收起来。
   const open = manual ?? (revealed || live || turnLive)
   // A step's time is the whole segment (thoughts and calls), as Antumi's per-turn seconds are.
@@ -1186,13 +1256,8 @@ function StepTimeline({
   // `turnLive` is scoped to the turn still under way; an unfinished-looking status from an older
   // turn must not keep its timer running.
   const live = turnLive
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    if (!live) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [live])
+  useSecondTick(live)
+  const now = Date.now()
   const history = item.history ?? []
   const groups = new Map<number, ActivityItem[]>()
   for (const activity of items) {
@@ -1557,6 +1622,7 @@ function ReasoningView({
   const [openState, setOpenState] = useState<boolean | null>(null)
   const body = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
+  const wasStreaming = useRef(false)
   const rpc = useCore((state) => state.rpc)
   const [translateTo, setTranslateTo] = useState<TranslateLanguage>(() => readReasoningTranslateTo())
   const [showOriginal, setShowOriginal] = useState(false)
@@ -1570,10 +1636,23 @@ function ReasoningView({
     if (revealed) setOpenState(true)
   }, [revealed])
   useEffect(() => {
-    if (!item.streaming || !open) return
+    if (!open) return
     const element = body.current
     if (!element || !stick.current) return
-    element.scrollTop = element.scrollHeight
+    if (!item.streaming) {
+      // 流式结束时补一次到底；普通展开已完成的思考保持默认位置，不强制滚到底。
+      if (wasStreaming.current) {
+        wasStreaming.current = false
+        element.scrollTop = element.scrollHeight
+      }
+      return
+    }
+    wasStreaming.current = true
+    // 与 Markdown 流式合批同一节奏，避免每个 delta 都读写 scrollHeight。
+    const timer = setTimeout(() => {
+      if (stick.current) element.scrollTop = element.scrollHeight
+    }, 50)
+    return () => clearTimeout(timer)
   }, [item.text, item.streaming, open])
   return (
     <details
@@ -1769,9 +1848,10 @@ const ItemView = memo(function ItemView({
   const replyKind = AGENT_KINDS.find((candidate) => candidate === agent)
   const supportsVisualizations =
     replyKind !== undefined && agentDescriptor(replyKind).inlineVisualizations === 'codex'
+  const userDisplay = item.kind === 'user' ? displayUserMessage(item.text, item.references ?? []) : null
   const [editing, setEditing] = useState(false)
-  const [editText, setEditText] = useState(item.kind === 'user' ? item.text : '')
-  const [editReferences, setEditReferences] = useState(item.kind === 'user' ? item.references ?? [] : [])
+  const [editText, setEditText] = useState(userDisplay?.text ?? '')
+  const [editReferences, setEditReferences] = useState<ChatReference[]>(userDisplay?.references ?? [])
   const [restoreFiles, setRestoreFiles] = useState(false)
   const forkConversation = useCore((state) => state.forkConversation)
   const retryTurn = useCore((state) => state.retryTurn)
@@ -1866,6 +1946,7 @@ const ItemView = memo(function ItemView({
     )
   }
   if (item.kind === 'user') {
+    const shown = userDisplay ?? { text: item.text, references: item.references ?? [] }
     return (
       <div className="msg-user-wrap" data-find-id={item.id}>
         {editing ? (
@@ -1893,8 +1974,8 @@ const ItemView = memo(function ItemView({
               </button>
               <button type="button" className="btn small ghost" onClick={() => {
                 setEditing(false)
-                setEditText(item.text)
-                setEditReferences(item.references ?? [])
+                setEditText(shown.text)
+                setEditReferences(shown.references)
               }}>
                 取消
               </button>
@@ -1910,14 +1991,14 @@ const ItemView = memo(function ItemView({
                   ))}
                 </div>
               ) : null}
-              {item.text ? <MentionedUserText text={item.text} references={item.references} /> : null}
+              {shown.text ? <MentionedUserText text={shown.text} references={shown.references} /> : null}
             </div>
             <MessageActions
-              plain={item.text}
+              plain={shown.text}
               plainLabel="复制"
               onFork={() => void forkHere()}
               onRewrite={() => setEditing(true)}
-              onReply={onReply ? () => onReply({ author: '你', text: item.text || '图片消息' }) : undefined}
+              onReply={onReply ? () => onReply({ author: '你', text: shown.text || '图片消息' }) : undefined}
             />
           </>
         )}
@@ -3467,6 +3548,7 @@ export function RealThread() {
     CHAT_PERMISSION_MODES.find((mode) => mode === conversation?.chatOptions?.permissionMode) ?? null
   const descriptorModes = agentDescriptor(agentKind).modes
   const planSupported = descriptorModes.plan !== undefined
+  const goalSupported = rpc?.features.includes('goals') === true
   const isKnownMode = (mode: string): mode is (typeof CHAT_PERMISSION_MODES)[number] =>
     CHAT_PERMISSION_MODES.some((each) => each === mode)
   // 运行中由 core 报出实际可用的模式；空闲或旧 core 退回描述符列出的模式。
@@ -3676,7 +3758,7 @@ export function RealThread() {
   // A poisoned provider history (tool_definition vs tool_reference) cannot be retried in place.
   // Start a fresh conversation with the same workspace/model/effort and put the user's last words
   // back in the composer, so nothing is lost except the incompatible history.
-  const continueInNewSession = async () => {
+  const continueInNewSession = useCallback(async () => {
     if (!conversation) return
     const lastUser = [...items]
       .reverse()
@@ -3709,7 +3791,7 @@ export function RealThread() {
     } catch (error) {
       notify(`新建会话失败：${error instanceof Error ? error.message : String(error)}`)
     }
-  }
+  }, [conversation, items, modelValue, notify])
 
   const switchAgent = async (value: string) => {
     if (!conversation || !activeId || value === conversation.agent) return
@@ -3801,9 +3883,16 @@ export function RealThread() {
     if (commandsLoadedFor.current === activeId) return
     let disposed = false
     setCommandsLoading(true)
-    // /plan is Antumi's own, not the agent's: keep it first and never duplicate an agent one.
-    const withPlan = (found: ChatCommand[]) =>
-      planSupported ? [PLAN_COMMAND, ...found.filter((command) => command.name !== 'plan')] : found
+    // /plan and /goal are Antumi's own, not the agent's: keep them first and never duplicate an
+    // agent command with the same name.
+    const withPlan = (found: ChatCommand[]) => {
+      const own = [
+        ...(planSupported ? [PLAN_COMMAND] : []),
+        ...(goalSupported ? [GOAL_COMMAND] : [])
+      ]
+      const names = new Set(own.map((command) => command.name))
+      return [...own, ...found.filter((command) => !names.has(command.name))]
+    }
     void rpc
       .call('conversations.chatCommands', { id: activeId })
       .then((found) => {
@@ -3821,7 +3910,7 @@ export function RealThread() {
     return () => {
       disposed = true
     }
-  }, [trigger?.kind, rpc, activeId, planSupported])
+  }, [trigger?.kind, rpc, activeId, planSupported, goalSupported])
 
   const insertAtCaret = (value: string) => {
     const element = textareaRef.current
@@ -4088,46 +4177,20 @@ export function RealThread() {
     [pinnedSaved]
   )
   const { commandGroups, menuCommands } = useMemo(() => {
-    // 关闭菜单时跳过匹配，空字符串仍表示用户刚输入斜杠，需要展示完整列表。
-    if (commandQuery === null) return { commandGroups: [], menuCommands: [] }
     const pinnedEntries: ChatCommand[] = pinnedSaved.map((command) => ({
       name: command.name,
       description: command.description,
       argumentHint: null
     }))
-    const allCommands = [
-      ...pinnedEntries,
-      ...commands.filter((command) => !pinnedByName.has(command.name))
-    ]
-    const matchingCommands = allCommands
-      .map((command) => ({ command, rank: commandMatchRank(command, commandQuery) }))
-      .filter((entry) => entry.rank >= 0)
-      .sort((left, right) =>
-        left.rank - right.rank || left.command.name.localeCompare(right.command.name)
-      )
-      .map((entry) => entry.command)
-    const groups: Array<{ title: string; items: ChatCommand[] }> = []
-    if (commandQuery) {
-      // 搜索时按命中优先级展示，技能与命令共用一张排序表。
-      if (matchingCommands.length) groups.push({ title: '匹配结果', items: matchingCommands })
-    } else {
-      if (pinnedEntries.length) groups.push({ title: '置顶命令', items: pinnedEntries })
-      const recentItems = recentCommands
-        .map((name) => commands.find((command) => command.name === name))
-        .filter((command): command is ChatCommand =>
-          command !== undefined && !pinnedByName.has(command.name))
-      const recentNames = new Set(recentItems.map((command) => command.name))
-      const remainingCommands = matchingCommands.filter(
-        (command) => !recentNames.has(command.name) && !pinnedByName.has(command.name)
-      )
-      if (recentItems.length) groups.push({ title: '最近使用', items: recentItems })
-      const plainCommands = remainingCommands.filter((command) => command.kind !== 'skill')
-      const skillCommands = remainingCommands.filter((command) => command.kind === 'skill')
-      if (plainCommands.length) groups.push({ title: '命令', items: plainCommands })
-      if (skillCommands.length) groups.push({ title: '技能', items: skillCommands })
-    }
-    return { commandGroups: groups, menuCommands: groups.flatMap((group) => group.items) }
-  }, [pinnedSaved, pinnedByName, commands, commandQuery, recentCommands])
+    // 关闭菜单时跳过匹配，空字符串仍表示用户刚输入斜杠，需要展示完整列表。
+    const grouped = commandMenuGroups({
+      query: commandQuery,
+      pinned: pinnedEntries,
+      commands,
+      recent: recentCommands
+    })
+    return { commandGroups: grouped.groups, menuCommands: grouped.items }
+  }, [pinnedSaved, commands, commandQuery, recentCommands])
   // @ 菜单：文件、项目、其他会话、Agent、小队共用一个列表；短名和引用目标一起插入。
   const mentionOptions = useMemo(() => {
     if (trigger?.kind !== 'file') return []
@@ -4194,21 +4257,21 @@ export function RealThread() {
     if (active instanceof HTMLElement) active.scrollIntoView({ block: 'nearest' })
   }, [activeIndex, trigger?.kind, trigger?.query])
 
-  const pinToBottom = (smooth = false) => {
+  const pinToBottom = useCallback((smooth = false) => {
     const element = scroll.current
     if (!element) return
     element.scrollTo({ top: element.scrollHeight, ...(smooth ? { behavior: 'smooth' as const } : {}) })
     lastHeight.current = element.scrollHeight
     setAway(false)
-  }
+  }, [setAway])
 
-  const toBottom = () => {
+  const toBottom = useCallback(() => {
     stickToBottom.current = true
     setAway(false)
     // 回到最新时释放用户向上读出来的旧轮次；最新一轮始终挂载。
     setWindowStart(null)
     pinToBottom(true)
-  }
+  }, [pinToBottom, setAway, setWindowStart])
 
   const clearFindHighlights = useCallback(() => {
     if (typeof CSS === 'undefined' || !('highlights' in CSS)) return
@@ -4913,6 +4976,24 @@ export function RealThread() {
       })
       return
     }
+    // 输入框里的 /goal 是 Antumi 自己的命令：在界面上直接管理长期目标，不发给 Agent。
+    const goalCommand = /^\/goal(?:\s+([\s\S]*))?$/i.exec(body)
+    if (goalCommand) {
+      if (!rpc.features.includes('goals')) {
+        notify('当前 core 不支持长期目标')
+        return
+      }
+      const input = (goalCommand[1] ?? '').trim()
+      writeDraftContent(conversationId, { text: '', references: [] })
+      setTextState('')
+      setReferences([])
+      referencesRef.current = []
+      textRef.current = ''
+      setTrigger(null)
+      setSendError(null)
+      void runGoalCommand(rpc, conversationId, input, notify)
+      return
+    }
     // 已有拆分子会话时，先判断新消息是否应路由为某个子会话的追问。
     if (
       !options?.skipFollowUp &&
@@ -5508,9 +5589,9 @@ export function RealThread() {
 
   // 按点击瞬间的回合操作。重连期间即使换轮，也不能把原操作转给新回合。
   const stopping = Boolean(stopAttempt && stopAttempt.phase !== 'failed')
-  const backgroundWork = items.filter((item) =>
+  const backgroundWork = useMemo(() => items.filter((item) =>
     item.kind === 'tool' && item.status === 'running' && (item.background || item.stoppable)
-  )
+  ), [items])
   const unreadAnchor = useRef<string | null>(null)
   useLayoutEffect(() => {
     unreadAnchor.current = null
@@ -5687,9 +5768,10 @@ export function RealThread() {
     return () => cancelAnimationFrame(frame)
   }, [chunks.length, effectiveStart, effectiveEnd, items.length, activeId, hasEarlier, loadEarlier, selectError, restoreTick])
 
-  return (
-    <>
-      {findOpen ? (
+  // 时间线子树只在下面这些时间线状态变化时重建；输入框草稿逐字更新不会重新创建查找栏、
+  // 滚动容器、空态和消息块元素，避免键入时连带协调整棵消息树。
+  const transcriptView = useMemo(() => (
+    <>      {findOpen ? (
         <div className="chat-find" role="search" aria-label="在当前对话中查找">
           <div className="chat-find-bar">
             <Icon name="search" size={15} />
@@ -6034,6 +6116,12 @@ export function RealThread() {
           ) : null)}
         </details>
       ) : null}
+    </>
+  ), [status, activeId, items, selectError, select, rpc, retryTurn, notify, setText, sending, awayFromBottom, setAway, addQuote, findOpen, findQuery, setFindQuery, setFindIndex, revealedIds, findInput, textareaRef, pendingSend, scroll, column, stickToBottom, pendingRestore, scrollSave, scrollMemory, activeConversation, windowGuard, opening, incompleteSearch, findCount, findPosition, hasEarlier, conversation, reopenedIdle, turnEvidence, turnDeliveries, turnLive, chunks, windowStart, effectiveStart, mountedChunks, setWindowStart, expandOlder, loadOlderFromCore, revealChatItem, openRequest, projectName, busy, waitingForFirstReply, freshSessionNeeded, continueInNewSession, toBottom, closeFind, moveFind, backgroundWork, unreadCount, firstUnread, stopOnEscape, stopSubagent])
+
+  return (
+    <>
+      {transcriptView}
       {queued.length || queuePaused ? (
         <div
           className={`queued-bar${queuePaused ? ' is-paused' : ''}`}

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { commitAll, commitAndPush, pushBranch } from './project-commit'
+import { commitAll, commitAndPush, commitStagedOrAll, pushBranch } from './project-commit'
 
 function git(dir: string, ...args: string[]): string {
   return execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
@@ -68,5 +68,27 @@ describe('commitAndPush', () => {
     git(repo, 'checkout', '--detach', '-q')
     writeFileSync(path.join(repo, 'two.txt'), 'two\n')
     await expect(commitAndPush(repo, 'detached')).rejects.toMatchObject({ reason: 'git-no-branch' })
+  })
+
+  it('commits only staged files when something is staged, leaving the rest in the worktree', async () => {
+    writeFileSync(path.join(repo, 'staged.txt'), 'staged\n')
+    writeFileSync(path.join(repo, 'unstaged.txt'), 'unstaged\n')
+    git(repo, 'add', 'staged.txt')
+
+    const result = await commitStagedOrAll(repo, 'feat: staged only')
+
+    expect(result.branch).toBe('main')
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD')).toBe('staged.txt')
+    expect(git(repo, 'status', '--porcelain')).toBe('?? unstaged.txt')
+  })
+
+  it('commits all changes when nothing is staged', async () => {
+    writeFileSync(path.join(repo, 'one.txt'), 'one\n')
+    writeFileSync(path.join(repo, 'two.txt'), 'two\n')
+
+    await commitStagedOrAll(repo, 'feat: all changes')
+
+    expect(git(repo, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort()).toEqual(['one.txt', 'two.txt'])
+    expect(git(repo, 'status', '--porcelain')).toBe('')
   })
 })

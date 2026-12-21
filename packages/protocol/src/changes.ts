@@ -10,7 +10,11 @@ export const ChangedFile = z.object({
   kind: z.enum(CHANGE_KINDS),
   // null for a binary file, or an untracked one git has not counted.
   additions: z.number().int().nullable(),
-  deletions: z.number().int().nullable()
+  deletions: z.number().int().nullable(),
+  // 工作区改动是否已暂存到 index（相对 HEAD）；旧 core 与提交历史比较不返回这两个字段。
+  staged: z.boolean().optional(),
+  // 工作区是否有未暂存改动（含未跟踪文件）；任务里只存在于提交中的文件两者都为 false。
+  unstaged: z.boolean().optional()
 })
 export type ChangedFile = z.infer<typeof ChangedFile>
 

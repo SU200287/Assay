@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { agentDescriptor, isSnoozed, isWorkingConversation, type Conversation, type ConversationMessageHit, type ConversationSearchHit, type ProjectGroupInfo } from '@antumi/protocol'
 import { projects } from '../app/demo'
@@ -8,7 +8,7 @@ import { startNewChat } from '../app/start-new-chat'
 import { openProjectDialog, projectDialogNote } from '../app/project-dialog'
 import { canShowSystemNotifications, showConversationNotification } from '../app/system-notifications'
 import { MemoryPanel } from '../app/MemoryPanel'
-import { Icon } from '../ui/Icon'
+import { Icon, type IconName } from '../ui/Icon'
 import { BrandMark } from '../ui/BrandMark'
 import { confirmAction } from '../ui/confirm'
 import { promptAction } from '../ui/prompt'
@@ -187,6 +187,23 @@ const LIFECYCLE_VIEWS = [
 ] as const
 type LifecycleView = (typeof LIFECYCLE_VIEWS)[number]['id']
 const LIFECYCLE_KEY = 'assay.lifecycleView'
+// 视图选项（滑杆菜单）里的四种列表；菜单同时承载状态（生命周期）与项目排序。
+type SidebarMode = 'projects' | 'recent' | 'tasks' | 'needs'
+const SIDEBAR_VIEWS: ReadonlyArray<{ id: SidebarMode; label: string; icon: IconName }> = [
+  { id: 'projects', label: '项目', icon: 'folder' },
+  { id: 'recent', label: '最近会话', icon: 'clock' },
+  { id: 'tasks', label: '任务', icon: 'list' },
+  { id: 'needs', label: '需要我', icon: 'alert' }
+]
+type ProjectSort = 'activity' | 'name'
+const PROJECT_SORT_KEY = 'assay.projectSort'
+function readProjectSort(): ProjectSort {
+  try {
+    return localStorage.getItem(PROJECT_SORT_KEY) === 'name' ? 'name' : 'activity'
+  } catch {
+    return 'activity'
+  }
+}
 const SIDEBAR_SELECTION_KEY = 'assay.sidebarSelection'
 
 export type LifecycleSnapshot = {
@@ -359,11 +376,13 @@ export function Sidebar() {
   const [deletingProject, setDeletingProject] = useState<string | null>(null)
   const projectNames = useProjectDisplay((state) => state.names)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
+  const [projectSort, setProjectSort] = useState<ProjectSort>(readProjectSort)
   const projectColors = useProjectDisplay((state) => state.colors)
   const pinnedProjects = useProjectDisplay((state) => state.pinned)
-  const [mode, setMode] = useState<'projects' | 'recent' | 'tasks' | 'needs'>(() => {
+  const [mode, setMode] = useState<SidebarMode>(() => {
     try {
-      const saved = localStorage.getItem(SIDEBAR_MODE_KEY); return saved === 'tasks' || saved === 'needs' ? saved : 'projects'
+      const saved = localStorage.getItem(SIDEBAR_MODE_KEY)
+      return saved === 'tasks' || saved === 'needs' || saved === 'recent' ? saved : 'projects'
     } catch {
       return 'projects'
     }
@@ -389,6 +408,7 @@ export function Sidebar() {
   // 休眠到期后要让“已休眠”里的会话自动回到“进行中”，所以视图按分钟推进。
   const [clock, setClock] = useState(() => Date.now())
   const [snoozeMenuId, setSnoozeMenuId] = useState<string | null>(null)
+  const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [undoPlan, setUndoPlan] = useState<{ message: string; steps: LifecycleUndoStep[] } | null>(null)
   const undoTimer = useRef<number | null>(null)
   const lifecycleReconciled = useRef(false)
@@ -421,74 +441,91 @@ export function Sidebar() {
   // 项目组同样按能力开关：旧 core 不扫描，也不把任务会话收回组根。
   const groupSupported = real && Boolean(rpc?.features.includes('project-groups'))
   // 生命周期互斥：进行中 = 未归档、未结算、当前不在休眠窗口内。已休眠到期后自动回到这里。
-  const workingConversations = real
-    ? coreConversations.filter((conversation) => isWorkingConversation(conversation, clock))
-    : []
+  const workingConversations = useMemo(
+    () => (real ? coreConversations.filter((conversation) => isWorkingConversation(conversation, clock)) : []),
+    [real, coreConversations, clock]
+  )
   // Connected: only real projects. Also show remembered folders that have no conversation yet.
-  const conversationById = new Map(coreConversations.map((conversation) => [conversation.id, conversation]))
-  const memberRoots = groupSupported ? groupRootsByMember(Object.values(groups)) : new Map<string, string>()
-  const realProjects = groupConversations(workingConversations, tasks)
+  const conversationById = useMemo(
+    () => new Map(coreConversations.map((conversation) => [conversation.id, conversation])),
+    [coreConversations]
+  )
+  const memberRoots = useMemo(
+    () => (groupSupported ? groupRootsByMember(Object.values(groups)) : new Map<string, string>()),
+    [groupSupported, groups]
+  )
   // 从项目组发起的任务在成员仓库的 worktree 里运行，但列表里属于项目组根，避免同一任务在根和
   // 成员仓库各出现一次。直接在某成员仓库打开的普通聊天保持原样，单仓库项目不受影响。
-  const taskRoots = new Map<string, string>()
-  for (const conversation of workingConversations) {
-    const root = groupRootForConversation(conversation, tasks, memberRoots)
-    if (root) taskRoots.set(conversation.id, root)
-  }
-  if (taskRoots.size > 0 || memberRoots.size > 0) {
-    const byId = new Map(realProjects.map((project) => [project.id, project]))
-    const roots = new Set([...taskRoots.values(), ...memberRoots.values()])
-    // 组根即使暂时没有会话也保留一行，成员和任务才归得回来。
-    for (const root of roots) {
-      if (byId.has(root)) continue
-      const project: ProjectGroup = { id: root, name: projectFolderName(root), color: 'var(--text-3)', chats: [] }
-      realProjects.push(project)
-      byId.set(root, project)
+  const realProjects = useMemo(() => {
+    const list = groupConversations(workingConversations, tasks)
+    const taskRoots = new Map<string, string>()
+    for (const conversation of workingConversations) {
+      const root = groupRootForConversation(conversation, tasks, memberRoots)
+      if (root) taskRoots.set(conversation.id, root)
     }
-    for (const project of realProjects) {
-      project.chats = project.chats.filter((chat) => {
-        const root = taskRoots.get(chat.id)
-        if (!root || root === project.id) return true
-        byId.get(root)?.chats.push({ ...chat, projectId: root })
-        return false
-      })
+    if (taskRoots.size > 0 || memberRoots.size > 0) {
+      const byId = new Map(list.map((project) => [project.id, project]))
+      const roots = new Set([...taskRoots.values(), ...memberRoots.values()])
+      // 组根即使暂时没有会话也保留一行，成员和任务才归得回来。
+      for (const root of roots) {
+        if (byId.has(root)) continue
+        const project: ProjectGroup = { id: root, name: projectFolderName(root), color: 'var(--text-3)', chats: [] }
+        list.push(project)
+        byId.set(root, project)
+      }
+      for (const project of list) {
+        project.chats = project.chats.filter((chat) => {
+          const root = taskRoots.get(chat.id)
+          if (!root || root === project.id) return true
+          byId.get(root)?.chats.push({ ...chat, projectId: root })
+          return false
+        })
+      }
+      // 只为被移动的会话临时出现的项目随之消失；组根保留。
+      for (let index = list.length - 1; index >= 0; index--) {
+        const project = list[index]!
+        if (project.chats.length === 0 && !roots.has(project.id)) list.splice(index, 1)
+      }
+      for (const project of list) {
+        project.chats.sort(
+          (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+        )
+      }
     }
-    // 只为被移动的会话临时出现的项目随之消失；组根保留。
-    for (let index = realProjects.length - 1; index >= 0; index--) {
-      const project = realProjects[index]!
-      if (project.chats.length === 0 && !roots.has(project.id)) realProjects.splice(index, 1)
+    for (const path of recentProjects) {
+      // 嵌套仓库不是独立项目；组根已经代表它们出现在列表里。
+      if (isNestedMember(path, memberRoots)) continue
+      if (!list.some((project) => project.id === path)) {
+        list.push({
+          id: path,
+          name: projectFolderName(path),
+          color: 'var(--text-3)',
+          chats: []
+        })
+      }
     }
-    for (const project of realProjects) {
-      project.chats.sort(
-        (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
-      )
-    }
-  }
-  for (const path of recentProjects) {
-    // 嵌套仓库不是独立项目；组根已经代表它们出现在列表里。
-    if (isNestedMember(path, memberRoots)) continue
-    if (!realProjects.some((project) => project.id === path)) {
-      realProjects.push({
-        id: path,
-        name: projectFolderName(path),
-        color: 'var(--text-3)',
-        chats: []
-      })
-    }
-  }
-  const realProjectKey = realProjects.map((project) => project.id).sort().join('\n')
+    return list
+  }, [workingConversations, tasks, memberRoots, recentProjects])
+  const realProjectKey = useMemo(
+    () => realProjects.map((project) => project.id).sort().join('\n'),
+    [realProjects]
+  )
   const source = real ? realProjects : projects
   const shownActiveId = real ? coreActiveId : activeChatId
   // 已归档列表只认 core 的 archivedAt，不再维护本机索引；重连后状态与 core 一致。
-  const archived = archivedChats(coreConversations)
-  const settledConversations = real
-    ? coreConversations.filter((conversation) => conversation.archivedAt == null && conversation.settledAt != null)
-    : []
-  const snoozedConversations = real
-    ? coreConversations.filter(
-        (conversation) => conversation.archivedAt == null && conversation.settledAt == null && isSnoozed(conversation, clock)
-      )
-    : []
+  const archived = useMemo(() => archivedChats(coreConversations), [coreConversations])
+  const settledConversations = useMemo(
+    () => (real ? coreConversations.filter((conversation) => conversation.archivedAt == null && conversation.settledAt != null) : []),
+    [real, coreConversations]
+  )
+  const snoozedConversations = useMemo(
+    () => (real
+      ? coreConversations.filter(
+          (conversation) => conversation.archivedAt == null && conversation.settledAt == null && isSnoozed(conversation, clock)
+        )
+      : []),
+    [real, coreConversations, clock]
+  )
   // 任务和“需要我”视图没有生命周期分区，回到工作中；演示模式也没有。
   const effectiveLifecycle: LifecycleView =
     lifecycleSupported && (mode === 'projects' || mode === 'recent') ? lifecycle : 'working'
@@ -565,22 +602,28 @@ export function Sidebar() {
       .slice(0, 100)
     if (paths.length === 0) return
     let disposed = false
-    setGroupStatus('loading')
-    setGroupError(null)
-    void rpc
-      .call('projectGroups.list', { paths, ...(groupNonce > 0 ? { refresh: true } : {}) })
-      .then((list) => {
-        if (disposed) return
-        setGroups(Object.fromEntries(list.map((group) => [group.root, group])))
-        setGroupStatus('idle')
-      })
-      .catch((error: unknown) => {
-        if (disposed) return
-        setGroupStatus('error')
-        setGroupError(error instanceof Error ? error.message : String(error))
-      })
+    // 自动扫描放到首屏渲染之后（约 0.9 秒），把启动/重连时的磁盘扫描从首屏关键路径上挪开；
+    // 手动刷新（groupNonce 递增）仍立即执行。
+    const timer = window.setTimeout(() => {
+      if (disposed) return
+      setGroupStatus('loading')
+      setGroupError(null)
+      void rpc
+        .call('projectGroups.list', { paths, ...(groupNonce > 0 ? { refresh: true } : {}) })
+        .then((list) => {
+          if (disposed) return
+          setGroups(Object.fromEntries(list.map((group) => [group.root, group])))
+          setGroupStatus('idle')
+        })
+        .catch((error: unknown) => {
+          if (disposed) return
+          setGroupStatus('error')
+          setGroupError(error instanceof Error ? error.message : String(error))
+        })
+    }, groupNonce > 0 ? 0 : 900)
     return () => {
       disposed = true
+      window.clearTimeout(timer)
     }
   }, [groupSupported, rpc, groupNonce, realProjectKey])
 
@@ -639,19 +682,21 @@ export function Sidebar() {
   }, [menuId])
 
   useEffect(() => {
-    if (!menuId && !projectMenu) return
+    if (!menuId && !projectMenu && !viewMenuOpen) return
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-chat-menu]') || target?.closest('[data-project-menu]')) return
+      if (target?.closest('[data-chat-menu]') || target?.closest('[data-project-menu]') || target?.closest('[data-view-menu]')) return
       setMenuId(null)
       setProjectMenu(null)
       setSnoozeMenuId(null)
+      setViewMenuOpen(false)
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuId(null)
         setProjectMenu(null)
         setSnoozeMenuId(null)
+        setViewMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', onPointerDown)
@@ -660,7 +705,7 @@ export function Sidebar() {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [menuId, projectMenu])
+  }, [menuId, projectMenu, viewMenuOpen])
 
   // 历史变化后写回本机；写入失败只影响重启后的历史。
   useEffect(() => {
@@ -1026,12 +1071,21 @@ export function Sidebar() {
     if (!persisted) notify('本机存储不可用，颜色重启后可能无法保留')
   }
 
-  const changeMode = (next: 'projects' | 'recent' | 'tasks' | 'needs') => {
+  const changeMode = (next: SidebarMode) => {
     setMode(next)
     try {
       localStorage.setItem(SIDEBAR_MODE_KEY, next)
     } catch {
       // A blocked store only forgets the view after restart.
+    }
+  }
+
+  const changeProjectSort = (next: ProjectSort) => {
+    setProjectSort(next)
+    try {
+      localStorage.setItem(PROJECT_SORT_KEY, next)
+    } catch {
+      // A blocked store only forgets the order after restart.
     }
   }
 
@@ -1188,90 +1242,118 @@ export function Sidebar() {
   }
 
   const needle = query.trim().toLowerCase()
-  // 每个会话先展示最新一条命中；点开时用它的 itemId 直接定位到对应回合。
-  const messageByConversation = new Map<string, ConversationMessageHit>()
-  for (const hit of messageHits) {
-    if (conversationById.get(hit.conversationId)?.archivedAt != null) continue
-    if (!messageByConversation.has(hit.conversationId)) messageByConversation.set(hit.conversationId, hit)
-  }
-  // 搜索结果也可能命中已归档会话；它们不在活动列表里，不参与当前列表的命中提示。
-  const hitById = new Map<string, string>([
-    ...hits
-      .filter((hit) => conversationById.get(hit.conversationId)?.archivedAt == null)
-      .map((hit): [string, string] => [hit.conversationId, hit.snippet]),
-    ...[...messageByConversation].map(([conversationId, hit]): [string, string] => [conversationId, hit.snippet])
-  ])
   const conversationProjectPath = (conversation: Conversation) =>
     conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
-  const matchesLifecycleQuery = (conversation: Conversation) =>
-    !needle ||
-    conversation.title.toLowerCase().includes(needle) ||
-    projectNameOf(conversationProjectPath(conversation)).toLowerCase().includes(needle) ||
-    hitById.has(conversation.id)
-  const lifecycleOrder = (a: Conversation, b: Conversation) =>
-    Number(b.pinnedAt != null) - Number(a.pinnedAt != null) || b.updatedAt - a.updatedAt
-  const visibleSettled = settledConversations.filter(matchesLifecycleQuery).sort(lifecycleOrder)
-  const visibleSnoozed = snoozedConversations.filter(matchesLifecycleQuery).sort(lifecycleOrder)
-  const visibleArchived = archived.filter(
-    (entry) =>
-      !needle || entry.title.toLowerCase().includes(needle) || projectNameOf(entry.path).toLowerCase().includes(needle)
-  )
-  const shown = source
-    .map((project) => ({
-      ...project,
-      chats: (needle
-        ? project.chats.filter(
-            (chat) =>
-              chat.title.toLowerCase().includes(needle) ||
-              projectNameOf(project.id).toLowerCase().includes(needle) ||
-              hitById.has(chat.id)
-          )
-        : project.chats
-      ).filter((chat) => !needsOnly || chat.state === 'wait')
-    }))
-    .filter((project) => (!needle && !needsOnly) || project.chats.length > 0)
-  const activityOf = (project: (typeof shown)[number]) =>
-    project.chats.reduce((latest, chat) => Math.max(latest, chat.updatedAt ?? 0), 0)
-  const ordered = [...shown].sort(
-    (a, b) =>
-      Number(isPinned(b.id)) - Number(isPinned(a.id)) ||
-      activityOf(b) - activityOf(a) ||
-      a.name.localeCompare(b.name)
-  )
-  const recentChats = ordered
-    .flatMap((project) => project.chats)
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-  const taskOrder: Record<string, number> = { running: 0, review: 1, pending: 2, done: 3, abandoned: 4 }
-  const visibleTasks = [...tasks].sort(
-    (a, b) => (taskOrder[a.status] ?? 9) - (taskOrder[b.status] ?? 9) || a.title.localeCompare(b.title)
-  )
+  // 每个会话先展示最新一条命中；点开时用它的 itemId 直接定位到对应回合。
+  const { messageByConversation, hitById } = useMemo(() => {
+    const byConversation = new Map<string, ConversationMessageHit>()
+    for (const hit of messageHits) {
+      if (conversationById.get(hit.conversationId)?.archivedAt != null) continue
+      if (!byConversation.has(hit.conversationId)) byConversation.set(hit.conversationId, hit)
+    }
+    // 搜索结果也可能命中已归档会话；它们不在活动列表里，不参与当前列表的命中提示。
+    const byId = new Map<string, string>([
+      ...hits
+        .filter((hit) => conversationById.get(hit.conversationId)?.archivedAt == null)
+        .map((hit): [string, string] => [hit.conversationId, hit.snippet]),
+      ...[...byConversation].map(([conversationId, hit]): [string, string] => [conversationId, hit.snippet])
+    ])
+    return { messageByConversation: byConversation, hitById: byId }
+  }, [messageHits, hits, conversationById])
+  const sorted = useMemo(() => {
+    const conversationPath = (conversation: Conversation) =>
+      conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath
+    const matchesLifecycleQuery = (conversation: Conversation) =>
+      !needle ||
+      conversation.title.toLowerCase().includes(needle) ||
+      projectNameOf(conversationPath(conversation)).toLowerCase().includes(needle) ||
+      hitById.has(conversation.id)
+    const lifecycleOrder = (a: Conversation, b: Conversation) =>
+      Number(b.pinnedAt != null) - Number(a.pinnedAt != null) || b.updatedAt - a.updatedAt
+    const visibleSettled = settledConversations.filter(matchesLifecycleQuery).sort(lifecycleOrder)
+    const visibleSnoozed = snoozedConversations.filter(matchesLifecycleQuery).sort(lifecycleOrder)
+    const visibleArchived = archived.filter(
+      (entry) =>
+        !needle || entry.title.toLowerCase().includes(needle) || projectNameOf(entry.path).toLowerCase().includes(needle)
+    )
+    const shown = source
+      .map((project) => ({
+        ...project,
+        chats: (needle
+          ? project.chats.filter(
+              (chat) =>
+                chat.title.toLowerCase().includes(needle) ||
+                projectNameOf(project.id).toLowerCase().includes(needle) ||
+                hitById.has(chat.id)
+            )
+          : project.chats
+        ).filter((chat) => !needsOnly || chat.state === 'wait')
+      }))
+      .filter((project) => (!needle && !needsOnly) || project.chats.length > 0)
+    const activityOf = (project: (typeof shown)[number]) =>
+      project.chats.reduce((latest, chat) => Math.max(latest, chat.updatedAt ?? 0), 0)
+    const ordered = [...shown].sort(
+      (a, b) =>
+        Number(pinnedProjects.has(projectDisplayKey(b.id))) - Number(pinnedProjects.has(projectDisplayKey(a.id))) ||
+        (projectSort === 'name'
+          ? a.name.localeCompare(b.name)
+          : activityOf(b) - activityOf(a) || a.name.localeCompare(b.name))
+    )
+    const recentChats = ordered
+      .flatMap((project) => project.chats)
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    const taskOrder: Record<string, number> = { running: 0, review: 1, pending: 2, done: 3, abandoned: 4 }
+    const visibleTasks = [...tasks].sort(
+      (a, b) => (taskOrder[a.status] ?? 9) - (taskOrder[b.status] ?? 9) || a.title.localeCompare(b.title)
+    )
+    return { visibleSettled, visibleSnoozed, visibleArchived, shown, ordered, recentChats, visibleTasks }
+  }, [needle, hitById, settledConversations, snoozedConversations, archived, source, needsOnly, pinnedProjects, projectSort, tasks])
+  const { visibleSettled, visibleSnoozed, visibleArchived, shown, ordered, recentChats, visibleTasks } = sorted
   // 任务和会话合并成同一个收件箱：等待回答/批准、失败、已完成未读。
   // 任务已经代表过的会话不会再重复成一条会话提醒；已归档会话只在“已归档”区出现。
-  const needsItems = buildNeedItems({
+  const needsItems = useMemo(() => buildNeedItems({
     conversations: coreConversations.filter((conversation) => conversation.archivedAt == null),
     tasks,
     unread,
     projectLabel: (path) => (path ? projectNameOf(path) : '未归属项目')
-  })
-  const activeNeeds = needsItems.filter((item) => !ignoredNeeds.has(item.key))
+  }), [coreConversations, tasks, unread])
+  const activeNeeds = useMemo(
+    () => needsItems.filter((item) => !ignoredNeeds.has(item.key)),
+    [needsItems, ignoredNeeds]
+  )
   // 旧版本的 history 用 review 表示待验收；筛选“已完成”时一并兼容。
   const matchesNeedsFilter = (category: string) =>
     needFilter === 'all' || category === needFilter || (needFilter === 'done' && category === 'review')
-  const visibleNeeds = activeNeeds.filter((item) => matchesNeedsFilter(item.category))
-  const needsCategoryCounts: Record<NeedsCategory, number> = { wait: 0, failed: 0, done: 0 }
-  for (const item of activeNeeds) needsCategoryCounts[item.category] += 1
+  const visibleNeeds = useMemo(
+    () => activeNeeds.filter((item) => matchesNeedsFilter(item.category)),
+    [activeNeeds, needFilter]
+  )
+  const needsCategoryCounts = useMemo(() => {
+    const counts: Record<NeedsCategory, number> = { wait: 0, failed: 0, done: 0 }
+    for (const item of activeNeeds) counts[item.category] += 1
+    return counts
+  }, [activeNeeds])
   // 历史区只展示已处理的提醒，并跟随当前筛选。
-  const handledNeedsHistory = needsHistory.filter((entry) => entry.handledAt !== null)
-  const visibleNeedsHistory = handledNeedsHistory.filter((entry) => matchesNeedsFilter(entry.category))
+  const handledNeedsHistory = useMemo(
+    () => needsHistory.filter((entry) => entry.handledAt !== null),
+    [needsHistory]
+  )
+  const visibleNeedsHistory = useMemo(
+    () => handledNeedsHistory.filter((entry) => matchesNeedsFilter(entry.category)),
+    [handledNeedsHistory, needFilter]
+  )
   // 条目第一次进入收件箱的时间，用来显示“等了多久”；历史尚未记录时退回更新时间。
-  const needsSeenAt = new Map(needsHistory.map((entry) => [entry.key, entry.seenAt]))
+  const needsSeenAt = useMemo(() => new Map(needsHistory.map((entry) => [entry.key, entry.seenAt])), [needsHistory])
   const needsNow = Date.now()
 
   // 收件箱变化时同步历史：新提醒记下进入时间，消失的提醒记为已处理。
   // 用签名做依赖，避免每次渲染都因新数组重跑。
-  const needsSignature = needsItems
-    .map((item) => `${item.key}\u0000${item.category}\u0000${item.title}\u0000${item.meta}\u0000${item.conversationId ?? ''}`)
-    .join('\u0001')
+  const needsSignature = useMemo(
+    () => needsItems
+      .map((item) => `${item.key}\u0000${item.category}\u0000${item.title}\u0000${item.meta}\u0000${item.conversationId ?? ''}`)
+      .join('\u0001'),
+    [needsItems]
+  )
   useEffect(() => {
     if (!real || coreStatus !== 'connected') {
       // 断开时清掉基线，重连后的第一次同步会重新对齐，而不是把旧条目误判为已处理。
@@ -1599,7 +1681,7 @@ export function Sidebar() {
 
       <div className="side-actions">
         <button type="button" className="new-chat" title="新聊天" onClick={() => void startChat()}>
-          <Icon name="plus" size={14} />
+          <Icon name="plus" size={16} />
           新聊天 <kbd>Ctrl N</kbd>
         </button>
         <SidebarSearchBox query={query} onQuery={setQuery} inputRef={searchInput} />
@@ -1632,33 +1714,6 @@ export function Sidebar() {
       </div>
 
       <div className="side-scroll">
-        <div className="side-view-switch" role="group" aria-label="侧栏视图">
-          <button type="button" aria-pressed={mode === 'projects'} onClick={() => changeMode('projects')}>
-            项目
-          </button>
-          <button type="button" aria-pressed={mode === 'tasks'} onClick={() => changeMode('tasks')}>
-            任务
-          </button>
-          <button type="button" aria-pressed={mode === 'needs'} onClick={() => changeMode('needs')}>
-            需要我
-            {needsCount > 0 ? <span className="side-count">{needsCount}</span> : null}
-          </button>
-        </div>
-        {lifecycleSupported && (mode === 'projects' || mode === 'recent') ? (
-          <div className="lifecycle-switch" role="group" aria-label="会话生命周期">
-            {LIFECYCLE_VIEWS.map((view) => (
-              <button
-                key={view.id}
-                type="button"
-                aria-pressed={effectiveLifecycle === view.id}
-                onClick={() => changeLifecycle(view.id)}
-              >
-                {view.label}
-                {lifecycleCounts[view.id] > 0 ? <span className="side-count">{lifecycleCounts[view.id]}</span> : null}
-              </button>
-            ))}
-          </div>
-        ) : null}
         <div className="projects-head">
           <span className="section-label">
             {mode === 'needs'
@@ -1675,35 +1730,136 @@ export function Sidebar() {
               ? <span className="lifecycle-total">{lifecycleCounts[effectiveLifecycle]}</span>
               : null}
           </span>
-          {mode === 'tasks' ? (
-            <button type="button" className="needs-filter" onClick={() => setBoardOpen(true)}>
-              看板
-            </button>
-          ) : null}
-          {(mode === 'projects' || mode === 'recent') && effectiveLifecycle === 'working' ? (
-            <div className="project-tools">
+          <div className="project-tools">
+            {mode === 'tasks' ? (
+              <button type="button" className="needs-filter" onClick={() => setBoardOpen(true)}>
+                看板
+              </button>
+            ) : null}
+            {(mode === 'projects' || mode === 'recent') && effectiveLifecycle === 'working' ? (
+              <>
+                {mode !== 'recent' ? (
+                  <button
+                    type="button"
+                    className={`icon-btn tiny collapse-all${allCollapsed ? ' all-collapsed' : ''}`}
+                    title={allCollapsed ? '展开全部项目' : '折叠全部项目'}
+                    aria-label={allCollapsed ? '展开全部项目' : '折叠全部项目'}
+                    onClick={toggleAllProjects}
+                    disabled={projectIds.length === 0}
+                  >
+                    <Icon name="fold" size={17} />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="icon-btn tiny add-project"
+                  title="添加项目"
+                  aria-label="添加项目"
+                  onClick={() => void addProject()}
+                  disabled={picking}
+                >
+                  <Icon name="folderPlus" size={18} />
+                </button>
+              </>
+            ) : null}
+            <div className="view-menu-wrap" data-view-menu>
               <button
                 type="button"
-                className={`icon-btn tiny collapse-all${allCollapsed ? ' all-collapsed' : ''}`}
-                title={allCollapsed ? '展开全部项目' : '折叠全部项目'}
-                aria-label={allCollapsed ? '展开全部项目' : '折叠全部项目'}
-                onClick={toggleAllProjects}
-                disabled={mode === 'recent' || projectIds.length === 0}
+                className="icon-btn tiny view-options"
+                title="视图选项"
+                aria-label="视图选项"
+                aria-haspopup="menu"
+                aria-expanded={viewMenuOpen}
+                onClick={() => {
+                  setProjectMenu(null)
+                  setMenuId(null)
+                  setSnoozeMenuId(null)
+                  setViewMenuOpen((open) => !open)
+                }}
               >
-                <Icon name="chevron" size={13} />
+                <Icon name="sliders" size={17} />
               </button>
-              <button
-                type="button"
-                className="icon-btn tiny"
-                title="添加项目"
-                aria-label="添加项目"
-                onClick={() => void addProject()}
-                disabled={picking}
-              >
-                <Icon name="plus" size={13} />
-              </button>
+              {viewMenuOpen ? (
+                <div className="chat-menu view-menu" role="menu" aria-label="视图选项">
+                  <div className="view-menu-label">视图</div>
+                  {SIDEBAR_VIEWS.map((view) => {
+                    const selected = mode === view.id
+                    return (
+                      <button
+                        key={view.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        className={`view-menu-item${selected ? ' selected' : ''}`}
+                        onClick={() => {
+                          changeMode(view.id)
+                          setViewMenuOpen(false)
+                        }}
+                      >
+                        <Icon name={view.icon} size={15} />
+                        <span className="view-menu-text">{view.label}</span>
+                        {view.id === 'needs' && needsCount > 0 ? <span className="view-menu-count">{needsCount}</span> : null}
+                        {selected ? <Icon name="check" size={14} className="view-menu-check" /> : <span className="view-menu-check" aria-hidden="true" />}
+                      </button>
+                    )
+                  })}
+                  {lifecycleSupported && (mode === 'projects' || mode === 'recent') ? (
+                    <>
+                      <div className="view-menu-divider" role="separator" />
+                      <div className="view-menu-label">状态</div>
+                      {LIFECYCLE_VIEWS.map((view) => {
+                        const selected = effectiveLifecycle === view.id
+                        return (
+                          <button
+                            key={view.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            className={`view-menu-item${selected ? ' selected' : ''}`}
+                            onClick={() => {
+                              changeLifecycle(view.id)
+                              setViewMenuOpen(false)
+                            }}
+                          >
+                            <span className="view-menu-dot" data-lifecycle={view.id} aria-hidden="true" />
+                            <span className="view-menu-text">{view.label}</span>
+                            {lifecycleCounts[view.id] > 0 ? <span className="view-menu-count">{lifecycleCounts[view.id]}</span> : null}
+                            {selected ? <Icon name="check" size={14} className="view-menu-check" /> : <span className="view-menu-check" aria-hidden="true" />}
+                          </button>
+                        )
+                      })}
+                    </>
+                  ) : null}
+                  {mode === 'projects' && effectiveLifecycle === 'working' ? (
+                    <>
+                      <div className="view-menu-divider" role="separator" />
+                      <div className="view-menu-label">项目排序</div>
+                      {([{ id: 'activity', label: '最近活动', icon: 'clock' }, { id: 'name', label: '名称', icon: 'list' }] as const).map((option) => {
+                        const selected = projectSort === option.id
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            className={`view-menu-item${selected ? ' selected' : ''}`}
+                            onClick={() => {
+                              changeProjectSort(option.id)
+                              setViewMenuOpen(false)
+                            }}
+                          >
+                            <Icon name={option.icon} size={15} />
+                            <span className="view-menu-text">{option.label}</span>
+                            {selected ? <Icon name="check" size={14} className="view-menu-check" /> : <span className="view-menu-check" aria-hidden="true" />}
+                          </button>
+                        )
+                      })}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
         </div>
 
         {/* 扫描失败只提示一次，不随每个项目重复；成员行保留上一次成功的结果。 */}
@@ -2014,7 +2170,7 @@ export function Sidebar() {
                 aria-label={`在${projectName(project)}新建聊天`}
                 onClick={() => void startChat(project.id)}
               >
-                <Icon name="plus" size={12} />
+                <Icon name="plus" size={15} />
               </button>
               {real ? (
                 <div className="project-menu-wrap" data-project-menu>
@@ -2027,7 +2183,7 @@ export function Sidebar() {
                     aria-expanded={projectMenu === project.id}
                     onClick={() => setProjectMenu(projectMenu === project.id ? null : project.id)}
                   >
-                    <Icon name="dots" size={13} />
+                    <Icon name="dots" size={15} />
                   </button>
                   {projectMenu === project.id ? (
                     <div className="chat-menu project-menu" role="menu">

@@ -33,7 +33,7 @@ import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, timeContextNote, UNATTENDED_NOTE } from './agent-prompt'
+import { agentCallsNote, ISOLATED_SIMULATION_RULE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -270,10 +270,11 @@ export class ConversationService {
   setWorktreeSetup(setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp'>): void { this.worktreeSetup = setup }
 
   // start: the project's head once a branch was checked out in it, where the conversation's work now begins.
-  recordGitChange(id: string, project: string, branch: string, start?: string): void {
+  // branch: 分支真正切换后的名称；拉取、合并、变基等只移动 HEAD 的操作传 null，不生成切换分支提示。
+  recordGitChange(id: string, project: string, branch: string | null, start?: string): void {
     const conversation = this.get(id)
     if (start && !conversation.taskId) this.store.setProjectStart(id, project, start)
-    this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
+    if (branch !== null) this.store.setSwitchedBranches(id, { ...this.store.switchedBranches(id), [project]: branch })
     this.changed(this.get(id))
   }
   private automaticInvestigation: AutomaticInvestigationHooks | null = null
@@ -2514,7 +2515,7 @@ export class ConversationService {
       notes.push(teamCallsNote(tool))
     }
     if (memory) notes.push(memory)
-    notes.push(timeContextNote(new Date(), this.store.lastMessageAt(conversation.id)))
+    notes.push(ISOLATED_SIMULATION_RULE)
     return notes.filter(Boolean).join('\n\n')
   }
 
@@ -4115,6 +4116,8 @@ export class ConversationService {
       this.turnWorkspaceLoading.delete(id)
       this.chats.forgetConversation(id)
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
+      // Spilled tool outputs live beside the conversation folder (see mcp-outcome-retention).
+      await rm(`${directory}.spill`, { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.
       await this.launchReleases.get(id)

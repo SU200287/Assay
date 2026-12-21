@@ -83,6 +83,21 @@ describe('ChatHost', () => {
     expect(resolution({ ...STAGE, ended: true })).toMatchObject({ resolution: 'cancelled' })
   })
 
+  it('replays an input frame logged twice once, keeping the reply before the next prompt', () => {
+    // 两个 core 同时接入同一会话时，同一输出帧会按相同流偏移写入两遍。
+    ChatLog.of(root, STAGE.conversationId, STAGE.stageId).append([
+      { dir: 'out', at: 1, ref: 'turn-1', frame: { type: 'user', message: { role: 'user', content: '第一条' }, uuid: 'u-1' } },
+      { dir: 'in', at: 2, frame: { type: 'assistant', uuid: 'a-1', message: { id: 'm-1', content: [{ type: 'text', text: '上一条的回答' }] } }, end: 10 },
+      { dir: 'in', at: 3, frame: { type: 'assistant', uuid: 'a-1', message: { id: 'm-1', content: [{ type: 'text', text: '上一条的回答' }] } }, end: 10 },
+      { dir: 'in', at: 4, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 1000 }, end: 20 },
+      { dir: 'in', at: 5, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 1000 }, end: 20 },
+      { dir: 'out', at: 6, ref: 'turn-2', frame: { type: 'user', message: { role: 'user', content: '第二条' }, uuid: 'u-2' } }
+    ])
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    expect(kinds(host.items(STAGE))).toEqual(['user', 'assistant', 'turn', 'user'])
+    expect(host.items(STAGE).find((item) => item.kind === 'assistant')).toMatchObject({ id: 'c:m-1:0', text: '上一条的回答' })
+  })
+
   it('initializes the agent, then carries a message and its reply', async () => {
     const recorded = recordingSink()
     const { host, sessionId } = await started(recorded.sink)

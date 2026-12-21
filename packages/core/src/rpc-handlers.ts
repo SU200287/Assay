@@ -104,8 +104,7 @@ import { GitLabClient } from './gitlab-client'
 import { LinkPreviewService } from './link-preview'
 import { WebAccess } from './web-access'
 import { ConversationExporter } from './conversation-export'
-import { importDeepSeekExport } from './deepseek-import'
-import { readyAgents } from './agent-profile-service'
+import { cleanupStorage, storageUsage, type StoragePaths } from './storage-maintenance'
 import { join } from 'node:path'
 import { eligibilityFor, hostsRead, linkFor, linksFor } from './pull-request-readers'
 import { AgentPullRequests } from './agent-pull-requests'
@@ -376,6 +375,15 @@ export function createRpcHandlers(
       directory: join(antumiPaths().home, 'exports')
     })
     return conversationExporter
+  }
+  const storagePaths = (): StoragePaths => {
+    const paths = antumiPaths()
+    return {
+      sessions: paths.sessions,
+      attachments: paths.attachments,
+      exports: join(paths.home, 'exports'),
+      backups: join(paths.home, 'backups')
+    }
   }
   const requirePullRequests = (): PullRequestService => {
     if (!pullRequests) throw new Rejection('pull-requests-unavailable')
@@ -1214,15 +1222,8 @@ export function createRpcHandlers(
     },
     'conversations.exportMarkdown': ({ id }) => exporter().markdown(id),
     'conversations.exportZip': ({ id }) => exporter().zip(id),
-    'deepseekImport.import': async ({ path: file, agent, workspacePath, maxSessions }) => {
-      const ready = readyAgents(environment.current(), modelProviders?.list() ?? [], chatSettings.current().disabledAgents)
-      const chosenAgent = agent ?? ready[0]?.agent ?? 'claude'
-      return importDeepSeekExport(file, {
-        agent: chosenAgent,
-        projectPaths: workspacePath ? [workspacePath] : [],
-        ...(maxSessions !== undefined ? { maxSessions } : {})
-      }, { conversations, attachments: attachments.store })
-    },
+    'system.storageStatus': () => storageUsage(storagePaths()),
+    'system.cleanupStorage': ({ targets }) => cleanupStorage(storagePaths(), targets),
     'system.awakeStatus': () => awake.status(),
     'system.setAwakeMode': ({ mode, keepScreenOn }) => awake.setMode(mode, keepScreenOn),
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },

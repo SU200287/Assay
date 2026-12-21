@@ -63,12 +63,79 @@ describe('antumi MCP server', () => {
     expect(instructions).toContain('弹窗')
     expect(instructions).toContain('回滚')
     expect(instructions).toContain('待你审核执行')
+    // The isolated simulation rule lives in the launch instructions once; MCP instructions do not repeat it.
+    expect(instructions).not.toContain('隔离模拟测试')
+    expect(instructions).not.toContain('tool_search')
     expect(await handle(notification('notifications/initialized'))).toBeNull()
   })
 
   it('lists the preview tool alone without a conversation', async () => {
     const response = await handle(frame('tools/list'))
     expect(response?.result).toEqual({ tools: [expect.objectContaining({ name: 'show_preview', annotations: expect.objectContaining({ readOnlyHint: true }) })] })
+  })
+
+  it('keeps large or occasional tool groups behind tool_search and tool_call in auto exposure', async () => {
+    const called: string[] = []
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      exposure: 'auto',
+      time: () => '当前时间：2026-12-21 15:40（周一，Asia/Shanghai，UTC+08:00）。',
+      browser: { call: async (kind) => { called.push(`browser:${kind}`); return { text: `did ${kind}` } } },
+      computer: { call: async (kind) => { called.push(`computer:${kind}`); return { text: `did ${kind}` } } },
+      desktop: { call: async (kind) => { called.push(`desktop:${kind}`); return { text: `did ${kind}` } } },
+      terminal: { call: async (kind) => { called.push(`terminal:${kind}`); return { text: `did ${kind}` } } },
+      environment: { call: async (kind) => { called.push(`env:${kind}`); return { text: `did ${kind}` } } },
+      history: { call: async (kind) => { called.push(`history:${kind}`); return { text: `did ${kind}` } } },
+      web: { call: async (kind) => { called.push(`web:${kind}`); return { text: `did ${kind}` } } },
+      goal: { call: async (kind) => { called.push(`goal:${kind}`); return { text: `did ${kind}` } } }
+    })
+    const handshake = await server(frame('initialize'))
+    const instructions = (handshake?.result as { instructions?: string } | undefined)?.instructions ?? ''
+    expect(instructions).toContain('tool_search')
+    expect(instructions).toContain('get_current_time')
+    const listed = (await server(frame('tools/list')))?.result as { tools: { name: string }[] }
+    const names = listed.tools.map((tool) => tool.name)
+    expect(names).toContain('show_preview')
+    expect(names).toContain('get_current_time')
+    expect(names).toContain('browser_snapshot')
+    expect(names).toContain('terminal_run')
+    expect(names).toContain('tool_search')
+    expect(names).toContain('tool_call')
+    expect(names).not.toContain('computer_snapshot')
+    expect(names).not.toContain('desktop_click')
+    expect(names).not.toContain('history_list')
+    expect(names).not.toContain('browser_evaluate')
+
+    const search = await server(frame('tools/call', { name: 'tool_search', arguments: { group: 'computer', query: 'snapshot' } }))
+    expect(resultText(search)).toContain('computer_snapshot')
+    expect(resultText(search)).toContain('参数：')
+    const used = await server(frame('tools/call', { name: 'tool_call', arguments: { name: 'computer_list_apps', arguments: {} } }))
+    expect(resultText(used)).toBe('did list_apps')
+    expect(called).toEqual(['computer:list_apps'])
+    // A client that already knows a hidden tool's name can call it directly too.
+    expect(resultText(await server(frame('tools/call', { name: 'history_list', arguments: {} })))).toBe('did list')
+    const missing = await server(frame('tools/call', { name: 'tool_call', arguments: { name: 'no_such_tool' } }))
+    expect(missing?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('tool_search') }] })
+    expect(resultText(await server(frame('tools/call', { name: 'get_current_time', arguments: {} })))).toContain('2026-12-21 15:40')
+  })
+
+  it('auto exposure in a read-only conversation reaches only read-only hidden tools', async () => {
+    const called: string[] = []
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      exposure: 'auto',
+      planOnly: true,
+      computer: { call: async (kind) => { called.push(`computer:${kind}`); return { text: `did ${kind}` } } }
+    })
+    const listed = (await server(frame('tools/list')))?.result as { tools: { name: string; annotations?: { readOnlyHint?: boolean } }[] }
+    expect(listed.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['show_preview', 'tool_search', 'tool_call']))
+    const search = await server(frame('tools/call', { name: 'tool_search', arguments: { group: 'computer' } }))
+    expect(resultText(search)).not.toContain('computer_click')
+    const refused = await server(frame('tools/call', { name: 'tool_call', arguments: { name: 'computer_click', arguments: {} } }))
+    expect(refused?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('tool_search') }] })
+    expect(called).toEqual([])
+    // The direct path enforces the same table: the write tool is not callable at all.
+    expect((await server(frame('tools/call', { name: 'computer_click', arguments: {} })))?.error?.code).toBe(-32602)
   })
 
   it('turns a browser tool that never answers into an error instead of a running turn', async () => {

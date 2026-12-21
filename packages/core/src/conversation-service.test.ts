@@ -1664,7 +1664,7 @@ describe('ConversationService', () => {
     await service.create('claude', [vault])
     const vaultArgs = daemon.spawns.at(-1)?.args ?? []
     const vaultPrompt = vaultArgs[vaultArgs.indexOf('--append-system-prompt') + 1] ?? ''
-    expect(vaultPrompt).toContain('当前时间：')
+    expect(vaultPrompt).toContain('隔离模拟测试')
     expect(vaultPrompt).not.toContain(vault)
     // One whose folder is gone is left out rather than failing the start.
     service.setKnowledgeBase({ path: path.join(root, 'gone'), write: true })
@@ -2301,7 +2301,9 @@ describe('ConversationService', () => {
     expect(created).toMatchObject({ chat: { turn: 'idle' } })
     const args = daemon.spawns[0]?.args ?? []
     expect(args).toEqual(expect.arrayContaining(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--session-id']))
-    expect(args).not.toContain('--settings')
+    // Background compaction is off by default and carried through Claude's flag settings.
+    const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+    expect(settings).toMatchObject({ precomputeCompactionEnabled: false })
 
     await service.send(created.id, 'Refactor the parser')
     await settle()
@@ -2558,8 +2560,8 @@ describe('ConversationService', () => {
     expect(daemon.spawns[0]).toMatchObject({ command: 'codex' })
     const args = daemon.spawns[0]?.args ?? []
     expect(args.slice(0, 1)).toEqual(['app-server'])
-    // The start note (time context among it) reaches Codex as instructions on the command line.
-    expect(args).toContainEqual(expect.stringContaining('当前时间：'))
+    // The start instructions (the offline simulation rule among them) reach Codex on the command line.
+    expect(args).toContainEqual(expect.stringContaining('隔离模拟测试'))
     expect(daemon.written('pipe-1').find((frame) => JSON.stringify(frame).includes('thread/start')))
       .toMatchObject({ params: { approvalPolicy: 'on-request', sandbox: 'workspace-write' } })
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
@@ -2683,6 +2685,16 @@ describe('ConversationService', () => {
     expect(userFrames().at(-1)).toMatchObject({
       message: { content: `（我切换了分支：${path.basename(root)} 现在在分支 topic。文件已经变了，需要时请重新读。）\n\n继续` }
     })
+  })
+
+  it('adds no branch switch note when a Git operation only moved HEAD', async () => {
+    const created = await service.create('claude', [])
+    // pull / merge / rebase 只移动 HEAD，分支没有切换。
+    service.recordGitChange(created.id, root, null)
+    await service.send(created.id, '拉取后继续')
+    await settle()
+    const userFrames = daemon.written(created.sessionId!).filter((frame) => typeof frame === 'object' && frame !== null && Reflect.get(frame, 'type') === 'user')
+    expect(userFrames.at(-1)).toMatchObject({ message: { content: '拉取后继续' } })
   })
 
   it('marks what its agent starts as the conversation\'s, to find a server the agent outlives', async () => {
@@ -4390,7 +4402,10 @@ describe('ConversationService', () => {
   it('starts whoever runs as an agent without the CLI\'s own memory, and leaves it to the user\'s own conversations', async () => {
     const memoryOff = (index: number) => {
       const { args } = daemon.spawns[index]!
-      return args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+      const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+      return settings && 'autoMemoryEnabled' in settings
+        ? { autoMemoryEnabled: settings.autoMemoryEnabled, env: settings.env }
+        : null
     }
     const off = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
     const profile = AgentProfile.parse({ id: randomUUID(), name: 'Reviewer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })

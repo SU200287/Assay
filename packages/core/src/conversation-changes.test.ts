@@ -36,9 +36,25 @@ describe('conversation changes', () => {
     expect(changes).toMatchObject({ branch: 'main', head: git('rev-parse', '--short=7', 'HEAD') })
     expect(changes.commits?.map((commit) => commit.subject)).toEqual(['agent commit'])
     expect(changes.files).toEqual([
-      { path: 'a.txt', oldPath: null, kind: 'modified', additions: 1, deletions: 0 },
-      { path: 'notes.md', oldPath: null, kind: 'untracked', additions: null, deletions: null }
+      { path: 'a.txt', oldPath: null, kind: 'modified', additions: 1, deletions: 0, staged: false, unstaged: true },
+      { path: 'notes.md', oldPath: null, kind: 'untracked', additions: null, deletions: null, staged: false, unstaged: true }
     ])
+  })
+
+  it('marks staged files, including one that also has unstaged edits after staging', async () => {
+    writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n')
+    git('add', 'a.txt')
+    writeFileSync(path.join(repo, 'b.txt'), 'first\n')
+    git('add', 'b.txt')
+    writeFileSync(path.join(repo, 'b.txt'), 'changed again\n')
+    writeFileSync(path.join(repo, 'notes.md'), 'draft\n')
+
+    const changes = await folderChanges(repo, null)
+    expect(Object.fromEntries(changes.files.map((file) => [file.path, { staged: file.staged, unstaged: file.unstaged }]))).toEqual({
+      'a.txt': { staged: true, unstaged: false },
+      'b.txt': { staged: true, unstaged: true },
+      'notes.md': { staged: false, unstaged: true }
+    })
   })
 
   it('has no commit list for a conversation that began before starts were recorded', async () => {
@@ -66,8 +82,8 @@ describe('conversation changes', () => {
     writeFileSync(path.join(fresh, 'staged.txt'), 'a\nb\n')
     execFileSync('git', ['-C', fresh, 'add', 'staged.txt'])
     expect((await folderChanges(fresh, null)).files).toEqual([
-      { path: 'first.txt', oldPath: null, kind: 'untracked', additions: null, deletions: null },
-      { path: 'staged.txt', oldPath: null, kind: 'added', additions: 2, deletions: 0 }
+      { path: 'first.txt', oldPath: null, kind: 'untracked', additions: null, deletions: null, staged: false, unstaged: true },
+      { path: 'staged.txt', oldPath: null, kind: 'added', additions: 2, deletions: 0, staged: true, unstaged: false }
     ])
     expect((await folderDiff(fresh, 'first.txt')).diff).toContain('+first')
     expect((await folderDiff(fresh, 'staged.txt')).diff).toContain('+a')

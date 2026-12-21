@@ -3,19 +3,15 @@ import '@fontsource-variable/noto-sans-sc'
 import '@xterm/xterm/css/xterm.css'
 import './ui/tokens.css'
 import './ui/shell.css'
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
 import { AppErrorBoundary } from './app/AppErrorBoundary'
 import { SettingsHost } from './app/SettingsHost'
 import { UiCommandBridge } from './app/UiCommandBridge'
 import { ConnectionNotice } from './app/ConnectionNotice'
-import { CommandPalette } from './app/CommandPalette'
-import { AgentNotifications } from './app/AgentNotifications'
 import { startNotificationClicks } from './app/system-notifications'
-import { TaskBoard } from './app/TaskBoard'
 import { ToastHost } from './app/ToastHost'
-import { UpdateCard } from './app/UpdateCard'
 import { ConfirmHost } from './ui/ConfirmDialog'
 import { PromptHost } from './ui/PromptDialog'
 import { ProjectDialogHost } from './app/ProjectDialog'
@@ -24,6 +20,18 @@ import { useBrowserOcclusionObserver } from './dock/browser-occlusion'
 import './ui/shell-chrome.css'
 // Loaded after the component styles so its keyboard and contrast rules win.
 import './ui/accessibility.css'
+
+// 非首屏界面按需加载：命令面板、任务看板、更新卡片和通知监听在大多数启动里并不出现，
+// 把它们的组件树和样式拆到独立 chunk，主 chunk 少解析一大块代码。空闲时再预热这些 chunk，
+// 第一次打开时基本无需等待加载。
+const loadCommandPalette = () => import('./app/CommandPalette')
+const loadTaskBoard = () => import('./app/TaskBoard')
+const loadUpdateCard = () => import('./app/UpdateCard')
+const loadAgentNotifications = () => import('./app/AgentNotifications')
+const CommandPalette = lazy(() => loadCommandPalette().then((module) => ({ default: module.CommandPalette })))
+const TaskBoard = lazy(() => loadTaskBoard().then((module) => ({ default: module.TaskBoard })))
+const UpdateCard = lazy(() => loadUpdateCard().then((module) => ({ default: module.UpdateCard })))
+const AgentNotifications = lazy(() => loadAgentNotifications().then((module) => ({ default: module.AgentNotifications })))
 
 function AssayRoot() {
   // 原生浏览器页面盖在 renderer 之上；任何对话框出现时都要先把页面收下去。
@@ -52,6 +60,19 @@ function AssayRoot() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  useEffect(() => {
+    // 首屏稳定后预热懒加载块，第一次打开这些界面时更接近即时显示。
+    const timer = window.setTimeout(() => {
+      void Promise.allSettled([
+        loadCommandPalette(),
+        loadTaskBoard(),
+        loadUpdateCard(),
+        loadAgentNotifications()
+      ])
+    }, 1500)
+    return () => window.clearTimeout(timer)
   }, [])
 
   useEffect(() => {
@@ -106,12 +127,20 @@ function AssayRoot() {
       </AppErrorBoundary>
       <SettingsHost />
       <UiCommandBridge />
-      <CommandPalette />
-      <TaskBoard />
-      <AgentNotifications />
+      <Suspense fallback={null}>
+        <CommandPalette />
+      </Suspense>
+      <Suspense fallback={null}>
+        <TaskBoard />
+      </Suspense>
+      <Suspense fallback={null}>
+        <AgentNotifications />
+      </Suspense>
       <ConnectionNotice />
       <ToastHost />
-      <UpdateCard />
+      <Suspense fallback={null}>
+        <UpdateCard />
+      </Suspense>
       <ConfirmHost />
       <PromptHost />
       <ProjectDialogHost />

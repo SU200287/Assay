@@ -830,6 +830,21 @@
   white-space: nowrap;
 }
 
+.dock-polished .changed-file-staged {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+.dock-polished .changed-tree-summary .staged,
+.dock-polished .git-change-summary .staged {
+  color: var(--accent);
+}
+
 .dock-polished .changed-file-counts {
   display: inline-flex;
   flex: none;
@@ -858,6 +873,14 @@
 .dock-polished .changed-file:hover .changed-file-action,
 .dock-polished .changed-file:focus-within .changed-file-action {
   display: inline-flex;
+}
+
+.dock-polished .changed-file-action.danger {
+  color: var(--danger);
+}
+
+.dock-polished .changed-file-action.danger:hover {
+  background: var(--danger-bg);
 }
 
 /* 工具分组头就是折叠按钮：点一下收起几十条命令，计数仍在。 */

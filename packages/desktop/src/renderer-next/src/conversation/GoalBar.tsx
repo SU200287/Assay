@@ -9,22 +9,17 @@ const PHASE_TEXT: Record<Goal['phase'], string> = {
   complete: '已完成'
 }
 
-// A conversation's long-running goal, shown right above the composer. The bar is driven by the
-// `goal.changed` notification (any create/edit/pause/resume/complete/block or driver round), and
-// every button here is a direct human action: it may do anything the agent tools may not
-// (resume a paused goal, clear a goal).
+// A conversation's long-running goal, shown above the composer once one exists. Goals are opened
+// and managed from the /goal command (or by the agent when the user asks for a long-running
+// objective); this bar only reports the state and offers the same user-level controls. Without a
+// goal it renders nothing at all.
 export function GoalBar({ conversationId, rpc }: { conversationId: string; rpc: RpcConnection | null }) {
   const [state, setState] = useState<GoalState | null>(null)
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [draftRounds, setDraftRounds] = useState('256')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setState(null)
-    setCreating(false)
-    setDraft('')
     setError(null)
     if (!rpc || !conversationId) return
     let cancelled = false
@@ -42,7 +37,7 @@ export function GoalBar({ conversationId, rpc }: { conversationId: string; rpc: 
     }
   }, [rpc, conversationId])
 
-  const update = useCallback(async (action: GoalUpdateAction, extra?: { objective?: string; maxGoalRounds?: number }) => {
+  const update = useCallback(async (action: GoalUpdateAction) => {
     if (!rpc || !state?.goal || busy) return
     setBusy(true)
     setError(null)
@@ -51,8 +46,7 @@ export function GoalBar({ conversationId, rpc }: { conversationId: string; rpc: 
         conversationId,
         goalId: state.goal.id,
         revision: state.goal.revision,
-        action,
-        ...(extra ?? {})
+        action
       })
       setState(next)
     } catch (caught) {
@@ -62,94 +56,8 @@ export function GoalBar({ conversationId, rpc }: { conversationId: string; rpc: 
     }
   }, [rpc, conversationId, state, busy])
 
-  const create = useCallback(async () => {
-    if (!rpc || busy) return
-    const objective = draft.trim()
-    if (!objective) {
-      setError('先写清要完成的目标。')
-      return
-    }
-    const rounds = Number.parseInt(draftRounds, 10)
-    if (!Number.isFinite(rounds) || rounds < 1 || rounds > 1000) {
-      setError('最大续行轮数需要是 1–1000 的整数。')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      const next = await rpc.call('goal.create', { conversationId, objective, maxGoalRounds: rounds })
-      setState(next)
-      setCreating(false)
-      setDraft('')
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
-    } finally {
-      setBusy(false)
-    }
-  }, [rpc, conversationId, draft, draftRounds, busy])
-
-  const startNew = useCallback(async () => {
-    if (!rpc || !state?.goal || busy) return
-    try {
-      await update('clear')
-      setCreating(true)
-    } catch {
-      // update() already set the error for display.
-    }
-  }, [rpc, state, busy, update])
-
-  if (!rpc || state === null) return null
+  if (!rpc || !state?.goal) return null
   const goal = state.goal
-
-  if (!goal) {
-    if (!creating) {
-      return (
-        <div className="goal-strip">
-          <button type="button" className="goal-new" onClick={() => { setCreating(true); setError(null) }}>
-            ＋ 长期目标
-          </button>
-          {error ? <span className="goal-error" role="alert">{error}</span> : null}
-        </div>
-      )
-    }
-    return (
-      <div className="goal-bar goal-form" role="form" aria-label="设置长期目标">
-        <div className="goal-head">
-          <span className="goal-phase">设置长期目标</span>
-          <span className="goal-meta">每轮结束后由 core 自动续行，直到完成、受阻、暂停或达到最大轮数</span>
-        </div>
-        <textarea
-          autoFocus
-          rows={2}
-          value={draft}
-          placeholder="例如：把这次依赖升级做完，直到所有测试通过、没有遗留告警"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') { setCreating(false); setError(null) }
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void create() }
-          }}
-        />
-        <div className="goal-form-row">
-          <label className="goal-rounds">
-            最大轮数
-            <input
-              type="number"
-              min={1}
-              max={1000}
-              value={draftRounds}
-              onChange={(event) => setDraftRounds(event.target.value)}
-            />
-          </label>
-          <div className="goal-actions">
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => { setCreating(false); setError(null) }}>取消</button>
-            <button type="button" className="btn primary" disabled={busy || draft.trim().length === 0} onClick={() => void create()}>开始推进</button>
-          </div>
-        </div>
-        {error ? <div className="goal-error" role="alert">{error}</div> : null}
-      </div>
-    )
-  }
-
   const active = goal.phase === 'active'
   const canResume = goal.phase === 'paused' || goal.phase === 'blocked' || (active && !state.armed)
   return (
@@ -174,9 +82,6 @@ export function GoalBar({ conversationId, rpc }: { conversationId: string; rpc: 
         ) : null}
         {goal.phase !== 'complete' ? (
           <button type="button" className="btn ghost" disabled={busy} onClick={() => void update('complete')}>标记完成</button>
-        ) : null}
-        {goal.phase === 'complete' ? (
-          <button type="button" className="btn ghost" disabled={busy} onClick={() => void startNew()}>新目标</button>
         ) : null}
         <button type="button" className="btn ghost" disabled={busy} onClick={() => void update('clear')}>清除</button>
       </div>

@@ -52,8 +52,10 @@ export type LoggedRecord = ChatRecord & { end?: number }
 // 一个 stage 的日志会被首屏、向上翻页、队列停顿和恢复反复读取。按文件大小与 mtime
 // 缓存解析结果，命中时不再重读整份 JSONL；append/replace 显式失效，避免同毫秒写入的陈旧读。
 type ParsedLog = { size: number; mtimeMs: number; records: LoggedRecord[]; end: number }
-const PARSED_LOG_CACHE_LIMIT = 24
-const PARSED_LOG_CACHE_BYTES = 64 * 1024 * 1024
+// Parsed records are several times larger than the JSONL bytes on disk, so the file-size budget
+// is deliberately smaller than the heap cost it stands for.
+const PARSED_LOG_CACHE_LIMIT = 16
+const PARSED_LOG_CACHE_BYTES = 32 * 1024 * 1024
 const parsedLogs = new Map<string, ParsedLog>()
 
 function rememberParsedLog(file: string, parsed: ParsedLog): void {
@@ -116,9 +118,17 @@ export class ChatLog {
     } catch {
       return { records: [], end: 0 }
     }
+    // 两个 core 进程（例如开发实例接着安装版）可能同时接入同一会话，把同一输出帧各写一遍。
+    // 同一帧的 `end`（会话输出流偏移）相同，回放时只保留第一份，避免驱动重复建条目、派生新 id。
+    const seenFrameEnds = new Set<number>()
     const records = text.split('\n').flatMap((line) => {
       const record = line.trim() ? parseChatRecord(line) : null
-      return record ? [record] : []
+      if (!record) return []
+      if (record.dir === 'in' && record.end !== undefined) {
+        if (seenFrameEnds.has(record.end)) return []
+        seenFrameEnds.add(record.end)
+      }
+      return [record]
     })
     const end = records.reduce((max, record) => (record.dir === 'in' && record.end !== undefined ? Math.max(max, record.end) : max), 0)
     const parsed = { size, mtimeMs, records, end }
