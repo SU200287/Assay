@@ -16,6 +16,21 @@
   opacity: 0.4;
 }
 
+.thread-context-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.thread-context-clear::before,
+.thread-context-clear::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
 .composer .composer-input {
   display: flex;
   flex-direction: column;

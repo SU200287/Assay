@@ -38,6 +38,20 @@ export function prependChatItems(current: readonly ChatItem[], older: readonly C
   return [...older.filter((item) => !held.has(chatItemKey(item))), ...current]
 }
 
+// 最新一次 /clear 之后的行：分界前的对话不再显示，state 仍保留给输入框读取配置。
+export function chatItemsAfterLatestContextClear(items: readonly ChatItem[]): ChatItem[] {
+  let floor = -1
+  for (let index = items.length - 1; index >= 0; index--) {
+    if (items[index]?.kind === 'contextClear') {
+      floor = index
+      break
+    }
+  }
+  if (floor < 0) return [...items]
+  const kept = items.filter((item, index) => item.kind === 'state' || index >= floor)
+  return kept.length === items.length ? [...items] : kept
+}
+
 // Without a stage (an older core), the id alone decides; streamed items carry provider-unique ids.
 export function appendChatText(items: readonly ChatItem[], stageId: string | undefined, itemId: string, text: string): ChatItem[] {
   return items.map((item) =>

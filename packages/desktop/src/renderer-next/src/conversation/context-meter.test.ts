@@ -59,6 +59,16 @@ describe('contextUseFor', () => {
     expect(contextUseFor(next, null)).toEqual({ used: 90, window: 1_000_000 })
   })
 
+  it('treats the host contextClear divider as the boundary', () => {
+    const items: ChatItem[] = [
+      state(1, { context: { used: 162_000, window: 1_000_000 } }),
+      { id: 'context-clear:1', kind: 'contextClear', stageId: 'stage-1', revision: 1, at: 2 }
+    ]
+    expect(contextUseFor(items, { used: 162_000, window: 1_000_000 })).toBeNull()
+    const next = [...items, state(3, { context: { used: 90, window: 1_000_000 } })]
+    expect(contextUseFor(next, null)).toEqual({ used: 90, window: 1_000_000 })
+  })
+
   it('lights up again with the first reading after the clear', () => {
     const items = [
       state(1, { context: { used: 162_000, window: 1_000_000 } }),

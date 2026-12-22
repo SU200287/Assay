@@ -21,7 +21,9 @@ const CLEAR_PROMPT = /^\/clear(?:\s|$)/i
 function latestClearAt(items: readonly ChatItem[]): number | null {
   let at: number | null = null
   for (const item of items) {
-    if (item.kind !== 'user' || !CLEAR_PROMPT.test(item.text.trim())) continue
+    // 新 core 的 /clear 是宿主机写入的 contextClear 分界条目；旧 core 则是用户消息里的 /clear。
+    const cleared = item.kind === 'contextClear' || (item.kind === 'user' && CLEAR_PROMPT.test(item.text.trim()))
+    if (!cleared) continue
     if (at === null || item.at > at) at = item.at
   }
   return at

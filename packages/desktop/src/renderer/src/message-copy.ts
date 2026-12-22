@@ -11,6 +11,7 @@ export function copyTextForItem(item: ChatItem): string {
     case 'question': return item.questions.map((question) => [question.question, ...question.options.map((option) => option.label)].join('\n')).join('\n\n')
     case 'usageLimit': return item.message ?? item.error ?? ''
     case 'turn': return item.error ?? item.state
+    case 'contextClear': return ''
     case 'state': return item.activity ?? ''
   }
 }

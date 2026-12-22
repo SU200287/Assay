@@ -5,8 +5,10 @@ import {
   activeAccount,
   agentDescriptor,
   isScheduleOpen,
+  LANGUAGE_NAMES,
   providerEndpoint,
   providerWireFor,
+  TRANSLATE_LANGUAGES,
   type AgentAccount,
   type AgentAccounts,
   type AgentCliStatus,
@@ -29,6 +31,7 @@ import {
   type SkillRepo
 } from '@antumi/protocol'
 import { useCore, type CoreStatus } from '../core/core'
+import { setTranslationPreference, useTranslationPreferences } from '../conversation/translation'
 import { Icon } from '../ui/Icon'
 import { BrandMark } from '../ui/BrandMark'
 import { FieldSelect } from '../ui/FieldSelect'
@@ -57,6 +60,7 @@ import {
   CARD_SHORTCUTS,
   CARD_SKILLS,
   CARD_THEME,
+  CARD_TRANSLATION,
   CARD_UPDATE,
   CARD_USAGE,
   CATEGORIES,
@@ -1908,6 +1912,8 @@ function AppearanceCategory({ query }: { query: string }) {
 
 function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
   const notify = useShell((state) => state.notify)
+  const translateTo = useTranslationPreferences((state) => state.translateTo)
+  const autoTranslate = useTranslationPreferences((state) => state.autoTranslate)
   const [statuses, setStatuses] = useState<AgentCliStatus[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -2885,6 +2891,47 @@ function AgentCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
               </p>
             </>
           ) : null}
+        </>
+      )
+    },
+    {
+      id: CARD_TRANSLATION.id,
+      content: (
+        <>
+          {!rpc.features.includes('translate') ? (
+            <p className="sr-note">当前 core 版本不支持回复翻译。</p>
+          ) : null}
+          <SettingRow
+            id="translate-to"
+            label="翻译目标语言"
+            description="回复和计划不是这种语言时显示翻译按钮，也可从原文切回译文。"
+            control={
+              <FieldSelect
+                value={translateTo}
+                options={TRANSLATE_LANGUAGES.map((value) => ({ value, label: LANGUAGE_NAMES[value] }))}
+                ariaLabel="翻译目标语言"
+                onChange={(value) => {
+                  const next = TRANSLATE_LANGUAGES.find((language) => language === value)
+                  if (next) setTranslationPreference('translateTo', next)
+                }}
+              />
+            }
+          />
+          <SettingRow
+            id="auto-translate"
+            label="自动翻译"
+            description="开启后，回复和计划出现在屏幕上时自动翻译；可随时切回原文。"
+            control={
+              <Switch
+                checked={autoTranslate}
+                label="自动翻译"
+                onChange={(next) => setTranslationPreference('autoTranslate', next)}
+              />
+            }
+          />
+          <p className="sr-note">
+            翻译由会话 Agent 的轻量模型完成，不进入会话上下文，但会计入用量。目标语言与自动翻译沿用旧版设置。
+          </p>
         </>
       )
     },

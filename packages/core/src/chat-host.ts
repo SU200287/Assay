@@ -9,6 +9,7 @@ import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-st
 import { clip } from './chat-items'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
 import { adapterOf } from './agents'
+import { contextClearItemId } from './chat-context-clear'
 import type { SessionHost } from './daemon-client'
 import { LineFramer } from './line-framer'
 import { Rejection } from './rejection'
@@ -785,6 +786,31 @@ export class ChatHost {
     this.record(live, { dir: 'queue', at: this.now(), text: null, ref: entry.ref, release: true })
     this.pump(live)
     this.flush(live)
+  }
+
+  // 在 stage 日志末尾写入 /clear 分界条目并推送给客户端。通常 stage 已随 Agent 停止而结束；
+  // 条目写进日志，重放和历史分页都能从同一个位置切开旧内容。
+  contextClear(stage: ChatStage, at: number): ChatItem {
+    const item: ChatItem = { id: contextClearItemId(), stageId: stage.stageId, revision: 1, at, kind: 'contextClear' }
+    const record: LoggedRecord = { dir: 'item', at, item }
+    const live = [...this.lives.values()].find((candidate) => candidate.stageId === stage.stageId)
+    if (live) {
+      this.record(live, record)
+      this.flush(live)
+      return item
+    }
+    const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId)
+    log.append([record])
+    const driver = createDriver(stage)
+    log.read().records.forEach((entry) => driver.apply(entry))
+    this.invalidateHistory(stage.stageId)
+    this.remember(stage.stageId, driver)
+    const changed = driver.items.drain().items.filter((entry) => entry.id === item.id)
+    if (changed.length) {
+      this.replay.remember(stage.conversationId, changed)
+      this.sink.items(stage.conversationId, changed)
+    }
+    return item
   }
 
   // Replaces a persisted notice in a live or ended stage. Retry actions must disappear only after

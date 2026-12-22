@@ -1,4 +1,4 @@
-import { agentDescriptor, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
+import { agentDescriptor, chatItemsAfterLatestContextClear, connectRpc, coreUrl, CoreEndpoint, PROTOCOL_VERSION, type AgentKind, type ChatItem, type ChatOption, type ChatPermissionMode, type Conversation, type RpcConnection, type Task, type BrowserHandoff, type BrowserTab } from '@antumi/protocol'
 import { create } from 'zustand'
 import { applyChatDeltas, type ChatDelta } from './chat-deltas'
 import { projectDisplayKey } from './project-display'
@@ -582,11 +582,15 @@ export const useCore = create<CoreState>((set, get) => ({
       rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage, sequence }) => {
         // 先落盘攒着的增量，再合并新条目，保持它们原本的到达顺序。
         flushPendingChatDeltas()
+        const cleared = items.some((item) => item.kind === 'contextClear')
         set((state) => {
           const current = state.itemsByConversation[conversationId] ?? []
           const kept = replaceStage ? current.filter((item) => item.stageId !== replaceStage) : current
+          // /clear 分界到达时丢掉旧条目，并把翻页游标视为已到开头，不再加载清空前的历史。
+          const merged = chatItemsAfterLatestContextClear(mergeItems(kept, items))
           return {
-            itemsByConversation: { ...state.itemsByConversation, [conversationId]: mergeItems(kept, items) },
+            itemsByConversation: { ...state.itemsByConversation, [conversationId]: merged },
+            ...(cleared ? { pages: { ...state.pages, [conversationId]: { before: null, cursor: null } } } : {}),
             ...(sequence !== undefined ? { chatSequences: { ...state.chatSequences, [conversationId]: sequence } } : {})
           }
         })
@@ -981,8 +985,10 @@ export const useCore = create<CoreState>((set, get) => ({
         retainedToken: state.pages[id] ?? cachedPage,
         reset: retrying || detached
       })
-      const merged = selected.items
-      const nextPage = selected.token
+      const merged = chatItemsAfterLatestContextClear(selected.items)
+      const nextPage = merged.length < selected.items.length && selected.items.some((item) => item.kind === 'contextClear')
+        ? { before: null, cursor: null }
+        : selected.token
       const unread = removeUnread(state.unread, id)
       if (unread !== state.unread) writeUnread(unread)
       try {
@@ -1043,8 +1049,9 @@ export const useCore = create<CoreState>((set, get) => ({
         // 没加载过的会话交给 select 建首屏；补齐只对已经在看的会话生效。
         const current = state.itemsByConversation[id]
         if (!current) return state
+        const merged = chatItemsAfterLatestContextClear(mergeItems(current, page.items))
         return {
-          itemsByConversation: { ...state.itemsByConversation, [id]: mergeItems(current, page.items) },
+          itemsByConversation: { ...state.itemsByConversation, [id]: merged },
           ...(page.sequence !== undefined
             ? { chatSequences: { ...state.chatSequences, [id]: page.sequence } }
             : {})

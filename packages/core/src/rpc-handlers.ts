@@ -229,7 +229,7 @@ export function createRpcHandlers(
     return wechat
   }
   const instanceId = randomUUID()
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (feature !== 'tfs' || Boolean(tfs)) && (feature !== 'diagnostics' || Boolean(diagnostics)) && (feature !== 'conversation-split' || Boolean(conversationSplit)) && (feature !== 'shift-digest' || Boolean(shift)) && (feature !== 'project-memory' || Boolean(projectMemories)) && (!['squad-work-graph', 'squad-auto-review'].includes(feature) || Boolean(squads))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, instance: instanceId, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'pull-request-check-rerun' || Boolean(pullRequests)) && (feature !== 'pull-request-review-guide' || Boolean(pullRequests)) && (feature !== 'task-check-run' || Boolean(projectConfigs)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback)) && (feature !== 'workflows' || Boolean(workflows)) && (!['tfs', 'tfs-history'].includes(feature) || Boolean(tfs)) && (feature !== 'diagnostics' || Boolean(diagnostics)) && (feature !== 'conversation-split' || Boolean(conversationSplit)) && (feature !== 'shift-digest' || Boolean(shift)) && (feature !== 'project-memory' || Boolean(projectMemories)) && (!['squad-work-graph', 'squad-auto-review'].includes(feature) || Boolean(squads))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -698,7 +698,7 @@ export function createRpcHandlers(
   )
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
   const page = (id: string, before: string | undefined, limit: number | undefined) => {
-    const result = conversations.chatPage(id, before, limit)
+    const result = conversations.chatPage(id, before, limit, true)
     return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
   }
   // The same for an item-cursor page (chat-item-cursor).
@@ -1117,6 +1117,9 @@ export function createRpcHandlers(
     'tfs.ignoreFile': ({ project }) => requireTfs().ignoreFile(project),
     'tfs.writeIgnoreFile': ({ project, text }) => requireTfs().writeIgnoreFile(project, text),
     'tfs.addIgnore': ({ project, path: target, directory }) => requireTfs().addIgnore(project, target, directory),
+    'tfs.history': ({ project, offset, limit }) => requireTfs().history(project, offset, limit),
+    'tfs.changeset': ({ project, changeset }) => requireTfs().changeset(project, changeset),
+    'tfs.changesetDiff': ({ project, changeset, file }) => requireTfs().changesetDiff(project, changeset, file),
     'pets.list': ({ refresh }) => petLibrary().list(refresh),
     'pets.install': ({ id }) => petLibrary().install(id),
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
@@ -1520,6 +1523,12 @@ export function createRpcHandlers(
     'conversations.pauseQueue': ({ id, reason }) => { notChannel(id); conversations.pauseQueue(id, reason); return OK },
     'conversations.resumeQueue': ({ id }) => { notChannel(id); conversations.resumeQueue(id); return OK },
     'conversations.clearQueue': ({ id }) => { notChannel(id); conversations.clearQueue(id); return OK },
+    'conversations.clearContext': async ({ id }) => {
+      notChannel(id)
+      await userActed(id, () => conversations.clearContext(id))
+      sources.automatic?.takeover(id)
+      return OK
+    },
     'conversations.sendQueued': ({ id, ref, now }) => {
       notChannel(id)
       return userSent(id, async () => {

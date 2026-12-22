@@ -11,7 +11,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, TurnWorkspaceChange, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner, shortTaskId } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { chatItemSearchTexts, textMatches } from '@antumi/protocol'
+import { chatItemSearchTexts, chatItemsAfterLatestContextClear, textMatches } from '@antumi/protocol'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
@@ -19,6 +19,7 @@ import type { AttachmentStore } from './attachment-store'
 import { isLiteralSlashPrompt, NO_FILES_TO_REWIND, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog, probeChatCommands } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
+import { contextClearedStageItems, latestContextClearedStage } from './chat-context-clear'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
 import type { Transcript } from './agent-transcripts'
@@ -1660,6 +1661,9 @@ export class ConversationService {
     const stages = this.store.stages(source.id)
     const index = stages.findIndex((stage) => stage.id === stageId)
     if (index < 0) throw new Rejection('stage-not-found', `no chat stage ${stageId}`)
+    // /clear 之前的内容不属于当前对话，不能作为分叉/改写的会话切点。
+    const visibleFrom = latestContextClearedStage(stages) ?? 0
+    if (index < visibleFrom) throw new Rejection('chat-item-not-found', `no chat item ${itemId}`)
     const cutStage = stages[index]!
     const items = this.chats.items(this.chatStage(source, cutStage))
     const position = items.findIndex((item) => item.id === itemId)
@@ -1681,8 +1685,9 @@ export class ConversationService {
       turn = closing
     }
     // The last turn in an earlier stage, when the cut stage has none before the point.
-    const earlier = turn ?? stages.slice(0, index).reverse().map((stage) => this.chats.items(this.chatStage(source, stage)).reverse().find((item) => item.kind === 'turn')).find(Boolean)
-    const sessionStage = turn ? cutStage : stages.slice(0, index).reverse().find((stage) => this.chats.items(this.chatStage(source, stage)).some((item) => item.kind === 'turn'))
+    const earlierStages = stages.slice(visibleFrom, index)
+    const earlier = turn ?? [...earlierStages].reverse().map((stage) => this.chats.items(this.chatStage(source, stage)).reverse().find((item) => item.kind === 'turn')).find(Boolean)
+    const sessionStage = turn ? cutStage : [...earlierStages].reverse().find((stage) => this.chats.items(this.chatStage(source, stage)).some((item) => item.kind === 'turn'))
     // The agent whose session is forked goes on; one that has never spoken here is the source's.
     const agent = sessionStage?.agent ?? source.agent
     const providerSessionId = sessionStage?.workspacePath && sessionStage.workspacePath !== source.workspacePath ? null : sessionStage?.providerSessionId ?? null
@@ -1736,6 +1741,7 @@ export class ConversationService {
     for (const stage of stages.slice(0, index + 1)) {
       const copyId = randomUUID()
       this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null)
+      if (stage.contextClearedAt != null) this.store.markStageContextCleared(copyId, stage.contextClearedAt)
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
@@ -2090,6 +2096,8 @@ export class ConversationService {
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     const route = decision.kind === 'provider' ? decision.route : null
     const previous = launch.fresh ? null : this.store.latestStage(id, agent)
+    // /clear 之后旧会话已作废：不恢复旧 provider 会话，也不把清空前的消息写成交接文件。
+    const cleared = previous?.contextClearedAt != null
     // A session named before launch may never have been saved, one bound to its folder is left
     // behind by a move, and one opened on another route would reach another account: in each case
     // the agent starts afresh from a handoff.
@@ -2109,13 +2117,20 @@ export class ConversationService {
     const sameBackend = !previous || prevBackend === nextBackend
     const sameAccount = !previous || !adapter.accountScopedSessions?.(nextBackend) || (previous.account ?? null) === (account?.id ?? null)
     const movedWorkspace = previous?.workspacePath != null && previous.workspacePath !== current.workspacePath
-    const resumable = session.nativeResume !== false && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
+    const resumable = !cleared && session.nativeResume !== false && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
-    const missingNativeSession = previous !== null && saved === null
-    const messages = withoutUnanswered(missingNativeSession ? this.store.messages(id) :
-      handoff ? this.store.messages(id, previous?.receivedSequence ?? 0) : [], this.store.stages(id), lost)
+    const missingNativeSession = previous !== null && saved === null && !cleared
+    // /clear 之后的交接只带清空后的消息；之前记录的消息仍留在库里，但不再回到模型上下文。
+    const clearedStage = this.store.stages(id).findLast((stage) => stage.contextClearedAt != null)
+    const clearedSequence = clearedStage?.receivedSequence ?? 0
+    const messages = withoutUnanswered(
+      missingNativeSession ? this.store.messages(id, clearedSequence) :
+        handoff ? this.store.messages(id, Math.max(previous?.receivedSequence ?? 0, clearedSequence)) : [],
+      this.store.stages(id),
+      lost
+    )
     if (previous !== null && !sameBackend && !handoff && messages.length > 0) {
       const backendNote = '对话已切换运行后端，将通过摘要交接继续。'
       note = note ? `${backendNote}\n\n${note}` : backendNote
@@ -2394,7 +2409,8 @@ export class ConversationService {
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
     const previous = this.store.stages(id).filter((candidate) => candidate.id !== stage.id).at(-1)
-    if (previous) this.chats.restoreQueue(id, this.chatStage(current, previous))
+    // /clear 丢掉了上一段上下文，旧 stage 留下的队列不再带回新 stage。
+    if (previous && previous.contextClearedAt == null) this.chats.restoreQueue(id, this.chatStage(current, previous))
     // Announced again now that the agent can take a message: clients learn it is idle.
     return this.changed(this.store.touch(id))
   }
@@ -3791,18 +3807,28 @@ export class ConversationService {
   // The newest chat stages' items, oldest first; `before` pages further back. With a limit, only
   // whole stages are taken: a stage is never cut short, so paging back cannot lose messages. New
   // clients use chatPageItems instead, which pages by item.
-  chatPage(id: string, before?: string, limit?: number): { items: ChatItem[]; before: string | null; sequence: number } {
+  chatPage(id: string, before?: string, limit?: number, visibleOnly = false): { items: ChatItem[]; before: string | null; sequence: number } {
     const conversation = this.get(id)
-    const stages = this.store.stages(id)
+    const allStages = this.store.stages(id)
+    const first = visibleOnly ? (latestContextClearedStage(allStages) ?? 0) : 0
+    const stages = allStages.slice(first)
     const until = before === undefined ? stages.length : stages.findIndex((stage) => stage.id === before)
-    if (until < 0) throw new Rejection('stage-not-found', `no chat stage ${before}`)
+    if (until < 0) {
+      // 旧客户端翻到 /clear 之前已不再显示的 stage：没有更早的可见历史可读。
+      if (visibleOnly && allStages.some((stage) => stage.id === before)) {
+        return { items: [], before: null, sequence: this.chats.sequenceOf(id) }
+      }
+      throw new Rejection('stage-not-found', `no chat stage ${before}`)
+    }
     const pages: ChatItem[][] = []
     const most = Math.min(limit ?? CHAT_PAGE_ITEMS, CHAT_PAGE_ITEMS)
     let count = 0
     let index = until
     while (index > 0) {
       index--
-      const items = this.chats.items(this.chatStage(conversation, stages[index]!))
+      const stage = stages[index]!
+      const raw = this.chats.items(this.chatStage(conversation, stage))
+      const items = visibleOnly && stage.contextClearedAt != null ? contextClearedStageItems(raw) : raw
       this.rememberContext(id, items)
       pages.unshift(items)
       count += items.length
@@ -3815,13 +3841,18 @@ export class ConversationService {
   // oldest item of the previous page, so a cut inside a long stage resumes at exactly that item.
   chatPageItems(id: string, cursor?: string, limit?: number): { items: ChatItem[]; before: string | null; cursor: string | null; sequence: number } {
     const conversation = this.get(id)
-    const stages = this.store.stages(id)
-    if (stages.length === 0) return { items: [], before: null, cursor: null, sequence: this.chats.sequenceOf(id) }
+    const allStages = this.store.stages(id)
+    if (allStages.length === 0) return { items: [], before: null, cursor: null, sequence: this.chats.sequenceOf(id) }
+    // 客户端只看到最近一次 /clear 之后的对话；更早的 stage 仍留在库里供导出与统计使用。
+    const first = latestContextClearedStage(allStages) ?? 0
+    const stages = allStages.slice(first)
     const loaded = new Map<number, ChatItem[]>()
     const readStage = (index: number): ChatStageItems => {
       let items = loaded.get(index)
       if (!items) {
-        items = this.chats.items(this.chatStage(conversation, stages[index]!))
+        const stage = stages[index]!
+        const raw = this.chats.items(this.chatStage(conversation, stage))
+        items = stage.contextClearedAt != null ? contextClearedStageItems(raw) : raw
         this.rememberContext(id, items)
         loaded.set(index, items)
       }
@@ -3832,9 +3863,20 @@ export class ConversationService {
       const decoded = decodeChatItemCursor(cursor)
       if (!decoded) throw new Rejection('invalid-params', 'invalid chat cursor')
       const stageIndex = stages.findIndex((stage) => stage.id === decoded.stageId)
-      if (stageIndex < 0) throw new Rejection('stage-not-found', `no chat stage ${decoded.stageId}`)
+      if (stageIndex < 0) {
+        if (!allStages.some((stage) => stage.id === decoded.stageId)) {
+          throw new Rejection('stage-not-found', `no chat stage ${decoded.stageId}`)
+        }
+        // 游标来自 /clear 之前的旧页：已经没有更早的可见历史可翻。
+        return { items: [], before: null, cursor: null, sequence: this.chats.sequenceOf(id) }
+      }
       const itemIndex = readStage(stageIndex).items.findIndex((item) => item.id === decoded.itemId)
-      if (itemIndex < 0) throw new Rejection('chat-item-not-found', `no chat item ${decoded.itemId}`)
+      if (itemIndex < 0) {
+        if (stages[stageIndex]!.contextClearedAt != null) {
+          return { items: [], before: null, cursor: null, sequence: this.chats.sequenceOf(id) }
+        }
+        throw new Rejection('chat-item-not-found', `no chat item ${decoded.itemId}`)
+      }
       end = { stageIndex, itemIndex }
     }
     const page = takeChatItemPage(stages.length, readStage, { limit, end, tail: cursor === undefined })
@@ -3855,11 +3897,14 @@ export class ConversationService {
   // needs prompts only; returning them here keeps tool output out of its RPC (chat-user-outline).
   chatUserItems(id: string, limit = 1000): { items: ChatItem[]; truncated: boolean } {
     const conversation = this.get(id)
-    const stages = this.store.stages(id)
+    const allStages = this.store.stages(id)
+    const first = latestContextClearedStage(allStages) ?? 0
     const most = Math.max(1, Math.min(limit, 2000))
     const users: ChatItem[] = []
-    for (let index = stages.length - 1; index >= 0; index--) {
-      const items = this.chats.items(this.chatStage(conversation, stages[index]!))
+    for (let index = allStages.length - 1; index >= first; index--) {
+      const stage = allStages[index]!
+      const raw = this.chats.items(this.chatStage(conversation, stage))
+      const items = stage.contextClearedAt != null ? contextClearedStageItems(raw) : raw
       this.rememberContext(id, items)
       for (let at = items.length - 1; at >= 0; at--) {
         const item = items[at]!
@@ -3875,12 +3920,16 @@ export class ConversationService {
   // through every block. The target is the newest item of the page.
   chatPageAround(id: string, itemId: string, limit?: number): { items: ChatItem[]; before: string | null; cursor: string | null; sequence: number } {
     const conversation = this.get(id)
-    const stages = this.store.stages(id)
+    const allStages = this.store.stages(id)
+    const first = latestContextClearedStage(allStages) ?? 0
+    const stages = allStages.slice(first)
     const loaded = new Map<number, ChatItem[]>()
     const readStage = (index: number): ChatStageItems => {
       let items = loaded.get(index)
       if (!items) {
-        items = this.chats.items(this.chatStage(conversation, stages[index]!))
+        const stage = stages[index]!
+        const raw = this.chats.items(this.chatStage(conversation, stage))
+        items = stage.contextClearedAt != null ? contextClearedStageItems(raw) : raw
         this.rememberContext(id, items)
         loaded.set(index, items)
       }
@@ -3907,13 +3956,16 @@ export class ConversationService {
 
   chatItemsSince(id: string, after: number): ChatItem[] | null {
     this.get(id)
-    return this.chats.itemsSince(id, after)
+    const items = this.chats.itemsSince(id, after)
+    return items === null ? null : chatItemsAfterLatestContextClear(items)
   }
 
   // Text across every stage's chat items; oldest first, bounded by hits and scanned items.
   searchChatItems(id: string, query: string, limit = 500): { hits: Array<{ itemId: string; stageId: string; at: number; occurrence: number; snippet: string }>; truncated: boolean } {
     const conversation = this.get(id)
-    const stages = this.store.stages(id)
+    const allStages = this.store.stages(id)
+    const first = latestContextClearedStage(allStages) ?? 0
+    const stages = allStages.slice(first)
     const needle = query.trim()
     const hits: Array<{ itemId: string; stageId: string; at: number; occurrence: number; snippet: string }> = []
     if (!needle) return { hits, truncated: false }
@@ -3921,7 +3973,8 @@ export class ConversationService {
     const maxScanned = 100_000
     let scanned = 0
     for (const stage of stages) {
-      const items = this.chats.items(this.chatStage(conversation, stage))
+      const raw = this.chats.items(this.chatStage(conversation, stage))
+      const items = stage.contextClearedAt != null ? contextClearedStageItems(raw) : raw
       this.rememberContext(id, items)
       for (const item of items) {
         scanned += 1
@@ -3973,6 +4026,30 @@ export class ConversationService {
       nextCursor: page.nextCursor,
       truncated: page.truncated
     }
+  }
+
+  // 立即清空会话上下文（/clear）：不再把 /clear 交给 Agent 跑一轮，而是在宿主机停止空闲的
+  // Agent、在当前 stage 写入分界条目并清掉旧上下文读数；下一条消息从全新的 provider 会话开始。
+  // 正在执行或等待用户回答时拒绝，避免打断 Agent 正在进行的工作。
+  async clearContext(id: string): Promise<Conversation> {
+    const conversation = this.writable(id)
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
+    if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
+    if (conversation.sessionId) {
+      const activity = this.chats.activity(id)
+      if (activity === 'running' || activity === 'awaiting') {
+        throw new Rejection('chat-busy', '当前这一轮还在执行，请等它结束后再清除上下文')
+      }
+      if (this.chats.request(id)) throw new Rejection('chat-busy', '请先回答或取消 Agent 的请求，再清除上下文')
+    }
+    if (conversation.sessionId) await this.stop(id)
+    const stopped = this.get(id)
+    const stage = this.store.stages(id).at(-1)
+    if (!stage) return this.changed(stopped)
+    const at = Date.now()
+    this.store.markStageContextCleared(stage.id, at)
+    this.chats.contextClear(this.chatStage(stopped, stage), at)
+    return this.changed(this.get(id))
   }
 
   // resumeHeld：用户显式停止时，把停止期间排队等待的消息在结算后放出。

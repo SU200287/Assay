@@ -652,7 +652,9 @@ export const MIGRATIONS = [
      created_at INTEGER NOT NULL,
      verified_by TEXT
    );
-   CREATE INDEX task_review_notes_task ON task_review_notes(task_id, created_at);`
+   CREATE INDEX task_review_notes_task ON task_review_notes(task_id, created_at);`,
+  // 用户在这个 stage 执行 /clear 的时间：之前的内容不再进入当前对话，下一次启动也不恢复旧会话。
+  `ALTER TABLE conversation_stages ADD COLUMN context_cleared_at INTEGER;`
 ]
 
 

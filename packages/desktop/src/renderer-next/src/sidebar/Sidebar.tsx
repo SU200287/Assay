@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { agentDescriptor, isSnoozed, isWorkingConversation, type Conversation, type ConversationMessageHit, type ConversationSearchHit, type ProjectGroupInfo } from '@antumi/protocol'
 import { projects } from '../app/demo'
@@ -373,7 +373,13 @@ export function Sidebar() {
   const [menuId, setMenuId] = useState<string | null>(null)
   const [chatMenuPos, setChatMenuPos] = useState<{ left: number; top: number } | null>(null)
   const [projectMenu, setProjectMenu] = useState<string | null>(null)
-  const [projectMenuPos, setProjectMenuPos] = useState<{ left: number; top: number } | null>(null)
+  // anchorTop / anchorBottom 记录触发按钮的上下边，用于挂载后判断向下还是向上展开。
+  const [projectMenuPos, setProjectMenuPos] = useState<{
+    left: number
+    top: number
+    anchorTop: number
+    anchorBottom: number
+  } | null>(null)
   const projectMenuRef = useRef<HTMLDivElement>(null)
   const [deletingProject, setDeletingProject] = useState<string | null>(null)
   const projectNames = useProjectDisplay((state) => state.names)
@@ -685,15 +691,19 @@ export function Sidebar() {
     }
   }, [menuId, projectMenu])
 
-  // 项目菜单挂在 body 上，挂载后按实际高度校正：底部项目向上翻转，避免被侧栏底栏或视口裁掉。
-  useEffect(() => {
+  // 项目菜单挂在 body 上，挂载后按实际高度校正：底部空间不足时向上翻转，避免被视口裁掉。
+  useLayoutEffect(() => {
     if (!projectMenu || !projectMenuPos) return
     const menu = projectMenuRef.current
     if (!menu) return
     const height = menu.getBoundingClientRect().height
-    const maxTop = window.innerHeight - height - 8
-    if (projectMenuPos.top > maxTop) {
-      setProjectMenuPos({ ...projectMenuPos, top: Math.max(8, maxTop) })
+    const belowTop = projectMenuPos.anchorBottom + 4
+    const top =
+      belowTop + height <= window.innerHeight - 8
+        ? belowTop
+        : Math.max(8, projectMenuPos.anchorTop - 4 - height)
+    if (Math.abs(top - projectMenuPos.top) > 0.5) {
+      setProjectMenuPos({ ...projectMenuPos, top })
     }
   }, [projectMenu, projectMenuPos])
 
@@ -2210,7 +2220,9 @@ export function Sidebar() {
                       setProjectMenu(project.id)
                       setProjectMenuPos({
                         left: Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184)),
-                        top: openUp ? Math.max(8, rect.top - 4 - estimatedHeight) : rect.bottom + 4
+                        top: openUp ? Math.max(8, rect.top - 4 - estimatedHeight) : rect.bottom + 4,
+                        anchorTop: rect.top,
+                        anchorBottom: rect.bottom
                       })
                     }}
                   >

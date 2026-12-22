@@ -118,6 +118,26 @@ export function MessageRail({
   const usersRef = useRef(users)
   usersRef.current = users
 
+  // /clear 分界出现后，清空前的消息不再出现在当前对话里：丢掉旧刻度并重新读取清空后的用户消息。
+  const clearMarker = useMemo(() => {
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]
+      if (item?.kind === 'contextClear') return item
+    }
+    return null
+  }, [items])
+  const seenClearId = useRef<string | null>(null)
+  useEffect(() => {
+    const id = clearMarker?.id ?? null
+    if (id === seenClearId.current) return
+    seenClearId.current = id
+    if (id === null) return
+    historyStarted.current = false
+    outlineFailed.current = false
+    setUsers(items.filter(isUserChatItem))
+    setActiveId(null)
+  }, [clearMarker, items])
+
   // 读入发过的全部消息。新 core 有轻量的 userChatItems（只传用户消息）；旧 core 没有
   // 时才按游标翻 chatItems，把工具输出也读一遍。
   useEffect(() => {

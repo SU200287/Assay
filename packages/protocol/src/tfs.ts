@@ -78,3 +78,35 @@ export const TfsAddIgnoreResult = z.object({
   added: z.boolean()
 })
 export type TfsAddIgnoreResult = z.infer<typeof TfsAddIgnoreResult>
+
+// 一次签入在 TFVC 历史里对应一个变更集；date 为毫秒时间戳，tf 输出无法解析时为 null。
+export const TfsChangeset = z.object({
+  id: z.number().int().positive(),
+  author: z.string(),
+  date: z.number().nullable(),
+  comment: z.string()
+})
+export type TfsChangeset = z.infer<typeof TfsChangeset>
+
+// 历史分页：next 是下一页的 offset，null 表示已到末尾。
+export const TfsHistory = z.object({
+  changesets: z.array(TfsChangeset),
+  next: z.number().int().nullable()
+})
+export type TfsHistory = z.infer<typeof TfsHistory>
+
+// 变更集里的一个项。path 在项目映射内时是相对路径，否则保留服务器路径用于展示；
+// serverPath 用于按版本比较差异（tf diff <serverPath>;C{prev}~C{id}）。
+export const TfsChangesetFile = z.object({
+  path: z.string(),
+  serverPath: z.string(),
+  kind: TfsChangeKind,
+  raw: z.string()
+})
+export type TfsChangesetFile = z.infer<typeof TfsChangesetFile>
+
+export const TfsChangesetDetail = z.object({
+  changeset: TfsChangeset,
+  files: z.array(TfsChangesetFile)
+})
+export type TfsChangesetDetail = z.infer<typeof TfsChangesetDetail>

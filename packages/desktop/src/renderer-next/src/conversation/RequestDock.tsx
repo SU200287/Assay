@@ -19,6 +19,7 @@ import { SelectChip } from '../ui/SelectChip'
 import { toolLabel } from '../ui/tool-label'
 import { matchesKeybindingAction, useKeybindingLabel } from '../app/keybindings-store'
 import { RequestContextViewer } from './RequestContextViewer'
+import { TranslateButton, useTranslated } from './TranslationButton'
 import { Markdown } from '../ui/Markdown'
 import { exportMarkdown } from './local-export'
 import { answerKey, clearAnswer, readAnswer, saveAnswer } from './request-draft'
@@ -732,6 +733,7 @@ function ApprovalRequestCard({
 }
 
 function PlanRequestCard({
+  conversationId,
   draftKey,
   notify,
   item,
@@ -743,6 +745,7 @@ function PlanRequestCard({
   onStop,
   keys
 }: {
+  conversationId: string
   draftKey: string
   notify: (message: string) => void
   item: ApprovalItem
@@ -779,7 +782,10 @@ function PlanRequestCard({
       ? 'allowForSession'
       : null
   const detail = item.detail ?? ''
-  const steps = planSteps(detail)
+  // 计划正文、标题与步骤摘要都展示当前语言；复制和导出仍取原文，避免把译文当成计划本身。
+  const translated = useTranslated(conversationId, `plan:${item.id}`, detail, detail !== '', card)
+  const shownDetail = translated.shown
+  const steps = planSteps(shownDetail)
   const run = () => {
     if (!allow || busy || disabled) return
     const pickedMode = isChatPermissionMode(mode) ? mode : undefined
@@ -846,6 +852,9 @@ function PlanRequestCard({
       <div className="request-card-head">
         <span className="request-card-badge plan">规划模式</span>
         <span className="request-card-spacer" />
+        {translated.foreign ? (
+          <TranslateButton translated={translated} what="这份计划" className="btn small ghost translate-action" />
+        ) : null}
         {runModes.length ? (
           <SelectChip
             value={mode}
@@ -857,7 +866,7 @@ function PlanRequestCard({
         ) : null}
       </div>
       {unsaved ? <span role="status">修改意见未保存，请在离开前复制。</span> : null}
-      <h3 className="request-plan-title">{planTitle(detail, item.title)}</h3>
+      <h3 className="request-plan-title">{planTitle(shownDetail, item.title)}</h3>
       {steps.length ? (
         <ol className="request-plan-steps">
           {steps.map((step) => (
@@ -873,7 +882,7 @@ function PlanRequestCard({
             导出计划
           </button>
           <div className="request-plan-body">
-            <Markdown text={detail} fold={false} />
+            <Markdown text={shownDetail} fold={false} />
           </div>
         </details>
       ) : null}
@@ -1101,6 +1110,7 @@ export function RequestDock({
         ) : isPlanApproval(shown) ? (
           <PlanRequestCard
             key={answerKey(conversationId, shown)}
+            conversationId={conversationId}
             draftKey={answerKey(conversationId, shown)}
             notify={notify}
             item={shown}

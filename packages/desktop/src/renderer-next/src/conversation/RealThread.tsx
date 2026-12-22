@@ -5,6 +5,7 @@ import { projectDisplayKey, projectFolderName, useProjectDisplay } from '../core
 import { Icon } from '../ui/Icon'
 import { CopyButton } from '../ui/CopyButton'
 import { AgentMark } from '../ui/AgentMark'
+import { TranslateButton, useTranslated, type Translated } from './TranslationButton'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { PermissionPicker } from '../ui/PermissionPicker'
 import { SelectChip } from '../ui/SelectChip'
@@ -254,6 +255,12 @@ const GOAL_COMMAND: ChatCommand = {
   description: '设置或查看长期目标：/goal <目标>、edit <目标>、pause、resume、clear',
   argumentHint: '<目标> | edit <目标> | pause | resume | clear'
 }
+// Antumi 自己处理的 /clear：核心在宿主机清空上下文，不把命令交给 Agent 跑一轮。
+const CLEAR_COMMAND: ChatCommand = {
+  name: 'clear',
+  description: '清空上下文并开始新的会话（不发送消息给 Agent）',
+  argumentHint: null
+}
 
 async function runGoalCommand(
   rpc: RpcConnection,
@@ -468,6 +475,7 @@ function MessageActions({
   onFork,
   onRewrite,
   onReply,
+  translated,
   feedback
 }: {
   markdown?: string
@@ -484,6 +492,8 @@ function MessageActions({
   onRewrite?: () => void
   /** 把这条消息引用到输入框上方，发送时作为引用块带给 Agent。 */
   onReply?: () => void
+  /** 助手回复的翻译状态；原文不是目标语言时在操作条上提供翻译/原文切换。 */
+  translated?: Translated
   /** 已完成的助手回复：在操作条上给这条回复点赞/点踩（存在本会话的反馈表里，不进模型上下文）。 */
   feedback?: { conversationId: string; stageId: string; itemId: string }
 }) {
@@ -515,6 +525,7 @@ function MessageActions({
           回复
         </button>
       ) : null}
+      {translated?.foreign ? <TranslateButton translated={translated} what="这条回复" /> : null}
       {feedback && rpc && rpc.features.includes('message-feedback') ? (
         <MessageFeedbackControl
           rpc={rpc}
@@ -1808,6 +1819,88 @@ function activeWorkspacePath(state: {
   return value
 }
 
+// 助手回复单独成组件，让翻译 hook 按回复挂载而不是对所有条目调用。
+function AssistantReply({
+  item,
+  agent,
+  conversationId,
+  stageReply,
+  supportsVisualizations,
+  revealed,
+  workspacePath,
+  runCommand,
+  onFork,
+  onReply
+}: {
+  item: Extract<ChatItem, { kind: 'assistant' }>
+  agent: string | undefined
+  conversationId: string | null
+  stageReply?: string
+  supportsVisualizations: boolean
+  revealed: boolean
+  workspacePath: string | null
+  runCommand: (command: string, run?: boolean) => void
+  onFork: () => void
+  onReply?: (quote: ReplyQuote) => void
+}) {
+  const author = agent === 'codex' ? 'Codex' : agent === 'claude' ? 'Claude' : 'Agent'
+  const box = useRef<HTMLDivElement>(null)
+  // 流式输出期间还不完整，等这一条回复结束后再判断语言并允许翻译。
+  const translated = useTranslated(
+    conversationId,
+    `item:${item.id}`,
+    item.text,
+    !item.streaming && item.text !== '',
+    box
+  )
+  const shown = translated.shown
+  const translatedShown = shown !== item.text
+  // “复制整条回复”通常就是当前这一条；只有整条回复也是这条时，才复制当前显示的译文。
+  const wholeReply = stageReply ?? item.text
+  const copiedReply = translatedShown && (stageReply === undefined || stageReply === item.text) ? shown : wholeReply
+  return (
+    <div className="assistant-block" data-find-id={item.id} ref={box}>
+      <div className="assistant-head">
+        <span className="agent-avatar tiny" data-agent={agent ?? 'claude'} aria-hidden="true">
+          <AgentMark agent={agent} size={10} />
+        </span>
+        <span>{author}</span>
+      </div>
+      <div className="reply real-reply markdown">
+        <DeferredMarkdown
+          id={item.id}
+          text={shown}
+          force={revealed}
+          streaming={item.streaming}
+          {...(supportsVisualizations && conversationId
+            ? { conversationId, stageId: item.stageId }
+            : {})}
+          {...(item.streaming || !workspacePath ? {} : { onRunCommand: runCommand })}
+        />
+      </div>
+      <MessageActions
+        markdown={shown}
+        plain={() => markdownToPlain(shown)}
+        plainLabel={translatedShown ? '复制译文' : '复制文本'}
+        replyCopy={
+          stageReply === '' || (stageReply === undefined && item.text === '')
+            ? ''
+            : () => markdownToPlain(copiedReply)
+        }
+        showMarkdownCopy
+        onFork={onFork}
+        onReply={onReply ? () => onReply({ author, text: markdownToPlain(shown) }) : undefined}
+        translated={translated}
+        feedback={
+          conversationId && !item.streaming && item.text.trim().length > 0
+            ? { conversationId, stageId: item.stageId, itemId: item.id }
+            : undefined
+        }
+      />
+    </div>
+  )
+}
+
 const ItemView = memo(function ItemView({
   item,
   agent,
@@ -2007,41 +2100,19 @@ const ItemView = memo(function ItemView({
     )
   }
   if (item.kind === 'assistant') {
-    const author = agent === 'codex' ? 'Codex' : agent === 'claude' ? 'Claude' : 'Agent'
     return (
-      <div className="assistant-block" data-find-id={item.id}>
-        <div className="assistant-head">
-          <span className="agent-avatar tiny" data-agent={agent ?? 'claude'} aria-hidden="true">
-            <AgentMark agent={agent} size={10} />
-          </span>
-          <span>{agent === 'codex' ? 'Codex' : agent === 'claude' ? 'Claude' : 'Agent'}</span>
-        </div>
-        <div className="reply real-reply markdown">
-          <DeferredMarkdown
-            id={item.id}
-            text={item.text}
-            force={revealed}
-            streaming={item.streaming}
-            {...(supportsVisualizations && activeId
-              ? { conversationId: activeId, stageId: item.stageId }
-              : {})}
-            {...(item.streaming || !workspacePath ? {} : { onRunCommand: runCommand })}
-          />
-        </div>
-        <MessageActions
-          markdown={item.text}
-          plain={() => markdownToPlain(item.text)}
-          replyCopy={
-            stageReply === '' || (stageReply === undefined && item.text === '')
-              ? ''
-              : () => markdownToPlain(stageReply ?? item.text)
-          }
-          showMarkdownCopy
-          onFork={() => void forkHere()}
-          onReply={onReply ? () => onReply({ author, text: markdownToPlain(item.text) }) : undefined}
-          feedback={activeId && !item.streaming && item.text.trim().length > 0 ? { conversationId: activeId, stageId: item.stageId, itemId: item.id } : undefined}
-        />
-      </div>
+      <AssistantReply
+        item={item}
+        agent={agent}
+        conversationId={activeId}
+        stageReply={stageReply}
+        supportsVisualizations={supportsVisualizations}
+        revealed={revealed}
+        workspacePath={workspacePath}
+        runCommand={runCommand}
+        onFork={() => void forkHere()}
+        onReply={onReply}
+      />
     )
   }
   if (item.kind === 'reasoning') return <ReasoningView item={item} conversationId={activeId ?? undefined} duration={duration} revealed={revealed} />
@@ -2139,6 +2210,13 @@ const ItemView = memo(function ItemView({
       : <RequestReceipt item={item} agent={AGENT_KINDS.find((kind) => kind === agent) ?? 'claude'} />
   }
   if (item.kind === 'todos') return <StepTimeline item={item} items={[]} agent={agent} turnLive={false} />
+  if (item.kind === 'contextClear') {
+    return (
+      <div className="thread-context-clear" data-find-id={item.id} role="separator" aria-label="上下文已清空">
+        上下文已清空
+      </div>
+    )
+  }
   if (item.kind === 'notice') return <NoticeCard item={item} />
   if (item.kind === 'usageLimit') return <UsageLimitCard item={item} />
   if (item.kind === 'turn') {
@@ -2269,25 +2347,33 @@ export function RealThread() {
   }, [activeId])
   const historyCursor = useRef<string | null>(null)
   // core 的完整用户消息（chat-user-outline），让输入框历史召回覆盖当前已加载窗口之外的消息。
-  const remoteHistory = useRef<{ conversationId: string; items: ChatItem[] } | null>(null)
+  // /clear 后重新读取，避免输入框上下键召回已经被清空的旧提示。
+  const clearMarkerId = useMemo(() => {
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]
+      if (item?.kind === 'contextClear') return item.id
+    }
+    return null
+  }, [items])
+  const remoteHistory = useRef<{ conversationId: string; clearId: string | null; items: ChatItem[] } | null>(null)
   useEffect(() => {
     if (!rpc || !activeId || !rpc.features.includes('chat-user-outline')) {
       remoteHistory.current = null
       return
     }
-    if (remoteHistory.current?.conversationId === activeId) return
-    remoteHistory.current = { conversationId: activeId, items: [] }
+    if (remoteHistory.current?.conversationId === activeId && remoteHistory.current.clearId === clearMarkerId) return
+    remoteHistory.current = { conversationId: activeId, clearId: clearMarkerId, items: [] }
     let cancelled = false
     void rpc.call('conversations.userChatItems', { id: activeId }).then((page) => {
-      if (cancelled || remoteHistory.current?.conversationId !== activeId) return
-      remoteHistory.current = { conversationId: activeId, items: page.items }
+      if (cancelled || remoteHistory.current?.conversationId !== activeId || remoteHistory.current.clearId !== clearMarkerId) return
+      remoteHistory.current = { conversationId: activeId, clearId: clearMarkerId, items: page.items }
     }).catch(() => {
-      if (remoteHistory.current?.conversationId === activeId) remoteHistory.current = null
+      if (remoteHistory.current?.conversationId === activeId && remoteHistory.current.clearId === clearMarkerId) remoteHistory.current = null
     })
     return () => {
       cancelled = true
     }
-  }, [rpc, activeId])
+  }, [rpc, activeId, clearMarkerId])
   const [trustHash, setTrustHash] = useState<string | null>(null)
   const [suggestion, setSuggestion] = useState<{ dev: string; url: string | null } | null>(null)
   const [editingConfig, setEditingConfig] = useState(false)
@@ -3571,6 +3657,7 @@ export function RealThread() {
   const descriptorModes = agentDescriptor(agentKind).modes
   const planSupported = descriptorModes.plan !== undefined
   const goalSupported = rpc?.features.includes('goals') === true
+  const clearSupported = rpc?.features.includes('chat-context-clear') === true
   const isKnownMode = (mode: string): mode is (typeof CHAT_PERMISSION_MODES)[number] =>
     CHAT_PERMISSION_MODES.some((each) => each === mode)
   // 运行中由 core 报出实际可用的模式；空闲或旧 core 退回描述符列出的模式。
@@ -3902,12 +3989,13 @@ export function RealThread() {
     if (commandsLoadedFor.current === activeId) return
     let disposed = false
     setCommandsLoading(true)
-    // /plan and /goal are Antumi's own, not the agent's: keep them first and never duplicate an
-    // agent command with the same name.
+    // /plan, /goal and /clear are Antumi's own, not the agent's: keep them first and never duplicate
+    // an agent command with the same name.
     const withPlan = (found: ChatCommand[]) => {
       const own = [
         ...(planSupported ? [PLAN_COMMAND] : []),
-        ...(goalSupported ? [GOAL_COMMAND] : [])
+        ...(goalSupported ? [GOAL_COMMAND] : []),
+        ...(clearSupported ? [CLEAR_COMMAND] : [])
       ]
       const names = new Set(own.map((command) => command.name))
       return [...own, ...found.filter((command) => !names.has(command.name))]
@@ -3929,7 +4017,7 @@ export function RealThread() {
     return () => {
       disposed = true
     }
-  }, [trigger?.kind, rpc, activeId, planSupported, goalSupported])
+  }, [trigger?.kind, rpc, activeId, planSupported, goalSupported, clearSupported])
 
   const insertAtCaret = (value: string) => {
     const element = textareaRef.current
@@ -4993,6 +5081,26 @@ export function RealThread() {
         restoreReferences: draftReferences,
         ...(previous !== 'plan' ? { planPrevious: previous } : {})
       })
+      return
+    }
+    // Antumi 自己处理的 /clear：不在输入框里把命令发给 Agent 跑一轮，而是让 core 立即停止空闲
+    // Agent、写入上下文分界并清空刻度，下一条消息从全新会话开始。旧 core 不支持时退回原发送流程。
+    if (clearSupported && /^\/clear$/i.test(body)) {
+      if (conversation?.chat?.turn === 'running' || conversation?.chat?.turn === 'awaiting' || conversation?.starting) {
+        notify('当前这一轮还在执行，请等它结束后再用 /clear')
+        return
+      }
+      writeDraftContent(conversationId, { text: '', references: [] })
+      setTextState('')
+      setReferences([])
+      referencesRef.current = []
+      textRef.current = ''
+      setTrigger(null)
+      setSendError(null)
+      void rpc.call('conversations.clearContext', { id: conversationId }).then(
+        () => notify('已清除上下文'),
+        (error) => notify(`清除上下文失败：${error instanceof Error ? error.message : String(error)}`)
+      )
       return
     }
     // 输入框里的 /goal 是 Antumi 自己的命令：在界面上直接管理长期目标，不发给 Agent。

@@ -71,6 +71,132 @@
   background: var(--surface);
 }
 
+/* 更改 / 历史内层页签：与 Git 页签一致的分段控件。 */
+.tfs-view-tabs {
+  flex: none;
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.tfs-view-tabs button {
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  padding: 3px 10px;
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tfs-view-tabs button:hover {
+  color: var(--text);
+}
+
+.tfs-view-tabs button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 550;
+  box-shadow: var(--shadow-xs);
+}
+
+/* 历史列表与变更集详情。 */
+.tfs-history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.tfs-history-row {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.tfs-history-row:hover {
+  border-color: var(--accent);
+  background: var(--surface-raised);
+}
+
+.tfs-history-row .real-file-meta {
+  flex: none;
+  margin-left: 0;
+}
+
+.tfs-history-comment {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tfs-history-author {
+  flex: 0 1 auto;
+  max-width: 28%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.tfs-history-date {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tfs-history-chevron {
+  flex: none;
+  color: var(--text-3);
+  transform: rotate(-90deg);
+}
+
+.tfs-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tfs-review .diff-head {
+  margin-bottom: 0;
+}
+
+.tfs-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+
+.tfs-review-message {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--code-bg);
+  color: var(--text-2);
+  padding: 7px 9px;
+  font-family: var(--mono);
+  font-size: var(--fs-caption);
+  line-height: 1.55;
+}
+
 .tfs-tree-check {
   flex: none;
   margin: 0;

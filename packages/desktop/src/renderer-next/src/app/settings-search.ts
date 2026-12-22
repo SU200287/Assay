@@ -178,6 +178,13 @@ export const CARD_PERMISSION: CardSpec = {
   keywords: ['permission', '权限', '默认', 'plan', '规划', '放行', 'confirm']
 }
 
+export const CARD_TRANSLATION: CardSpec = {
+  id: 'translation',
+  title: '翻译',
+  description: '把 Agent 的回复和计划翻译成你的语言，并可选择显示时自动翻译。',
+  keywords: ['translate', 'translation', 'language', 'reply', 'plan', '翻译', '语言', '回复', '计划', '自动翻译', '原文', '译文']
+}
+
 export const CARD_COMPACTION: CardSpec = {
   id: 'compaction',
   title: '后台压缩',
@@ -279,7 +286,7 @@ export const CATEGORY_BY_ID: Record<CategoryId, CategorySpec> = {
     description: '本机 Agent CLI、账号与模型 Provider。',
     icon: 'users',
     keywords: ['agent', '智能体', '本机', 'cli', '账号', 'provider', '模型', '安装', '登录'],
-    cards: [CARD_AGENT_CLI, CARD_ACCOUNTS, CARD_PROVIDERS, CARD_PERMISSION, CARD_COMPACTION]
+    cards: [CARD_AGENT_CLI, CARD_ACCOUNTS, CARD_PROVIDERS, CARD_PERMISSION, CARD_TRANSLATION, CARD_COMPACTION]
   },
   extensions: {
     id: 'extensions',
@@ -425,6 +432,22 @@ export const SETTINGS_ROW_SPECS: readonly SettingsRowSpec[] = [
     title: '新会话默认权限',
     description: '选择之后新建会话使用的权限模式。',
     keywords: ['permission', 'default', 'mode', '权限', '默认', '新会话', '规划', '只读', '自动']
+  },
+  {
+    id: 'translate-to',
+    sectionId: 'agent',
+    cardId: CARD_TRANSLATION.id,
+    title: '翻译目标语言',
+    description: '回复和计划不是这种语言时显示翻译按钮。',
+    keywords: ['translate', 'language', 'target', 'chinese', 'english', 'japanese', 'korean', '翻译', '语言', '目标', '中文', '英文', '日文', '韩文']
+  },
+  {
+    id: 'auto-translate',
+    sectionId: 'agent',
+    cardId: CARD_TRANSLATION.id,
+    title: '自动翻译',
+    description: '回复或计划出现在屏幕上时自动翻译，可随时切回原文。',
+    keywords: ['translate', 'auto', 'automatic', 'reply', 'plan', '翻译', '自动翻译', '回复', '计划', '原文']
   },
   {
     id: 'background-compaction',

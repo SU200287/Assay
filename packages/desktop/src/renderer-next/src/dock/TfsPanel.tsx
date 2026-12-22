@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { FileDiff, TfsChange, TfsChangeKind, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
+import type { FileDiff, TfsChange, TfsChangeKind, TfsChangeset, TfsChangesetDetail, TfsChangesetFile, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
 import { useCore } from '../core/core'
 import { useShell } from '../app/store'
 import { AutoGrowTextarea } from '../ui/AutoGrowTextarea'
@@ -36,12 +36,55 @@ function emptyDiffText(reason: FileDiff['emptyReason'], directory: boolean): str
   return '没有可显示的文本差异（可能是二进制文件或没有差异）。'
 }
 
+// 历史差异比较的是两个变更集版本，空差异不代表“本地与服务器一致”。
+function emptyHistoryDiffText(reason: FileDiff['emptyReason']): string {
+  if (reason === 'binary') return '该文件是二进制文件，无法显示文本差异。'
+  if (reason === 'identical') return '这个变更集没有可显示的文本差异（可能只是重命名或属性变更）。'
+  return '没有可显示的文本差异（可能是二进制文件或没有差异）。'
+}
+
+// TFS 页内层视图，对照 Git 页的「更改 / 历史」；历史在旧 core 不支持时隐藏。
+const TFS_VIEWS = [
+  { id: 'changes', label: '更改' },
+  { id: 'history', label: '历史' }
+] as const
+
+type TfsView = (typeof TFS_VIEWS)[number]['id']
+
+const HISTORY_PAGE_SIZE = 50
+
+// 历史列表的一页：next 为下一页 offset，null 表示已到末尾；错误与列表分开保存。
+type TfsHistoryState = {
+  changesets: TfsChangeset[]
+  next: number | null
+  error: string | null
+}
+
+// 打开中的变更集详情：detail 未到且无错误时表示加载中。
+type TfsHistoryReview = {
+  id: number
+  detail: TfsChangesetDetail | null
+  error: string | null
+}
+
+type TfsHistoryDiff = {
+  file: TfsChangesetFile
+  changesetId: number
+  text: string
+  truncated: boolean
+  loading: boolean
+  error: string | null
+  emptyReason?: FileDiff['emptyReason']
+}
+
 // 和 Git 页一样，把挂起更改折成目录树；目录只负责分组，文件行保留勾选和状态。
-type TfsTreeNode = {
+type TfsTreeEntry = { path: string }
+
+type TfsTreeNode<T extends TfsTreeEntry = TfsChange> = {
   name: string
   path: string
-  dirs: TfsTreeNode[]
-  files: TfsChange[]
+  dirs: TfsTreeNode<T>[]
+  files: T[]
 }
 
 type TfsMenuTarget = {
@@ -51,8 +94,8 @@ type TfsMenuTarget = {
   directory: boolean
 }
 
-function buildTfsTree(changes: readonly TfsChange[]): TfsTreeNode {
-  const root: TfsTreeNode = { name: '', path: '', dirs: [], files: [] }
+function buildTfsTree<T extends TfsTreeEntry>(changes: readonly T[]): TfsTreeNode<T> {
+  const root: TfsTreeNode<T> = { name: '', path: '', dirs: [], files: [] }
   for (const change of changes) {
     const parts = change.path.split(/[\\/]+/).filter(Boolean)
     if (parts.length === 0) continue
@@ -67,7 +110,7 @@ function buildTfsTree(changes: readonly TfsChange[]): TfsTreeNode {
     }
     node.files.push(change)
   }
-  const sort = (node: TfsTreeNode) => {
+  const sort = (node: TfsTreeNode<T>) => {
     node.dirs.sort((left, right) => left.name.localeCompare(right.name))
     node.files.sort((left, right) => left.path.localeCompare(right.path))
     for (const dir of node.dirs) sort(dir)
@@ -76,7 +119,7 @@ function buildTfsTree(changes: readonly TfsChange[]): TfsTreeNode {
   return root
 }
 
-function treeFiles(node: TfsTreeNode): TfsChange[] {
+function treeFiles<T extends TfsTreeEntry>(node: TfsTreeNode<T>): T[] {
   const files = [...node.files]
   for (const dir of node.dirs) files.push(...treeFiles(dir))
   return files
@@ -300,11 +343,362 @@ function TfsChangeTree({
   )
 }
 
+// 变更集详情里的只读文件树：按目录分组、点文件查看该版本差异，不带签入勾选框。
+function TfsChangesetTreeRows({
+  node,
+  depth,
+  collapsed,
+  onToggleDir,
+  onOpen
+}: {
+  node: TfsTreeNode<TfsChangesetFile>
+  depth: number
+  collapsed: ReadonlySet<string>
+  onToggleDir: (path: string) => void
+  onOpen: (file: TfsChangesetFile) => void
+}) {
+  return (
+    <>
+      {node.dirs.map((dir) => {
+        const isCollapsed = collapsed.has(dir.path)
+        return (
+          <div className="changed-dir" key={dir.path}>
+            <button
+              type="button"
+              className="changed-dir-head"
+              title={dir.path}
+              aria-expanded={!isCollapsed}
+              style={{ paddingLeft: 4 + depth * 12 }}
+              onClick={() => onToggleDir(dir.path)}
+            >
+              <Icon name="chevron" size={10} className="changed-dir-chevron" />
+              <Icon name="folder" size={11} />
+              <span className="changed-dir-name">{dir.name}</span>
+              <span className="changed-dir-totals">
+                <span className="changed-dir-count">{treeFiles(dir).length}</span>
+              </span>
+            </button>
+            {isCollapsed ? null : (
+              <TfsChangesetTreeRows
+                node={dir}
+                depth={depth + 1}
+                collapsed={collapsed}
+                onToggleDir={onToggleDir}
+                onOpen={onOpen}
+              />
+            )}
+          </div>
+        )
+      })}
+      {node.files.map((file) => {
+        const label = KIND_LABEL[file.kind]
+        return (
+          <div
+            className="changed-file"
+            key={`${file.serverPath}:${file.path}`}
+            style={{ paddingLeft: 4 + depth * 12 }}
+          >
+            <button
+              type="button"
+              className="changed-file-main"
+              title={`${file.path} · ${label}（点击查看该版本的差异）`}
+              onClick={() => onOpen(file)}
+            >
+              <span className={`changed-file-dot ${dotKind(file.kind)}`} title={label} aria-hidden="true" />
+              <span className="changed-file-name mono">{fileNameOf(file.path)}</span>
+              <span className="tfs-file-kind">{label}</span>
+            </button>
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+function TfsChangesetTree({
+  files,
+  onOpen
+}: {
+  files: readonly TfsChangesetFile[]
+  onOpen: (file: TfsChangesetFile) => void
+}) {
+  const tree = useMemo(() => buildTfsTree(files), [files])
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleDir = useCallback((path: string) => {
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }, [])
+  return (
+    <div className="changed-tree tfs-change-tree">
+      <TfsChangesetTreeRows
+        node={tree}
+        depth={0}
+        collapsed={collapsed}
+        onToggleDir={toggleDir}
+        onOpen={onOpen}
+      />
+    </div>
+  )
+}
+
+// TFS「历史」视图：列出变更集，点一条看详情（作者、日期、说明、更改文件），点文件看该变更集里的差异。
+// 只在 core 提供 tfs-history 时挂载；refreshRef 让页头的刷新按钮复用同一个刷新入口。
+function TfsHistoryView({
+  project,
+  refreshRef
+}: {
+  project: string
+  refreshRef: { current: (() => void) | null }
+}) {
+  const rpc = useCore((state) => state.rpc)
+  const [revision, setRevision] = useState(0)
+  const [history, setHistory] = useState<TfsHistoryState | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [more, setMore] = useState(false)
+  const [review, setReview] = useState<TfsHistoryReview | null>(null)
+  const [diff, setDiff] = useState<TfsHistoryDiff | null>(null)
+  const historyRequest = useRef(0)
+  const reviewRequest = useRef(0)
+  const diffRequest = useRef(0)
+
+  const reload = useCallback(() => setRevision((value) => value + 1), [])
+
+  useEffect(() => {
+    refreshRef.current = reload
+    return () => {
+      refreshRef.current = null
+    }
+  }, [refreshRef, reload])
+
+  // 进入历史页、切换项目或手动刷新时重读第一页，并关掉旧的详情/差异视图。
+  useEffect(() => {
+    if (!rpc || !project) return
+    let cancelled = false
+    const requestId = ++historyRequest.current
+    reviewRequest.current += 1
+    diffRequest.current += 1
+    setLoading(true)
+    setMore(false)
+    setHistory(null)
+    setReview(null)
+    setDiff(null)
+    void (async () => {
+      try {
+        const result = await rpc.call('tfs.history', { project, offset: 0, limit: HISTORY_PAGE_SIZE })
+        if (cancelled || historyRequest.current !== requestId) return
+        setHistory({ changesets: result.changesets, next: result.next, error: null })
+      } catch (failure) {
+        if (cancelled || historyRequest.current !== requestId) return
+        setHistory({ changesets: [], next: null, error: errorText(failure) })
+      } finally {
+        if (!cancelled && historyRequest.current === requestId) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [rpc, project, revision])
+
+  const loadMore = async () => {
+    if (!rpc || !project || !history || history.next === null || more) return
+    const offset = history.next
+    const requestId = ++historyRequest.current
+    setMore(true)
+    try {
+      const result = await rpc.call('tfs.history', { project, offset, limit: HISTORY_PAGE_SIZE })
+      if (historyRequest.current !== requestId) return
+      setHistory((current) => {
+        // 请求期间列表被刷新过时丢弃旧分页结果，避免同一页追加两次。
+        if (!current || current.next !== offset) return current
+        return { changesets: [...current.changesets, ...result.changesets], next: result.next, error: null }
+      })
+    } catch (failure) {
+      if (historyRequest.current !== requestId) return
+      const message = errorText(failure)
+      setHistory((current) => (current ? { ...current, error: message } : current))
+    } finally {
+      if (historyRequest.current === requestId) setMore(false)
+    }
+  }
+
+  const openChangeset = async (id: number) => {
+    if (!rpc || !project) return
+    const requestId = ++reviewRequest.current
+    diffRequest.current += 1
+    setDiff(null)
+    setReview({ id, detail: null, error: null })
+    try {
+      const detail = await rpc.call('tfs.changeset', { project, changeset: id })
+      if (reviewRequest.current !== requestId) return
+      setReview({ id, detail, error: null })
+    } catch (failure) {
+      if (reviewRequest.current !== requestId) return
+      setReview({ id, detail: null, error: errorText(failure) })
+    }
+  }
+
+  const closeReview = () => {
+    reviewRequest.current += 1
+    diffRequest.current += 1
+    setReview(null)
+    setDiff(null)
+  }
+
+  const openFileDiff = async (file: TfsChangesetFile) => {
+    if (!rpc || !project || !review?.detail) return
+    const changesetId = review.detail.changeset.id
+    const requestId = ++diffRequest.current
+    setDiff({ file, changesetId, text: '', truncated: false, loading: true, error: null })
+    try {
+      const result = await rpc.call('tfs.changesetDiff', { project, changeset: changesetId, file: file.serverPath })
+      if (diffRequest.current !== requestId) return
+      setDiff({
+        file,
+        changesetId,
+        text: result.diff,
+        truncated: result.truncated,
+        loading: false,
+        error: null,
+        emptyReason: result.emptyReason
+      })
+    } catch (failure) {
+      if (diffRequest.current !== requestId) return
+      setDiff({ file, changesetId, text: '', truncated: false, loading: false, error: errorText(failure) })
+    }
+  }
+
+  const closeDiff = () => {
+    diffRequest.current += 1
+    setDiff(null)
+  }
+
+  if (diff) {
+    return (
+      <div className="tfs-diff-view tfs-history-diff">
+        <div className="diff-head">
+          <span className="diff-file mono">{diff.file.path}</span>
+          <span className="tfs-diff-scope">变更集 {diff.changesetId} · {KIND_LABEL[diff.file.kind]}</span>
+          <button type="button" className="btn small ghost" onClick={closeDiff}>
+            返回变更集
+          </button>
+        </div>
+        {diff.loading ? (
+          <div className="note">正在读取差异…</div>
+        ) : diff.error ? (
+          <div className="tfs-error" role="alert">{diff.error}</div>
+        ) : (
+          <pre className="real-diff tfs-diff-text">
+            {diff.text || emptyHistoryDiffText(diff.emptyReason)}
+          </pre>
+        )}
+        {diff.truncated ? <div className="note">差异过大，只显示前面部分。</div> : null}
+      </div>
+    )
+  }
+
+  if (review) {
+    const detail = review.detail
+    return (
+      <div className="tfs-review">
+        <div className="diff-head">
+          <span className="diff-file mono">变更集 {review.id}</span>
+          <span className="tfs-diff-scope">变更集详情</span>
+          <button type="button" className="btn small ghost" onClick={closeReview}>
+            返回历史
+          </button>
+        </div>
+        {detail ? (
+          <>
+            <div className="tfs-review-meta">
+              <span>{detail.changeset.author || '未知用户'}</span>
+              {detail.changeset.date !== null ? (
+                <span>{new Date(detail.changeset.date).toLocaleString()}</span>
+              ) : null}
+            </div>
+            {detail.changeset.comment.trim() ? (
+              <pre className="tfs-review-message">{detail.changeset.comment.trim()}</pre>
+            ) : null}
+            <div className="section-label">更改文件 {detail.files.length}</div>
+            {detail.files.length > 0 ? (
+              <TfsChangesetTree files={detail.files} onOpen={(file) => void openFileDiff(file)} />
+            ) : (
+              <div className="tfs-empty">这个变更集没有改动文件。</div>
+            )}
+          </>
+        ) : review.error ? (
+          <div className="tfs-error" role="alert">{review.error}</div>
+        ) : (
+          <div className="note">正在读取变更集 {review.id}…</div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="tfs-history">
+      <div className="tfs-section-head">
+        <div className="tfs-section-title">
+          <span className="section-label">提交历史</span>
+          {history ? <span className="tfs-count-chip">{history.changesets.length} 条</span> : null}
+        </div>
+      </div>
+      {loading ? (
+        <div className="tfs-empty">正在读取 TFVC 历史记录…</div>
+      ) : history && history.changesets.length > 0 ? (
+        <div className="real-stack">
+          {history.changesets.map((changeset) => {
+            const when = changeset.date !== null ? new Date(changeset.date) : null
+            return (
+              <button
+                type="button"
+                className="real-file real-file-btn tfs-history-row"
+                key={changeset.id}
+                title={`查看变更集 ${changeset.id}：${changeset.comment || '（无签入说明）'}\n${changeset.author}${when ? ` · ${when.toLocaleString()}` : ''}`}
+                onClick={() => void openChangeset(changeset.id)}
+              >
+                <span className="real-file-meta mono">C{changeset.id}</span>
+                <span className="tfs-history-comment">{changeset.comment || '（无签入说明）'}</span>
+                <span className="tfs-history-author">{changeset.author}</span>
+                {when ? (
+                  <time className="tfs-history-date" dateTime={when.toISOString()}>
+                    {when.toLocaleDateString('zh-CN')}
+                  </time>
+                ) : null}
+                <Icon name="chevron" size={12} className="tfs-history-chevron" />
+              </button>
+            )
+          })}
+          {/* 分页失败时保留已读到的记录，只把错误补在列表下面。 */}
+          {history.error ? <div className="tfs-error" role="alert">{history.error}</div> : null}
+          {history.next !== null ? (
+            <button type="button" className="btn small ghost" disabled={more} onClick={() => void loadMore()}>
+              {more ? '读取中…' : '加载更多记录'}
+            </button>
+          ) : null}
+        </div>
+      ) : history?.error ? (
+        <div className="tfs-error" role="alert">{history.error}</div>
+      ) : history ? (
+        <div className="tfs-empty">这个项目还没有历史记录。</div>
+      ) : null}
+    </div>
+  )
+}
+
 // TFVC 的签入面板：列出项目下的挂起更改、默认排除忽略项，签入前不再需要去 VS 里逐个右键添加
 // 新文件——core 的文件监听已经把 AI 新建的文件 tf add 进来。
 export function TfsPanel({ project }: { project: string }) {
   const rpc = useCore((state) => state.rpc)
   const notify = useShell((state) => state.notify)
+  // 旧 core 没有 tfs-history 时只显示更改，不给出点了会报错的空历史页。
+  const historySupported = rpc?.features.includes('tfs-history') === true
+  const [view, setView] = useState<TfsView>('changes')
+  // 历史列表子组件挂载后把自己的刷新入口挂到这里，页头的刷新按钮按当前视图复用。
+  const historyRefresh = useRef<(() => void) | null>(null)
   const [status, setStatus] = useState<TfsStatus | null>(null)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [loading, setLoading] = useState(false)
@@ -401,6 +795,10 @@ export function TfsPanel({ project }: { project: string }) {
   useEffect(() => {
     localBusy.current = loading || refreshing || checkingIn || pulling || scanning || resolving || undoing || savingIgnoreFile
   }, [loading, refreshing, checkingIn, pulling, scanning, resolving, undoing, savingIgnoreFile])
+
+  useEffect(() => {
+    if (!historySupported && view === 'history') setView('changes')
+  }, [historySupported, view])
 
   // 扫描 TFVC 里“检测到但未加入”的文件（watcher 启动前创建、或事件漏掉），补 add 后再读状态。
   const scanAndRefresh = async () => {
@@ -824,24 +1222,58 @@ export function TfsPanel({ project }: { project: string }) {
           <button
             type="button"
             className="icon-btn tfs-refresh-btn"
-            aria-busy={refreshBusy || undefined}
-            aria-label={refreshBusy ? '刷新中' : '刷新'}
-            title={refreshBusy ? '刷新中…' : '刷新'}
-            disabled={busy}
-            onClick={() => void refresh()}
+            aria-busy={(view === 'changes' && refreshBusy) || undefined}
+            aria-label={view === 'changes' && refreshBusy ? '刷新中' : '刷新'}
+            title={
+              view === 'history'
+                ? '刷新历史'
+                : refreshBusy
+                  ? '刷新中…'
+                  : '刷新'
+            }
+            disabled={view === 'history' ? !historySupported : busy}
+            onClick={() => {
+              if (view === 'history') historyRefresh.current?.()
+              else void refresh()
+            }}
           >
-            {refreshBusy ? <span className="btn-spinner" aria-hidden="true" /> : <Icon name="refresh" size={14} />}
+            {view === 'changes' && refreshBusy ? (
+              <span className="btn-spinner" aria-hidden="true" />
+            ) : (
+              <Icon name="refresh" size={14} />
+            )}
           </button>
         </div>
       </header>
 
-      {error ? <div className="tfs-error" role="alert">{error}</div> : null}
-      {status?.busy ? <div className="note">tf 正在执行上一条命令，请稍候。</div> : null}
-      {undoing ? <div className="note">正在撤销所选挂起更改…</div> : null}
-      {loading && !status ? <div className="note">正在读取 TFVC 挂起更改…</div> : null}
+      {historySupported ? (
+        <div className="tfs-view-tabs" role="tablist" aria-label="TFS 视图">
+          {TFS_VIEWS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={view === entry.id}
+              onClick={() => {
+                setMenu(null)
+                setView(entry.id)
+              }}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {view === 'changes' && error ? <div className="tfs-error" role="alert">{error}</div> : null}
+      {view === 'changes' && status?.busy ? <div className="note">tf 正在执行上一条命令，请稍候。</div> : null}
+      {view === 'changes' && undoing ? <div className="note">正在撤销所选挂起更改…</div> : null}
+      {view === 'changes' && loading && !status ? <div className="note">正在读取 TFVC 挂起更改…</div> : null}
 
       <div className="tfs-scroll">
-      {status ? (
+      {view === 'history' && historySupported ? (
+        <TfsHistoryView project={project} refreshRef={historyRefresh} />
+      ) : status ? (
         diff ? (
           <div className="tfs-diff-view">
             <div className="diff-head">
@@ -1080,7 +1512,7 @@ export function TfsPanel({ project }: { project: string }) {
       ) : null}
 
       </div>
-      {status && !diff ? (
+      {view === 'changes' && status && !diff ? (
         <footer className="tfs-commit-bar">
           <AutoGrowTextarea
             className="real-input tfs-comment-input"

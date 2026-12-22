@@ -50,6 +50,7 @@ export function chatItemSearchTexts(item: ChatItem): string[] {
       return item.todos.flatMap((todo) => [todo.content, todo.activeForm ?? ''])
     case 'turn':
       return [item.error ?? '']
+    case 'contextClear':
     case 'state':
       return []
   }

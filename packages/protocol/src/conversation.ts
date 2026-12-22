@@ -188,7 +188,10 @@ export const ConversationStage = z.object({
   account: z.string().nullable().optional(),
   // What it showed from then on (items first seen at or after) was taken back when the user edited
   // the message there and sent it again (conversations.rewind).
-  rewoundAt: z.number().nullable().optional()
+  rewoundAt: z.number().nullable().optional(),
+  // 用户在这个 stage 执行 /clear 的时间：该时间之前的条目不再显示，下一次启动 Agent 也从全新
+  // 的 provider 会话开始，不再恢复旧会话。旧 core 不发送这个字段。
+  contextClearedAt: z.number().nullable().optional()
 })
 export type ConversationStage = z.infer<typeof ConversationStage>
 

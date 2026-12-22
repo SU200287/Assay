@@ -436,6 +436,11 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // file change under the step that was running when it happened. Older cores leave it out.
     history: z.array(z.object({ at: z.number(), todos: z.array(ChatTodo) })).max(500).optional()
   }),
+  // 用户执行的 /clear 上下文边界：之前的条目仍留在日志和历史里，但不再进入当前对话；
+  // 旧 core 不会发送这类条目，旧客户端解析时会按未知条目跳过。
+  Base.extend({
+    kind: z.literal('contextClear')
+  }),
   // The stage as it stands now, one per stage and not part of the conversation's flow: the
   // composer reads it for the options it offers and the progress it shows.
   Base.extend({

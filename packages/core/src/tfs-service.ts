@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { TextDecoder } from 'node:util'
-import type { FileDiff, TfsAddIgnoreResult, TfsAddResult, TfsChange, TfsChangeKind, TfsCheckinResult, TfsDetection, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
+import type { FileDiff, TfsAddIgnoreResult, TfsAddResult, TfsChange, TfsChangeKind, TfsChangeset, TfsChangesetDetail, TfsChangesetFile, TfsCheckinResult, TfsDetection, TfsHistory, TfsIgnoreFile, TfsResolveMode, TfsStatus } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { TfsSettingsStore } from './tfs-settings'
 
@@ -13,14 +13,16 @@ import type { TfsSettingsStore } from './tfs-settings'
 // several may run at once. Check-in selects files, and tf commands stay serialized per workspace.
 
 type TfsRun = { stdout: Buffer; stderr: Buffer; code: number }
-type TfsRunner = (file: string, args: readonly string[], timeout: number) => Promise<TfsRun>
+type TfsRunner = (file: string, args: readonly string[], timeout: number, cwd?: string) => Promise<TfsRun>
 
 const TF_TIMEOUT_MS = 60_000
 const TF_STATUS_TIMEOUT_MS = 180_000
+const TF_HISTORY_TIMEOUT_MS = 180_000
 const TF_GET_TIMEOUT_MS = 600_000
 const TF_CHECKIN_TIMEOUT_MS = 300_000
 const TF_MAX_BUFFER = 32 * 1024 * 1024
 const MAX_DIFF_CHARS = 256 * 1024
+const MAX_HISTORY_PAGE = 100
 const TF_IGNORE_FILE = '.tfignore'
 const MAX_IGNORE_FILE_BYTES = 64 * 1024
 const WATCH_DEBOUNCE_MS = 700
@@ -206,6 +208,84 @@ export class TfsService {
       const text = stripTfDiffHeader(raw)
       if (result.code !== 0 && !text) throw new Rejection('tfs-diff-failed', commandError('读取差异失败', result))
       // tf 成功但没有统一差异时只会打印文件头；据此区分内容一致与二进制，避免界面只能含糊提示。
+      const emptyReason: FileDiff['emptyReason'] = text ? undefined : /二进制|binary/i.test(raw) ? 'binary' : 'identical'
+      return {
+        diff: text.slice(0, MAX_DIFF_CHARS),
+        truncated: text.length > MAX_DIFF_CHARS,
+        ...(emptyReason ? { emptyReason } : {})
+      } satisfies FileDiff
+    })
+  }
+
+  // The project's TFVC history, newest first. tf history has no offset, so read offset+limit+1
+  // changesets and slice, which also tells us whether another page exists.
+  async history(project: string, offset = 0, limit = 50): Promise<TfsHistory> {
+    const detection = await this.requireDetection(project)
+    const tfPath = detection.tfPath
+    if (!tfPath) throw new Rejection('tfs-tf-missing', '没有找到 tf.exe，请安装 Visual Studio 的 TFVC 组件。')
+    const start = Math.max(0, Math.floor(offset))
+    const wanted = Math.min(MAX_HISTORY_PAGE, Math.max(1, Math.floor(limit)))
+    const scope = projectServerPath(detection) ?? detection.serverPath ?? detection.project
+    return this.queued(this.queueKey(detection), async () => {
+      const result = await this.runner(
+        tfPath,
+        ['vc', 'history', scope, '/recursive', '/noprompt', '/format:detailed', `/stopafter:${start + wanted + 1}`],
+        TF_HISTORY_TIMEOUT_MS,
+        detection.project
+      )
+      const raw = decode(result.stdout)
+      const parsed = parseHistoryDetailed(raw, detection)
+      if (result.code !== 0 && parsed.length === 0) {
+        // 没有历史的目录上 tf history 可能以非零状态退出并打印提示，不应当成读取失败。
+        if (/no history|没有.{0,6}历史|未找到.{0,6}历史|找不到.{0,6}历史|无历史记录/i.test(`${raw}\n${decode(result.stderr)}`)) {
+          return { changesets: [], next: null } satisfies TfsHistory
+        }
+        throw new Rejection('tfs-history-failed', commandError('读取历史记录失败', result))
+      }
+      const all = parsed.map((entry) => entry.changeset)
+      const page = all.slice(start, start + wanted)
+      return {
+        changesets: page,
+        next: all.length > start + wanted ? start + wanted : null
+      } satisfies TfsHistory
+    })
+  }
+
+  // One changeset with its changed items. cwd is the project so tf resolves the workspace's collection.
+  async changeset(project: string, id: number): Promise<TfsChangesetDetail> {
+    const detection = await this.requireDetection(project)
+    const tfPath = detection.tfPath
+    if (!tfPath) throw new Rejection('tfs-tf-missing', '没有找到 tf.exe，请安装 Visual Studio 的 TFVC 组件。')
+    return this.queued(this.queueKey(detection), async () => {
+      const result = await this.runner(tfPath, ['vc', 'changeset', String(id), '/noprompt'], TF_HISTORY_TIMEOUT_MS, detection.project)
+      if (result.code !== 0) throw new Rejection('tfs-changeset-failed', commandError('读取变更集失败', result))
+      const parsed = parseHistoryDetailed(decode(result.stdout), detection)
+      const entry = parsed.find((each) => each.changeset.id === id) ?? parsed[0]
+      if (!entry) throw new Rejection('tfs-changeset-failed', `没有读到变更集 ${id} 的内容。`)
+      return { changeset: entry.changeset, files: entry.files } satisfies TfsChangesetDetail
+    })
+  }
+
+  // A file's unified diff in one changeset, compared with the version in changeset-1. The range
+  // version spec on the itemspec compares both endpoints without needing a local working copy.
+  async changesetDiff(project: string, changeset: number, file: string): Promise<FileDiff> {
+    const detection = await this.requireDetection(project)
+    const tfPath = detection.tfPath
+    if (!tfPath) throw new Rejection('tfs-tf-missing', '没有找到 tf.exe，请安装 Visual Studio 的 TFVC 组件。')
+    const target = file.trim()
+    if (!target.startsWith('$/') || target.length > 32_768) throw new Rejection('tfs-file-outside', `${file} 不是 TFVC 服务器路径。`)
+    if (changeset <= 1) throw new Rejection('tfs-diff-failed', '这是第一个变更集，没有更早的版本可比较。')
+    const itemspec = `${target};C${changeset - 1}~C${changeset}`
+    return this.queued(this.queueKey(detection), async () => {
+      const result = await this.runner(
+        tfPath,
+        ['vc', 'diff', itemspec, '/format:Unified', '/noprompt'],
+        TF_TIMEOUT_MS,
+        detection.project
+      )
+      const raw = decode(result.stdout)
+      const text = stripTfDiffHeader(raw)
+      if (result.code !== 0 && !text) throw new Rejection('tfs-diff-failed', commandError('读取差异失败', result))
       const emptyReason: FileDiff['emptyReason'] = text ? undefined : /二进制|binary/i.test(raw) ? 'binary' : 'identical'
       return {
         diff: text.slice(0, MAX_DIFF_CHARS),
@@ -692,17 +772,251 @@ export function parseStatusXml(xml: string, project: string): TfsChange[] {  con
   return changes.sort((left, right) => left.path.localeCompare(right.path))
 }
 
+// tf 的状态标记是英文（Add/Edit），历史与变更集输出会随系统语言给出 Added/Modified/已修改 等，
+// 两种写法都映射到同一个类别；Renamed 优先于 Delete，避免 “Delete, source rename” 被当成删除。
 export function changeKind(raw: string): TfsChangeKind {
   const value = raw.toLowerCase()
-  if (/\bconflict\b/.test(value)) return 'conflict'
-  if (/\badd\b/.test(value)) return 'add'
-  if (/\bdelete\b/.test(value)) return 'delete'
-  if (/\brename\b/.test(value)) return 'rename'
-  if (/\bmerge\b/.test(value)) return 'merge'
-  if (/\bbranch\b/.test(value)) return 'branch'
-  if (/\block\b/.test(value)) return 'lock'
-  if (/\bedit\b/.test(value)) return 'edit'
+  if (/\bconflict\b|冲突/.test(value)) return 'conflict'
+  if (/\brename(?:d)?\b|重命名/.test(value)) return 'rename'
+  if (/\badd(?:ed)?\b|添加|新增/.test(value)) return 'add'
+  if (/\bdelete(?:d)?\b|删除/.test(value)) return 'delete'
+  if (/\bmerge(?:d)?\b|合并/.test(value)) return 'merge'
+  if (/\bbranch(?:ed)?\b|分支/.test(value)) return 'branch'
+  if (/\block(?:ed)?\b|锁定/.test(value)) return 'lock'
+  if (/\bmodif(?:ied|y)\b|\bedit\b|修改|编辑/.test(value)) return 'edit'
   return 'other'
+}
+
+export type ParsedTfsChangeset = { changeset: TfsChangeset; files: TfsChangesetFile[] }
+
+type TfsHistoryMapping = {
+  project: string
+  serverPath: string | null
+  workspaceRoot?: string | null
+}
+
+const CHANGESET_HEADER = /^\s*(?:Changeset|变更集)\s*[:：]\s*(\d+)\s*$/i
+const USER_LINE = /^\s*(?:User|用户)\s*[:：]\s*(.*)$/i
+const DATE_LINE = /^\s*(?:Date|日期)\s*[:：]\s*(.*)$/i
+const COMMENT_LINE = /^\s*(?:Comment|注释|签入注释)\s*[:：]\s*(.*)$/i
+const ITEMS_LINE = /^\s*(?:Items|项|更改)\s*[:：]\s*$/i
+const OTHER_SECTIONS = [
+  'Work Items',
+  '工作项',
+  '相关工作项',
+  '相关的工作项',
+  'Check-in Notes',
+  '签入说明',
+  'Policy Warnings',
+  '策略警告',
+  'Override Reason',
+  '覆盖原因'
+]
+const OTHER_SECTION_LINE = new RegExp(`^\\s*(?:${OTHER_SECTIONS.join('|')})\\s*[:：]?\\s*$`, 'i')
+const CHANGE_LABELS = [
+  'Added',
+  'Modified',
+  'Deleted',
+  'Renamed',
+  'Merged',
+  'Branched',
+  'Locked',
+  'Encoding',
+  'Edit',
+  'Add',
+  'Delete',
+  'Rename',
+  'Merge',
+  'Branch',
+  'Lock',
+  '已添加',
+  '已修改',
+  '已删除',
+  '已重命名',
+  '添加',
+  '修改',
+  '删除',
+  '重命名',
+  '合并',
+  '分支',
+  '锁定',
+  '编辑'
+]
+const PATH_FIRST_ITEM = new RegExp(`^(\\$\\/.+?)\\s+((?:${CHANGE_LABELS.join('|')})(?:\\s*[,，]\\s*.+)?)$`, 'i')
+
+type ChangesetDraft = {
+  id: number
+  author: string
+  dateText: string
+  commentLines: string[]
+  files: TfsChangesetFile[]
+}
+
+// Parses both `tf history /format:detailed` and `tf changeset <id> /noprompt`: both print a
+// Changeset/User/Date/Comment block followed by Items, though items are keyword-first in history
+// (`edit $/path`) and path-first in changeset (`$/path    Modified`).
+export function parseHistoryDetailed(output: string, mapping: TfsHistoryMapping): ParsedTfsChangeset[] {
+  const parsed: ParsedTfsChangeset[] = []
+  let draft: ChangesetDraft | null = null
+  let section: 'none' | 'comment' | 'items' = 'none'
+
+  const flush = () => {
+    if (!draft) return
+    parsed.push({
+      changeset: {
+        id: draft.id,
+        author: draft.author.trim(),
+        date: parseTfDate(draft.dateText),
+        comment: draft.commentLines.join('\n').trim()
+      },
+      files: draft.files
+    })
+    draft = null
+    section = 'none'
+  }
+
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.replace(/\r$/, '')
+    const header = CHANGESET_HEADER.exec(line)
+    if (header?.[1]) {
+      flush()
+      draft = { id: Number(header[1]), author: '', dateText: '', commentLines: [], files: [] }
+      continue
+    }
+    if (!draft) continue
+    if (OTHER_SECTION_LINE.test(line)) {
+      section = 'none'
+      continue
+    }
+    if (ITEMS_LINE.test(line)) {
+      section = 'items'
+      continue
+    }
+    if (section === 'comment') {
+      draft.commentLines.push(line)
+      continue
+    }
+    if (section === 'items') {
+      const item = parseItemLine(line)
+      if (item) {
+        draft.files.push({
+          path: changesetFilePath(item.serverPath, mapping),
+          serverPath: item.serverPath,
+          kind: changeKind(item.change),
+          raw: item.change
+        })
+        continue
+      }
+      // 非项行回到字段解析，兼容不同 tf 版本把其它字段放在项之后。
+      section = 'none'
+    }
+    const user = USER_LINE.exec(line)
+    if (user) {
+      draft.author = (user[1] ?? '').trim()
+      continue
+    }
+    const date = DATE_LINE.exec(line)
+    if (date) {
+      draft.dateText = (date[1] ?? '').trim()
+      continue
+    }
+    const comment = COMMENT_LINE.exec(line)
+    if (comment) {
+      const value = (comment[1] ?? '').trim()
+      if (value) draft.commentLines.push(value)
+      section = 'comment'
+    }
+  }
+  flush()
+  return parsed
+}
+
+// 项目在服务器上的路径：映射根可能是多个项目共用的上级，项目本身可能是其子目录。
+function projectServerPath(mapping: TfsHistoryMapping): string | null {
+  const root = mapping.serverPath?.replace(/\/+$/, '')
+  if (!root) return null
+  if (!mapping.workspaceRoot) return root
+  const relative = relativeInside(mapping.workspaceRoot, path.resolve(mapping.project))
+  return relative ? `${root}/${relative}` : root
+}
+
+// 服务器路径在项目映射内时换算成相对项目根的路径；项目外或映射外的项保留完整服务器路径。
+export function changesetFilePath(serverPath: string, mapping: TfsHistoryMapping): string {
+  const projectRoot = projectServerPath(mapping)
+  if (!projectRoot) return serverPath
+  const lowerPath = serverPath.toLowerCase()
+  const lowerProjectRoot = projectRoot.toLowerCase()
+  if (lowerPath === lowerProjectRoot) return ''
+  if (lowerPath.startsWith(`${lowerProjectRoot}/`)) return serverPath.slice(projectRoot.length + 1)
+  return serverPath
+}
+
+function parseItemLine(line: string): { serverPath: string; change: string } | null {
+  const trimmed = line.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('$/')) {
+    // `tf changeset` 输出：路径在前、变更类型在后，二者之间用多个空格或制表符对齐。
+    const aligned = /^(\$\/.+?)(?:\s{2,}|\t+)(.+)$/.exec(trimmed)
+    if (aligned?.[1] && aligned[2]) return { serverPath: cleanItemPath(aligned[1]), change: aligned[2].trim() }
+    const trailing = PATH_FIRST_ITEM.exec(trimmed)
+    if (trailing?.[1] && trailing[2]) return { serverPath: cleanItemPath(trailing[1]), change: trailing[2].trim() }
+    return { serverPath: cleanItemPath(trimmed), change: '' }
+  }
+  // `tf history /format:detailed` 输出：变更类型在前、路径在后。
+  const index = trimmed.indexOf('$/')
+  if (index <= 0) return null
+  const change = trimmed.slice(0, index).trim()
+  const serverPath = cleanItemPath(trimmed.slice(index))
+  if (!serverPath) return null
+  return { serverPath, change }
+}
+
+function cleanItemPath(value: string): string {
+  // 历史项可能带 `;X15` 版本后缀；去掉后才能用同一个路径请求差异。
+  return value.trim().replace(/;[A-Za-z]\d+$/, '')
+}
+
+// tf 的日期随系统语言变化：ISO、英文长日期、中文“2024年12月10日 上午 9:00:00” 都按本地时间解析。
+export function parseTfDate(text: string): number | null {
+  const value = text.trim().replace(/\s+/g, ' ')
+  if (!value) return null
+  const chinese = /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:\s*(上午|下午))?\s*(.*)$/.exec(value)
+  if (chinese) {
+    const year = Number(chinese[1])
+    const month = Number(chinese[2])
+    const day = Number(chinese[3])
+    const half = chinese[4]
+    const time = /^(\d{1,2})\s*[:：]\s*(\d{1,2})(?:\s*[:：]\s*(\d{1,2}))?/.exec((chinese[5] ?? '').trim())
+    let hour = time ? Number(time[1]) : 0
+    const minute = time ? Number(time[2]) : 0
+    const second = time?.[3] !== undefined ? Number(time[3]) : 0
+    if (half === '下午' && hour < 12) hour += 12
+    if (half === '上午' && hour === 12) hour = 0
+    const date = new Date(year, month - 1, day, hour, minute, second)
+    return Number.isNaN(date.getTime()) ? null : date.getTime()
+  }
+  // ISO 的 7 位小数秒在部分 Node 版本里解析失败，先截到 3 位。
+  const normalized = value.replace(/(\.\d{3})\d+/, '$1')
+  const direct = Date.parse(normalized)
+  if (!Number.isNaN(direct)) return direct
+  const weekday = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*(.+)$/i.exec(normalized)
+  if (weekday?.[1]) {
+    const withoutWeekday = Date.parse(weekday[1])
+    if (!Number.isNaN(withoutWeekday)) return withoutWeekday
+  }
+  const numeric = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(normalized)
+  if (numeric) {
+    const date = new Date(
+      Number(numeric[1]),
+      Number(numeric[2]) - 1,
+      Number(numeric[3]),
+      Number(numeric[4]),
+      Number(numeric[5]),
+      Number(numeric[6] ?? 0)
+    )
+    return Number.isNaN(date.getTime()) ? null : date.getTime()
+  }
+  return null
 }
 
 // The same small glob set .tfignore uses: * and ? within a segment, ** across segments, a leading
@@ -851,9 +1165,16 @@ function decode(buffer: Buffer): string {
   }
 }
 
-function runTf(file: string, args: readonly string[], timeout: number): Promise<TfsRun> {
+function runTf(file: string, args: readonly string[], timeout: number, cwd?: string): Promise<TfsRun> {
   return new Promise((resolve) => {
-    execFile(file, [...args], { encoding: 'buffer', timeout, windowsHide: true, maxBuffer: TF_MAX_BUFFER }, (error, stdout, stderr) => {
+    const options = {
+      encoding: 'buffer' as const,
+      timeout,
+      windowsHide: true,
+      maxBuffer: TF_MAX_BUFFER,
+      ...(cwd ? { cwd } : {})
+    }
+    execFile(file, [...args], options, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
       resolve({
         stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout ?? '')),

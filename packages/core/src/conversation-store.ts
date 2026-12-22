@@ -27,7 +27,8 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, surface, w
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
   session_id AS sessionId, received_sequence AS receivedSequence, started_at AS startedAt,
   ended_at AS endedAt, exit_code AS exitCode, plan_only AS planOnly, provider_route AS route, account, backend,
-  workspace_path AS workspacePath, rewound_at AS rewoundAt, launch_pending_at AS launchPendingAt FROM conversation_stages`
+  workspace_path AS workspacePath, rewound_at AS rewoundAt, context_cleared_at AS contextClearedAt,
+  launch_pending_at AS launchPendingAt FROM conversation_stages`
 const MESSAGE_SELECT = `SELECT sequence, conversation_id AS conversationId, stage_id AS stageId,
   role, agent, text, event_key AS eventKey, complete, created_at AS createdAt FROM conversation_messages`
 
@@ -655,6 +656,11 @@ export class ConversationStore {
   // What the stage showed from `at` on was taken back by an edit of the user's message there.
   rewindStage(id: string, at: number): void {
     this.db.prepare('UPDATE conversation_stages SET rewound_at = ? WHERE id = ?').run(at, id)
+  }
+
+  // /clear 结束该 stage 的上下文并清空刻度：下一次启动从全新的 provider 会话开始。
+  markStageContextCleared(id: string, at: number): void {
+    this.db.prepare("UPDATE conversation_stages SET context_cleared_at = ?, context_usage = 'null' WHERE id = ?").run(at, id)
   }
 
   deleteMessages(stageId: string, eventKeys: readonly string[]): void {

@@ -184,6 +184,21 @@ describe('ChatHost', () => {
     expect(restarted.lastTurn(STAGE.conversationId)).toBeNull()
   })
 
+  it('writes a contextClear divider into an ended stage and emits it on its own', async () => {
+    const recorded = recordingSink()
+    const { host, sessionId } = await started(recorded.sink)
+    await host.send(STAGE.conversationId, 'hello')
+    await flushMicrotasks()
+    host.handleExit(sessionId, 0)
+    const before = recorded.items.length
+    const marker = host.contextClear({ ...STAGE, ended: true }, 12_345)
+    expect(marker).toMatchObject({ kind: 'contextClear', at: 12_345 })
+    expect(recorded.items.slice(before)).toEqual([marker])
+    // 重新从日志重建时，分界排在原来的条目末尾。
+    const replayed = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    expect(kinds(replayed.items({ ...STAGE, ended: true }))).toEqual(['user', 'assistant', 'turn', 'contextClear'])
+  })
+
   it('reports a live turn start and completion separately from the session', async () => {
     const { host, sessionId } = await started()
     const reply = daemon.reply

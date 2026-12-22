@@ -535,6 +535,7 @@ function Item({ conversationId, item, completedAt, blockKey }: { conversationId:
       return <ChatTodosLine item={item} />
     case 'usageLimit':
       return <ChatUsageLimitEntry conversationId={conversationId} item={item} />
+    case 'contextClear':
     case 'state':
       return null
   }

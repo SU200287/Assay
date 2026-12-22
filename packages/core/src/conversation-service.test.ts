@@ -4537,4 +4537,59 @@ describe('ConversationService', () => {
     expect(earlier.hits).toMatchObject([{ conversationId: recorded.id, itemId: 'u:ref-1', role: 'user' }])
   })
 
+  it('clears the context on the host without sending /clear, then starts a fresh provider session', async () => {
+    const created = await service.create('claude', [])
+    await service.send(created.id, 'before clear')
+    await settle()
+    const firstArgs = daemon.spawns[0]!.args
+    const firstSessionId = firstArgs[firstArgs.indexOf('--session-id') + 1]
+    const spawned = daemon.spawns.length
+
+    await service.clearContext(created.id)
+    // 本地停止空闲 Agent，不把 /clear 作为消息发给 CLI。
+    expect(daemon.killed).toHaveLength(1)
+    expect(daemon.writes.some(({ frame }) => JSON.stringify(frame).includes('/clear'))).toBe(false)
+    expect(service.get(created.id)).toMatchObject({ sessionId: null, context: null })
+    expect(service.stages(created.id)[0]?.contextClearedAt).toEqual(expect.any(Number))
+
+    // 当前对话只保留分界条目；更早的消息仍留在消息表里供导出、统计使用。
+    const visible = service.chatPageItems(created.id).items
+    expect(visible.filter((item) => item.kind !== 'state').map((item) => item.kind)).toEqual(['contextClear'])
+    expect(service.chatUserItems(created.id).items).toEqual([])
+    expect(service.searchChatItems(created.id, 'before clear')).toEqual({ hits: [], truncated: false })
+    expect(service.messages(created.id).map((message) => message.text))
+      .toEqual(['before clear', 'echo: before clear'])
+
+    // 下一条消息由新 stage 从全新 provider 会话开始，不恢复旧会话。
+    await service.continue(created.id)
+    await service.send(created.id, 'after clear')
+    await settle()
+    expect(daemon.spawns).toHaveLength(spawned + 1)
+    const nextArgs = daemon.spawns.at(-1)!.args
+    expect(nextArgs).not.toContain('--resume')
+    const nextSessionId = nextArgs[nextArgs.indexOf('--session-id') + 1]
+    expect(nextSessionId).not.toBe(firstSessionId)
+    expect(service.stages(created.id)).toHaveLength(2)
+    expect(service.stages(created.id)[1]?.contextClearedAt ?? null).toBeNull()
+
+    const after = service.chatPageItems(created.id).items
+    expect(after.filter((item) => item.kind === 'contextClear')).toHaveLength(1)
+    expect(after.flatMap((item) => (item.kind === 'user' ? [item.text] : []))).toEqual(['after clear'])
+    expect(after.some((item) => item.kind === 'assistant' && item.text === 'echo: after clear')).toBe(true)
+    expect(service.chatUserItems(created.id).items.flatMap((item) => (item.kind === 'user' ? [item.text] : []))).toEqual(['after clear'])
+    expect(service.searchChatItems(created.id, 'before clear')).toEqual({ hits: [], truncated: false })
+    expect(service.searchChatItems(created.id, 'after clear').hits.length).toBeGreaterThan(0)
+  })
+
+  it('refuses to clear the context while a turn is running', async () => {
+    const created = await service.create('claude', [])
+    daemon.reply = () => {}
+    await service.send(created.id, 'working')
+    await settle()
+    expect(service.get(created.id).chat?.turn).toBe('running')
+    await expect(service.clearContext(created.id)).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(daemon.killed).toHaveLength(0)
+    expect(daemon.spawns).toHaveLength(1)
+  })
+
 })

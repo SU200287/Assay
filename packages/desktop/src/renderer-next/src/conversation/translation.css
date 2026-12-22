@@ -1,0 +1,10 @@
+/* 回复与计划翻译按钮：沿用消息操作条的交互，只补进行中与失败的提示状态。 */
+
+.translate-pending {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.translate-action[data-failed='true'] {
+  color: var(--danger);
+}

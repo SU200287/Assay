@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { TfsService, changeKind, detectedServerPaths, isIgnored, parseChangeset, parseStatusXml, parseWorkfold, stripTfDiffHeader } from './tfs-service'
+import { TfsService, changeKind, changesetFilePath, detectedServerPaths, isIgnored, parseChangeset, parseHistoryDetailed, parseStatusXml, parseTfDate, parseWorkfold, stripTfDiffHeader } from './tfs-service'
 import { TfsSettingsStore } from './tfs-settings'
 
 describe('TFVC parsing', () => {
@@ -76,6 +76,93 @@ describe('TFVC parsing', () => {
     expect(stripTfDiffHeader('no unified diff here')).toBe('')
   })
 
+  it('reads changesets, comments and items from tf history detailed output', () => {
+    const mapping = { project: 'E:\\code\\repo', serverPath: '$/Project', workspaceRoot: 'E:\\code\\repo' }
+    const output = [
+      'Changeset: 30',
+      'User: DOMAIN\\alice',
+      'Date: Monday, April 23, 2012 1:23:05 PM',
+      'Comment:',
+      '修复订单合计',
+      'Items:',
+      'edit $/Project/src/Order.cs',
+      'rename $/Project/src/New.cs',
+      '  delete, source rename $/Project/src/Old.cs;X15',
+      'Check-in Notes:',
+      'Code Reviewer: Bob',
+      'Changeset: 29',
+      '用户: DOMAIN\\bob',
+      '日期: 2024年12月10日 上午 9:05:00',
+      '注释: 初始化',
+      '项:',
+      '    $/Project/src/App.cs         Modified',
+      '    $/Project/bin/out.dll        已修改, 已重命名'
+    ].join('\r\n')
+    const parsed = parseHistoryDetailed(output, mapping)
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0]?.changeset).toEqual({
+      id: 30,
+      author: 'DOMAIN\\alice',
+      date: Date.parse('2012-04-23T13:23:05'),
+      comment: '修复订单合计'
+    })
+    expect(parsed[0]?.files).toEqual([
+      { path: 'src/Order.cs', serverPath: '$/Project/src/Order.cs', kind: 'edit', raw: 'edit' },
+      { path: 'src/New.cs', serverPath: '$/Project/src/New.cs', kind: 'rename', raw: 'rename' },
+      { path: 'src/Old.cs', serverPath: '$/Project/src/Old.cs', kind: 'rename', raw: 'delete, source rename' }
+    ])
+    expect(parsed[1]).toEqual({
+      changeset: {
+        id: 29,
+        author: 'DOMAIN\\bob',
+        date: new Date(2024, 11, 10, 9, 5, 0).getTime(),
+        comment: '初始化'
+      },
+      files: [
+        { path: 'src/App.cs', serverPath: '$/Project/src/App.cs', kind: 'edit', raw: 'Modified' },
+        { path: 'bin/out.dll', serverPath: '$/Project/bin/out.dll', kind: 'rename', raw: '已修改, 已重命名' }
+      ]
+    })
+  })
+
+  it('reads tf changeset output with path-first items and keeps items outside the project', () => {
+    const mapping = { project: 'E:\\code\\repo', serverPath: '$/Project', workspaceRoot: 'E:\\code\\repo' }
+    const output = [
+      'Changeset: 8675309',
+      'User: DOMAIN\\JohnG',
+      'Date: 01/21/2004 21:03:45',
+      'Comment:  This check-in fixes issues.',
+      'Items:',
+      '    $/Project/src/bif.cs           Added',
+      '    $/Project/src/buf.cs           Modified, Renamed',
+      '    $/Other/file.cs               Deleted',
+      'Work Items:',
+      '    34527     The message'
+    ].join('\r\n')
+    const parsed = parseHistoryDetailed(output, mapping)
+    expect(parsed).toHaveLength(1)
+    expect(parsed[0]?.changeset.comment).toBe('This check-in fixes issues.')
+    expect(parsed[0]?.files).toEqual([
+      { path: 'src/bif.cs', serverPath: '$/Project/src/bif.cs', kind: 'add', raw: 'Added' },
+      { path: 'src/buf.cs', serverPath: '$/Project/src/buf.cs', kind: 'rename', raw: 'Modified, Renamed' },
+      { path: '$/Other/file.cs', serverPath: '$/Other/file.cs', kind: 'delete', raw: 'Deleted' }
+    ])
+    const root = path.resolve('repo')
+    expect(changesetFilePath('$/Project/sub/File.cs', {
+      project: path.join(root, 'sub'),
+      serverPath: '$/Project',
+      workspaceRoot: root
+    })).toBe('File.cs')
+  })
+
+  it('parses localized and ISO tf dates', () => {
+    expect(parseTfDate('2024年12月10日 下午 1:30:05')).toBe(new Date(2024, 11, 10, 13, 30, 5).getTime())
+    expect(parseTfDate('2024-12-10T09:52:39.0000000+08:00')).toBe(Date.parse('2024-12-10T01:52:39Z'))
+    expect(parseTfDate('2024/12/10 09:05:00')).toBe(new Date(2024, 11, 10, 9, 5, 0).getTime())
+    expect(parseTfDate('')).toBeNull()
+    expect(parseTfDate('没有日期')).toBeNull()
+  })
+
   it('reads only detected server paths from tf status detailed text', () => {
     const output = [
       '-------------------------------------------------------------------------------',
@@ -106,11 +193,13 @@ describe('TfsService', () => {
   let root: string
   let project: string
   let settings: TfsSettingsStore
-  let calls: { file: string; args: string[] }[]
-  let runner: (file: string, args: readonly string[], timeout: number) => Promise<{ stdout: Buffer; stderr: Buffer; code: number }>
+  let calls: { file: string; args: string[]; cwd?: string }[]
+  let runner: (file: string, args: readonly string[], timeout: number, cwd?: string) => Promise<{ stdout: Buffer; stderr: Buffer; code: number }>
   let xml: string
   let previewConflict: string | null
   let diffOutput: string | null
+  let historyOutput: string
+  let changesetOutput: string
 
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-tfs-'))
@@ -121,6 +210,8 @@ describe('TfsService', () => {
     calls = []
     previewConflict = null
     diffOutput = null
+    historyOutput = ''
+    changesetOutput = ''
     xml = [
       '<Status>',
       '  <PendingSet computer="PC" name="WS" owner="DOMAIN\\user">',
@@ -131,9 +222,11 @@ describe('TfsService', () => {
       '  </PendingSet>',
       '</Status>'
     ].join('\n')
-    runner = async (file, args) => {
-      calls.push({ file, args: [...args] })
+    runner = async (file, args, _timeout, cwd) => {
+      calls.push({ file, args: [...args], ...(cwd ? { cwd } : {}) })
       const command = args[1]
+      if (command === 'history') return { stdout: Buffer.from(historyOutput), stderr: Buffer.alloc(0), code: 0 }
+      if (command === 'changeset') return { stdout: Buffer.from(changesetOutput), stderr: Buffer.alloc(0), code: 0 }
       if (command === 'workfold') {
         return {
           stdout: Buffer.from([
@@ -369,6 +462,79 @@ describe('TfsService', () => {
     await tfs.diff(project, 'src', true)
     const diff = calls.find((call) => call.args[1] === 'diff')
     expect(diff?.args).toEqual(['vc', 'diff', path.join(project, 'src'), '/recursive', '/format:Unified', '/noprompt'])
+  })
+
+  it('pages through TFVC history with stopafter and reports whether more remain', async () => {
+    historyOutput = [
+      'Changeset: 103',
+      'User: DOMAIN\\alice',
+      'Date: 2024-12-12 09:00:00',
+      'Comment: 第三次',
+      'Changeset: 102',
+      'User: DOMAIN\\bob',
+      'Date: 2024-12-11 09:00:00',
+      'Comment: 第二次',
+      'Changeset: 101',
+      'User: DOMAIN\\alice',
+      'Date: 2024-12-10 09:00:00',
+      'Comment: 第一次'
+    ].join('\r\n')
+    const tfs = service()
+    const first = await tfs.history(project, 0, 2)
+    expect(first.changesets.map((each) => each.id)).toEqual([103, 102])
+    expect(first.next).toBe(2)
+    expect(first.changesets[0]?.comment).toBe('第三次')
+    expect(calls.find((call) => call.args[1] === 'history')?.args).toEqual([
+      'vc', 'history', '$/Project', '/recursive', '/noprompt', '/format:detailed', '/stopafter:3'
+    ])
+    expect(calls.find((call) => call.args[1] === 'history')?.cwd).toBe(project)
+
+    const second = await tfs.history(project, 2, 2)
+    expect(second.changesets.map((each) => each.id)).toEqual([101])
+    expect(second.next).toBeNull()
+    expect(calls.filter((call) => call.args[1] === 'history').at(-1)?.args.at(-1)).toBe('/stopafter:5')
+  })
+
+  it('treats a no-history message as an empty history', async () => {
+    const tfs = new TfsService(settings, () => {}, {
+      tfPath: 'tf.exe',
+      platform: 'win32',
+      runner: async (file, args, timeout, cwd) => {
+        if (args[1] === 'history') return { stdout: Buffer.from('没有历史记录。'), stderr: Buffer.alloc(0), code: 1 }
+        return runner(file, args, timeout, cwd)
+      }
+    })
+    await expect(tfs.history(project)).resolves.toEqual({ changesets: [], next: null })
+  })
+
+  it('reads a changeset detail with its changed files', async () => {
+    changesetOutput = [
+      'Changeset: 30',
+      'User: DOMAIN\\alice',
+      'Date: 2024-12-10 09:52:39',
+      'Comment:  修复订单合计',
+      'Items:',
+      '    $/Project/src/Order.cs           Modified',
+      '    $/Project/src/New.cs             Added'
+    ].join('\r\n')
+    const tfs = service()
+    const detail = await tfs.changeset(project, 30)
+    expect(detail.changeset).toMatchObject({ id: 30, author: 'DOMAIN\\alice', comment: '修复订单合计' })
+    expect(detail.files.map((file) => `${file.path}:${file.kind}`)).toEqual(['src/Order.cs:edit', 'src/New.cs:add'])
+    const call = calls.find((each) => each.args[1] === 'changeset')
+    expect(call?.args).toEqual(['vc', 'changeset', '30', '/noprompt'])
+    expect(call?.cwd).toBe(project)
+  })
+
+  it('diffs a changeset file between the previous version and the changeset', async () => {
+    const tfs = service()
+    const result = await tfs.changesetDiff(project, 30, '$/Project/src/Order.cs')
+    expect(result.diff).toContain('@@ -1 +1 @@')
+    const diff = calls.find((call) => call.args[1] === 'diff')
+    expect(diff?.args).toEqual(['vc', 'diff', '$/Project/src/Order.cs;C29~C30', '/format:Unified', '/noprompt'])
+    expect(diff?.cwd).toBe(project)
+    await expect(tfs.changesetDiff(project, 30, 'src/Order.cs')).rejects.toMatchObject({ reason: 'tfs-file-outside' })
+    await expect(tfs.changesetDiff(project, 1, '$/Project/src/Order.cs')).rejects.toMatchObject({ reason: 'tfs-diff-failed' })
   })
 
   it('undoes a file or a folder recursively', async () => {
