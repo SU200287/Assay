@@ -3478,6 +3478,27 @@ describe('ConversationService', () => {
     } finally { catalog.mockRestore() }
   })
 
+  it('answers new chat from the last catalog while its refresh probe is still running', async () => {
+    const model = (id: string) => ({ id, label: id, description: null, efforts: [], isDefault: true })
+    const old = { models: [model('old')] }
+    let finishProbe = (_value: { models: ReturnType<typeof model>[] }): void => {}
+    const catalog = vi.spyOn(dsh, 'catalog')
+      .mockResolvedValueOnce(old)
+      .mockReturnValueOnce(new Promise((resolve) => { finishProbe = resolve }))
+    try {
+      expect(await service.chatCatalog('dsh')).toEqual(old)
+      service.invalidateCli('dsh')
+      // 刷新探测还没回来时，新聊天仍立刻拿到上一次的目录，且不会重复启动探测。
+      expect(await service.chatCatalog('dsh')).toEqual(old)
+      expect(await service.chatCatalog('dsh')).toEqual(old)
+      expect(catalog).toHaveBeenCalledTimes(2)
+      finishProbe({ models: [model('current')] })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('current')] })
+      expect(catalog).toHaveBeenCalledTimes(2)
+    } finally { catalog.mockRestore() }
+  })
+
   it('does not let an older catalog probe replace the refreshed status', async () => {
     let rejectOld = (_error: Error): void => {}
     const old = new Promise<null>((_resolve, reject) => { rejectOld = reject })

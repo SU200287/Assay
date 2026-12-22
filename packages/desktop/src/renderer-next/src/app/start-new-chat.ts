@@ -251,7 +251,13 @@ async function startNewChatOnce(path?: string, branch?: string | null): Promise<
     return
   }
 
-  const { agent, statuses, error: readinessError } = await launchAgent(rpc, core)
+  // 这几项互不依赖：并行读取，避免连续往返把打开新会话的时间累加起来。
+  const [launch, providerResult, settings] = await Promise.all([
+    launchAgent(rpc, core),
+    readProviders(rpc),
+    readChatSettings(rpc)
+  ])
+  const { agent, statuses, error: readinessError } = launch
   if (!agent) {
     // No usable agent: hand the choice to the launch surface rather than opening a chat whose
     // first message could never start. The picker shows each agent's disabled reason and setup.
@@ -294,7 +300,6 @@ async function startNewChatOnce(path?: string, branch?: string | null): Promise<
   const requestedBranch =
     chosenBranch && rpc.features.includes('conversation-start-branch') ? chosenBranch : null
 
-  const [providerResult, settings] = await Promise.all([readProviders(rpc), readChatSettings(rpc)])
   if (providerResult.error) {
     shell.notify(`无法读取模型 Provider：${providerResult.error}，将使用本机账号。`, { tone: 'error' })
   }

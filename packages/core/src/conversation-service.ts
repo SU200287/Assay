@@ -289,6 +289,10 @@ export class ConversationService {
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
   private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
+  // 上一次确认过的目录：缓存被清空或 Agent 正忙时，新聊天仍可直接用它打开，不必等 CLI 探测。
+  private readonly lastCatalogs = new Map<AgentKind, ChatCatalog>()
+  // 后台刷新中的目录探测，避免每个新聊天都重复启动 CLI。
+  private readonly catalogRefreshes = new Map<AgentKind, Promise<ChatCatalog | null>>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
@@ -2883,19 +2887,28 @@ export class ConversationService {
     if (known) return known
     const adapter = adapterOf(agent)
     const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent)
+    if (found) {
+      this.lastCatalogs.set(agent, found)
+      const catalog = Promise.resolve(found)
+      this.catalogs.set(agent, catalog)
+      return catalog
+    }
+    const remembered = this.lastCatalogs.get(agent)
+    // 缓存被失效或上次探测未命中时，先用已知目录打开新聊天；真正需要刷新时再离开关键路径。
+    if (remembered && !refresh) {
+      if (!this.chats.busyAgent(agent)) void this.refreshCatalog(agent, adapter)
+      return Promise.resolve(remembered)
+    }
     // 这个 Agent 正在跑回合时不去探测它的 CLI：探测会排在运行中的进程后面几十秒，
     // 新会话的创建就一直等。先用已知目录（没有就不带模型），空闲后的下一次再探测。
-    const busy = !found && this.chats.busyAgent(agent)
-    const activeAccountCtx = async () => {
-      if (!this.accounts) return undefined
-      const launched = await this.accounts.launch(agent)
-      if (!launched) return undefined
-      const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
-      return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
-    }
-    const catalog = found ? Promise.resolve(found) : busy ? Promise.resolve(null) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent)).then((result) => {
+    const busy = this.chats.busyAgent(agent)
+    if (busy) return Promise.resolve(remembered ?? null)
+    const catalog = this.probeCatalogOnce(agent, adapter).then((result) => {
       if (this.catalogs.get(agent) === catalog) this.catalogProblems.delete(agent)
-      if (result) this.noteEfforts(agent, result.models)
+      if (result) {
+        this.noteEfforts(agent, result.models)
+        this.lastCatalogs.set(agent, result)
+      }
       return result
     }, (error: unknown) => {
       if (this.catalogs.get(agent) === catalog) {
@@ -2909,9 +2922,45 @@ export class ConversationService {
     void catalog.then((result) => {
       if (this.catalogs.get(agent) !== catalog) return
       if (result) this.freshCatalogs.delete(agent)
-      else this.catalogs.delete(agent)
+      else {
+        this.catalogs.delete(agent)
+        this.lastCatalogs.delete(agent)
+      }
     })
     return catalog
+  }
+
+  private probeCatalogOnce(agent: AgentKind, adapter: ReturnType<typeof adapterOf>): Promise<ChatCatalog | null> {
+    const activeAccountCtx = async () => {
+      if (!this.accounts) return undefined
+      const launched = await this.accounts.launch(agent)
+      if (!launched) return undefined
+      const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
+      return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
+    }
+    return agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent))
+  }
+
+  // 后台刷新目录：成功才替换已知目录，失败保留旧值，等下一次再试。
+  private refreshCatalog(agent: AgentKind, adapter: ReturnType<typeof adapterOf>): Promise<ChatCatalog | null> {
+    const running = this.catalogRefreshes.get(agent)
+    if (running) return running
+    const pending = this.probeCatalogOnce(agent, adapter).then((result) => {
+      if (!result) return result
+      this.lastCatalogs.set(agent, result)
+      this.catalogs.set(agent, Promise.resolve(result))
+      this.freshCatalogs.delete(agent)
+      this.catalogProblems.delete(agent)
+      this.noteEfforts(agent, result.models)
+      return result
+    }, (error: unknown) => {
+      if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message })
+      return null
+    }).finally(() => {
+      if (this.catalogRefreshes.get(agent) === pending) this.catalogRefreshes.delete(agent)
+    })
+    this.catalogRefreshes.set(agent, pending)
+    return pending
   }
 
   chatCommands(agent: AgentKind, projectPaths: readonly string[], choice: { profile?: AgentProfile; account?: string; modelProvider?: string; cwd?: string } = {}): Promise<ChatCommand[] | null> {
@@ -3019,6 +3068,7 @@ export class ConversationService {
     if (!catalog || !agent) return
     this.noteEfforts(agent, catalog.models)
     if (!this.store.activeStage(conversationId)?.route && !adapterOf(agent).partialStageCatalog) {
+      this.lastCatalogs.set(agent, catalog)
       this.catalogs.set(agent, Promise.resolve(catalog))
     }
   }

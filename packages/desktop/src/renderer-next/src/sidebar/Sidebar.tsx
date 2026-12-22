@@ -373,6 +373,8 @@ export function Sidebar() {
   const [menuId, setMenuId] = useState<string | null>(null)
   const [chatMenuPos, setChatMenuPos] = useState<{ left: number; top: number } | null>(null)
   const [projectMenu, setProjectMenu] = useState<string | null>(null)
+  const [projectMenuPos, setProjectMenuPos] = useState<{ left: number; top: number } | null>(null)
+  const projectMenuRef = useRef<HTMLDivElement>(null)
   const [deletingProject, setDeletingProject] = useState<string | null>(null)
   const projectNames = useProjectDisplay((state) => state.names)
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsed)
@@ -667,11 +669,13 @@ export function Sidebar() {
 
   // The menu closes on a click elsewhere or Escape, including one on another chat's button.
   useEffect(() => {
-    if (!menuId) return
+    if (!menuId && !projectMenu) return
     const closeChatMenu = () => {
       setMenuId(null)
       setChatMenuPos(null)
       setSnoozeMenuId(null)
+      setProjectMenu(null)
+      setProjectMenuPos(null)
     }
     document.addEventListener('scroll', closeChatMenu, true)
     window.addEventListener('resize', closeChatMenu)
@@ -679,7 +683,19 @@ export function Sidebar() {
       document.removeEventListener('scroll', closeChatMenu, true)
       window.removeEventListener('resize', closeChatMenu)
     }
-  }, [menuId])
+  }, [menuId, projectMenu])
+
+  // 项目菜单挂在 body 上，挂载后按实际高度校正：底部项目向上翻转，避免被侧栏底栏或视口裁掉。
+  useEffect(() => {
+    if (!projectMenu || !projectMenuPos) return
+    const menu = projectMenuRef.current
+    if (!menu) return
+    const height = menu.getBoundingClientRect().height
+    const maxTop = window.innerHeight - height - 8
+    if (projectMenuPos.top > maxTop) {
+      setProjectMenuPos({ ...projectMenuPos, top: Math.max(8, maxTop) })
+    }
+  }, [projectMenu, projectMenuPos])
 
   useEffect(() => {
     if (!menuId && !projectMenu && !viewMenuOpen) return
@@ -2181,12 +2197,34 @@ export function Sidebar() {
                     aria-label={`项目操作：${projectName(project)}`}
                     aria-haspopup="menu"
                     aria-expanded={projectMenu === project.id}
-                    onClick={() => setProjectMenu(projectMenu === project.id ? null : project.id)}
+                    onClick={(event) => {
+                      if (projectMenu === project.id) {
+                        setProjectMenu(null)
+                        setProjectMenuPos(null)
+                        return
+                      }
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      // 先按菜单最大高度估算，挂载后再按实际高度修正。
+                      const estimatedHeight = 290
+                      const openUp = rect.bottom + 4 + estimatedHeight > window.innerHeight - 8
+                      setProjectMenu(project.id)
+                      setProjectMenuPos({
+                        left: Math.max(8, Math.min(rect.right - 176, window.innerWidth - 184)),
+                        top: openUp ? Math.max(8, rect.top - 4 - estimatedHeight) : rect.bottom + 4
+                      })
+                    }}
                   >
                     <Icon name="dots" size={15} />
                   </button>
-                  {projectMenu === project.id ? (
-                    <div className="chat-menu project-menu" role="menu">
+                  {projectMenu === project.id && projectMenuPos
+                    ? createPortal(
+                    <div
+                      ref={projectMenuRef}
+                      className="chat-menu project-menu chat-menu-portal"
+                      role="menu"
+                      data-project-menu
+                      style={projectMenuPos}
+                    >
                       <button type="button" role="menuitem" onClick={() => revealProject(project.id)}>
                         在文件管理器中打开
                       </button>
@@ -2248,8 +2286,10 @@ export function Sidebar() {
                             ? `删除项目及 ${project.chats.length} 个聊天…`
                             : '从最近项目移除'}
                       </button>
-                    </div>
-                  ) : null}
+                    </div>,
+                    document.body
+                    )
+                    : null}
                 </div>
               ) : null}
             </div>
