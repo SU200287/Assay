@@ -338,6 +338,10 @@ export function TfsPanel({ project }: { project: string }) {
   const deselected = useRef(new Set<string>())
   // 首次加载会先扫描/补 add，期间不要被扫描自己发出的 tfs.changed 再触发一次完整读取。
   const initializing = useRef(false)
+  // 下一次 tfs.status 请求是否属于后台静默刷新（core 据此放宽排队优先级）。
+  const backgroundStatus = useRef(false)
+  // 手动操作进行中；期间收到 tfs.changed 先延后，避免后台 tf status 插到用户操作前面。
+  const localBusy = useRef(false)
 
   const applyStatus = useCallback((next: TfsStatus, keepSelection: boolean) => {
     setStatus(next)
@@ -365,7 +369,7 @@ export function TfsPanel({ project }: { project: string }) {
       new RefreshCoalescer(async () => {
         if (!rpc || !project) return
         try {
-          const next = await rpc.call('tfs.status', { project })
+          const next = await rpc.call('tfs.status', { project, background: backgroundStatus.current })
           applyStatus(next, true)
           setError(null)
         } catch (failure) {
@@ -377,6 +381,7 @@ export function TfsPanel({ project }: { project: string }) {
 
   const refresh = useCallback(async () => {
     if (!rpc || !project) return
+    backgroundStatus.current = false
     if (!refresher.running) setRefreshing(true)
     try {
       await refresher.run()
@@ -384,6 +389,18 @@ export function TfsPanel({ project }: { project: string }) {
       if (!refresher.running) setRefreshing(false)
     }
   }, [rpc, project, refresher])
+
+  // 后台静默刷新：tfs.changed 触发的更新走同一个合并器，但不点亮刷新转圈、也不禁用操作按钮，
+  // 否则 Agent 连续写文件、逐个补 add 时界面会一直停在“刷新中”。
+  const refreshQuietly = useCallback(async () => {
+    if (!rpc || !project) return
+    backgroundStatus.current = true
+    await refresher.run()
+  }, [rpc, project, refresher])
+
+  useEffect(() => {
+    localBusy.current = loading || refreshing || checkingIn || pulling || scanning || resolving || undoing || savingIgnoreFile
+  }, [loading, refreshing, checkingIn, pulling, scanning, resolving, undoing, savingIgnoreFile])
 
   // 扫描 TFVC 里“检测到但未加入”的文件（watcher 启动前创建、或事件漏掉），补 add 后再读状态。
   const scanAndRefresh = async () => {
@@ -460,16 +477,24 @@ export function TfsPanel({ project }: { project: string }) {
       // 首次加载期间（detect/status）先压住广播；加载后的后台扫描会正常触发刷新。
       if (initializing.current) return
       if (timer !== undefined) window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        timer = undefined
-        void refresh()
-      }, 500)
+      const schedule = () => {
+        timer = window.setTimeout(() => {
+          timer = undefined
+          // 用户正在手动获取最新/扫描/签入：等操作完成后再静默补读，别占用工作区队列。
+          if (localBusy.current) {
+            schedule()
+            return
+          }
+          void refreshQuietly()
+        }, 500)
+      }
+      schedule()
     })
     return () => {
       off()
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [rpc, project, refresh])
+  }, [rpc, project, refreshQuietly])
 
   // 右键菜单打开时，Esc、滚动或点空白处都会关闭；菜单项自身点击不受影响。
   useEffect(() => {

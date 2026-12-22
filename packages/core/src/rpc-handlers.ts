@@ -1104,7 +1104,7 @@ export function createRpcHandlers(
     },
     // TFVC（仅 Windows）。同一项目同一时间只允许一个任务，由 core 的守卫在启动时拦截。
     'tfs.detect': ({ path }) => requireTfs().detect(path, true),
-    'tfs.status': ({ project }) => requireTfs().status(project),
+    'tfs.status': ({ project, background }) => requireTfs().status(project, background === true),
     'tfs.setIgnore': ({ project, rules }) => requireTfs().setIgnore(project, rules),
     'tfs.add': ({ project, files }) => requireTfs().add(project, files),
     'tfs.scan': ({ project }) => requireTfs().scan(project),

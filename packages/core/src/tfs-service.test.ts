@@ -383,6 +383,47 @@ describe('TfsService', () => {
     await expect(tfs.checkin(project, ['../outside.cs'], 'x')).rejects.toMatchObject({ reason: 'tfs-file-outside' })
   })
 
+  it('runs a manual operation before queued background work in the same workspace', async () => {
+    let releaseStatus: () => void = () => {}
+    const statusGate = new Promise<void>((resolve) => {
+      releaseStatus = resolve
+    })
+    let firstStatusStarted: () => void = () => {}
+    const started = new Promise<void>((resolve) => {
+      firstStatusStarted = resolve
+    })
+    const order: string[] = []
+    let statusCalls = 0
+    const base = runner
+    const tfs = new TfsService(settings, () => {}, {
+      tfPath: 'tf.exe',
+      platform: 'win32',
+      runner: async (file, args, timeout) => {
+        const command = args[1]
+        if (command === 'status') {
+          statusCalls += 1
+          order.push(`status-${statusCalls}`)
+          if (statusCalls === 1) {
+            firstStatusStarted()
+            await statusGate
+          }
+        } else if (command === 'get') {
+          order.push('get')
+        }
+        return base(file, args, timeout)
+      }
+    })
+
+    const running = tfs.status(project, true)
+    await started
+    const queuedBackground = tfs.status(project, true)
+    const manual = tfs.get(project)
+    releaseStatus()
+    await Promise.all([running, queuedBackground, manual])
+    // status-2 是手动 get 自己读状态；排在它后面的 status-3 才是排队中的后台刷新。
+    expect(order).toEqual(['status-1', 'get', 'status-2', 'status-3'])
+  })
+
   it('allows several sessions in the same TFVC project and watches it', async () => {
     const tfs = service()
     await expect(tfs.guardTask('current', [project])).resolves.toBeUndefined()

@@ -459,7 +459,11 @@ export const rpcMethods = {
   // project's pending changes; add promotes new files; checkin puts the picked files in one
   // changeset; setIgnore stores the project's own ignore lines. Needs tfs.
   'tfs.detect': { params: z.object({ path: z.string().trim().min(1).max(32_768) }), result: TfsDetection },
-  'tfs.status': { params: z.object({ project: z.string().trim().min(1).max(32_768) }), result: TfsStatus },
+  // background: 面板事件驱动的静默刷新，排在工作区队列的低优先级，手动操作可以插到它前面。
+  'tfs.status': {
+    params: z.object({ project: z.string().trim().min(1).max(32_768), background: z.boolean().optional() }),
+    result: TfsStatus
+  },
   'tfs.setIgnore': {
     params: z.object({ project: z.string().trim().min(1).max(32_768), rules: z.array(z.string().max(500)).max(500) }),
     result: TfsStatus

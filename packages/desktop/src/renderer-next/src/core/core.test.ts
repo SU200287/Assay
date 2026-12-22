@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { conversationRunState, hasEarlierChatPage, useCore } from './core'
+import type { ChatItem } from '@antumi/protocol'
+import { conversationRunState, hasEarlierChatPage, resolveSelectedChatPage, useCore } from './core'
 
 const settled = (state: 'completed' | 'interrupted' | 'failed') => ({
   stageId: 'stage-1',
@@ -57,6 +58,108 @@ describe('hasEarlierChatPage', () => {
     expect(hasEarlierChatPage({ before: 'stage-1' })).toBe(true)
     expect(hasEarlierChatPage({ before: null })).toBe(false)
     expect(hasEarlierChatPage(undefined)).toBe(false)
+  })
+})
+
+describe('resolveSelectedChatPage', () => {
+  const base = (id: string, at: number) => ({ id, stageId: 'stage-1', revision: 1, at })
+  const user = (id: string, at: number): ChatItem => ({ ...base(id, at), kind: 'user', text: id, images: [] })
+  const tool = (id: string, at: number): ChatItem => ({
+    ...base(id, at),
+    kind: 'tool',
+    name: 'Bash',
+    title: id,
+    description: null,
+    input: null,
+    status: 'done',
+    output: '',
+    diffs: []
+  })
+  const state = (at: number): ChatItem => ({
+    ...base('state', at),
+    kind: 'state',
+    permissionMode: null,
+    permissionModes: [],
+    model: null,
+    models: [],
+    effort: null,
+    context: null,
+    todos: [],
+    activity: null,
+    turnUsage: null,
+    queued: null,
+    queue: [],
+    steerable: false,
+    commands: []
+  })
+
+  it('adopts the fresh tail cursor when the retained snapshot only holds metadata', () => {
+    const tail = [state(1), tool('t-2', 20), user('u-3', 30)]
+    const selected = resolveSelectedChatPage({
+      currentItems: [state(1)],
+      pageItems: tail,
+      pageToken: { before: 'stage-1', cursor: 'fresh' },
+      retainedToken: { before: null, cursor: null },
+      reset: false
+    })
+
+    expect(selected.items.map((item) => item.id)).toEqual(['state', 't-2', 'u-3'])
+    expect(selected.token).toEqual({ before: 'stage-1', cursor: 'fresh' })
+  })
+
+  it('keeps a complete cached history and its exhausted cursor', () => {
+    const current = [state(1), user('u-1', 10), tool('t-2', 20), user('u-3', 30)]
+    const tail = [tool('t-2', 20), user('u-3', 30)]
+    const selected = resolveSelectedChatPage({
+      currentItems: current,
+      pageItems: tail,
+      pageToken: { before: 'stage-1', cursor: 'fresh' },
+      retainedToken: { before: null, cursor: null },
+      reset: false
+    })
+
+    expect(selected.items.map((item) => item.id)).toEqual(['state', 'u-1', 't-2', 'u-3'])
+    expect(selected.token).toEqual({ before: null, cursor: null })
+  })
+
+  it('keeps the older page cursor of retained history that already extends past the tail', () => {
+    const current = [user('u-1', 10), user('u-3', 30)]
+    const selected = resolveSelectedChatPage({
+      currentItems: current,
+      pageItems: [user('u-3', 30)],
+      pageToken: { before: 'stage-1', cursor: 'fresh' },
+      retainedToken: { before: 'stage-1', cursor: 'older' },
+      reset: false
+    })
+
+    expect(selected.items.map((item) => item.id)).toEqual(['u-1', 'u-3'])
+    expect(selected.token.cursor).toBe('older')
+  })
+
+  it('drops a stale snapshot that no longer connects to the fresh tail', () => {
+    const selected = resolveSelectedChatPage({
+      currentItems: [state(1), user('u-old', 10)],
+      pageItems: [state(1), tool('t-new', 40), user('u-new', 50)],
+      pageToken: { before: 'stage-1', cursor: 'fresh' },
+      retainedToken: { before: 'stage-1', cursor: 'stale' },
+      reset: false
+    })
+
+    expect(selected.items.map((item) => item.id)).toEqual(['state', 't-new', 'u-new'])
+    expect(selected.token.cursor).toBe('fresh')
+  })
+
+  it('starts from the fresh tail when retrying or after a gap jump', () => {
+    const selected = resolveSelectedChatPage({
+      currentItems: [user('u-1', 10)],
+      pageItems: [tool('t-2', 20)],
+      pageToken: { before: 'stage-1', cursor: null },
+      retainedToken: { before: 'stage-1', cursor: 'old' },
+      reset: true
+    })
+
+    expect(selected.items.map((item) => item.id)).toEqual(['t-2'])
+    expect(selected.token).toEqual({ before: 'stage-1', cursor: null })
   })
 })
 

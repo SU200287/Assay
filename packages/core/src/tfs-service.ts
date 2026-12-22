@@ -52,11 +52,16 @@ type TfsWatcher = {
   timers: Map<string, NodeJS.Timeout>
 }
 
+// 同一工作区的 tf 命令串行执行；手动操作走高优先级，可以插到排队中的后台刷新/自动 add 前面。
+type QueueLane = 'high' | 'low'
+type QueueTask = { lane: QueueLane; run: () => Promise<void> }
+type WorkspaceQueue = { busy: boolean; tasks: QueueTask[] }
+
 export class TfsService {
   private readonly detections = new Map<string, TfsDetection>()
   private readonly misses = new Map<string, { detection: TfsDetection; at: number }>()
-  // One chain per TFVC workspace: its metadata is shared by every project it maps.
-  private readonly queues = new Map<string, Promise<unknown>>()
+  // One queue per TFVC workspace: its metadata is shared by every project it maps.
+  private readonly queues = new Map<string, WorkspaceQueue>()
   private readonly watchers = new Map<string, TfsWatcher>()
   private readonly busy = new Set<string>()
   private tfPathPromise: Promise<string | null> | null = null
@@ -128,11 +133,12 @@ export class TfsService {
 
   // Pending changes below the project, with ignore rules applied. The command is scoped to the
   // project: the workspace usually maps many customers, and a full-workspace status takes minutes.
-  async status(project: string): Promise<TfsStatus> {
+  // background: 面板静默刷新，排低优先级，避免挡住用户刚点的获取最新/扫描新增等操作。
+  async status(project: string, background = false): Promise<TfsStatus> {
     const detection = await this.requireDetection(project)
     const tfPath = detection.tfPath
     if (!tfPath) throw new Rejection('tfs-tf-missing', '没有找到 tf.exe，请安装 Visual Studio 的 TFVC 组件。')
-    return this.queued(this.queueKey(detection), () => this.readStatus(detection, tfPath))
+    return this.queued(this.queueKey(detection), () => this.readStatus(detection, tfPath), background ? 'low' : 'high')
   }
 
   // Pulls the server's latest into the task's mapping without resolving conflicts automatically.
@@ -445,13 +451,44 @@ export class TfsService {
     return key(detection.workspaceRoot ?? detection.project)
   }
 
-  // A tf command runs after the ones already queued for the same workspace.
-  private queued<T>(queueKey: string, run: () => Promise<T>): Promise<T> {
-    const previous = this.queues.get(queueKey) ?? Promise.resolve()
-    const next = previous.catch(() => undefined).then(run)
-    this.queues.set(queueKey, next)
-    return next.finally(() => {
-      if (this.queues.get(queueKey) === next) this.queues.delete(queueKey)
+  // 同一工作区一次只跑一条 tf 命令；高优先级任务插到所有等待中的低优先级任务之前，
+  // 高优先级之间、低优先级之间保持先来后到。
+  private queued<T>(queueKey: string, run: () => Promise<T>, lane: QueueLane = 'high'): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let queue = this.queues.get(queueKey)
+      if (!queue) {
+        queue = { busy: false, tasks: [] }
+        this.queues.set(queueKey, queue)
+      }
+      const task: QueueTask = {
+        lane,
+        run: async () => {
+          try {
+            resolve(await run())
+          } catch (error) {
+            reject(error)
+          }
+        }
+      }
+      const insertAt = lane === 'high' ? queue.tasks.findIndex((each) => each.lane === 'low') : -1
+      if (insertAt >= 0) queue.tasks.splice(insertAt, 0, task)
+      else queue.tasks.push(task)
+      this.drain(queueKey)
+    })
+  }
+
+  private drain(queueKey: string): void {
+    const queue = this.queues.get(queueKey)
+    if (!queue || queue.busy) return
+    const task = queue.tasks.shift()
+    if (!task) {
+      this.queues.delete(queueKey)
+      return
+    }
+    queue.busy = true
+    void task.run().finally(() => {
+      queue.busy = false
+      this.drain(queueKey)
     })
   }
 
@@ -510,7 +547,8 @@ export class TfsService {
       setTimeout(() => void this.autoAdd(watcher, relative), 2_000)
       return
     }
-    const result = await this.queued(watcher.queueKey, () => this.addOne(watcher.tfPath, watcher.project, relative))
+    // 监听补 add 是后台动作，排在用户手动操作之后。
+    const result = await this.queued(watcher.queueKey, () => this.addOne(watcher.tfPath, watcher.project, relative), 'low')
     if (result.ok) this.changed(watcher.project)
   }
 

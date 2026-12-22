@@ -288,10 +288,46 @@ let selectGeneration = 0
 // 否则 connect 会按“上次会话”自动选择，把通知点击的目标覆盖掉。
 let pendingSelectId: string | null = null
 
+export type ChatPageToken = { before: string | null; cursor?: string | null; truncated?: boolean }
+
 export function hasEarlierChatPage(page: { before: string | null; cursor?: string | null } | undefined): boolean {
   if (!page) return false
   // item 游标模式只认 cursor：before 是给旧客户端的 stage 位置，读完时仍可能留着 stage id。
   return page.cursor !== undefined ? page.cursor !== null : Boolean(page.before)
+}
+
+/**
+ * 把重新选中会话时保留的旧条目与本次取回的尾页合并，并决定下一次向前翻页用的游标。
+ *
+ * 保留的条目必须能接上本次尾页（包含尾页最早的流程条目），否则它是过期或不完整的本地快照，
+ * 单独与尾页拼接会得到一段看似连续、实际中间缺了历史的消息。旧页令牌只有在保留条目确实更早
+ * 或已读到更早页时才继续有效；缓存快照声称已到会话开头、但合并后实际从尾页才开始时，
+ * 必须改用尾页游标，否则界面会认为没有更早历史而再也加载不回来。
+ */
+export function resolveSelectedChatPage(options: {
+  currentItems: ChatItem[] | undefined
+  pageItems: ChatItem[]
+  pageToken: ChatPageToken
+  retainedToken: ChatPageToken | undefined
+  reset: boolean
+}): { items: ChatItem[]; token: ChatPageToken } {
+  const { currentItems, pageItems, pageToken, reset } = options
+  const tailHead = pageItems.find((item) => item.kind !== 'state')
+  const retained =
+    !reset && currentItems !== undefined && currentItems.length > 0 &&
+    (tailHead === undefined || currentItems.some((item) => item.id === tailHead.id))
+      ? currentItems
+      : undefined
+  const items = retained ? mergeItems(retained, pageItems) : pageItems
+  const retainedToken = retained ? options.retainedToken : undefined
+  if (!retainedToken) return { items, token: pageToken }
+  const retainedOlder =
+    tailHead !== undefined &&
+    retained !== undefined &&
+    retained.some((item) => item.kind !== 'state' && item.at < tailHead.at)
+  const keepRetained =
+    hasEarlierChatPage(retainedToken) || retainedOlder || !hasEarlierChatPage(pageToken)
+  return { items, token: keepRetained ? retainedToken : pageToken }
 }
 
 // 内存里保留已加载条目的会话数：够在最近的会话间来回切换，又不让长会话的条目长期占着内存。
@@ -411,6 +447,11 @@ function flushPendingChatDeltas(): void {
     const itemsByConversation = applyChatDeltas(state.itemsByConversation, deltas)
     return itemsByConversation ? { itemsByConversation } : state
   })
+  // 内存缓存会随切换被淘汰；流式输出停下一小段时间后把最新条目写进本地快照，
+  // 否则回来时只剩会话刚创建时的旧快照，中间的历史会被截掉。
+  for (const conversationId of new Set(deltas.map((delta) => delta.conversationId))) {
+    scheduleConversationCacheSave(conversationId)
+  }
 }
 
 function scheduleChatDeltaFlush(): void {
@@ -549,6 +590,8 @@ export const useCore = create<CoreState>((set, get) => ({
             ...(sequence !== undefined ? { chatSequences: { ...state.chatSequences, [conversationId]: sequence } } : {})
           }
         })
+        // 新消息和工具结果也可能在内存缓存被淘汰后才回来，防抖更新本地快照。
+        scheduleConversationCacheSave(conversationId)
       })
       rpc.on('browser.handoffChanged', (payload) => {
         set({ handoff: payload })
@@ -922,21 +965,24 @@ export const useCore = create<CoreState>((set, get) => ({
       // 取首屏期间可能又收到流式增量：先应用再读快照，顺序与逐条处理一致。
       flushPendingChatDeltas()
       const state = get()
-      // 切回时保留已经翻出来的旧页；新到的尾页只补齐最新的部分。已有页令牌说明上一次
-      // 已经从 core 读到过更早位置，不能因为这次尾页有游标就把它换成更新的位置。
+      // 切回时保留已经翻出来的旧页；新到的尾页只补齐最新的部分。缓存快照可能与尾页脱节，
+      // 或旧页令牌已不适用于当前条目，由 resolveSelectedChatPage 决定合并结果和下一页游标。
       const currentItems = state.itemsByConversation[id]
       // 跳转留下的缺口块不是连续历史；重新选中会话时回到一个干净的尾页，而不是把缺口一直带着。
       const detached = currentItems?.some((item) => item.id.startsWith('gap:')) === true
-      const merged = currentItems?.length && !detached ? mergeItems(currentItems, page.items) : page.items
-      const nextPage = retrying || detached
-        ? {
-            before: page.before,
-            ...(supportsItemCursor ? { cursor: page.cursor ?? null } : {})
-          }
-        : state.pages[id] ?? cachedPage ?? {
-            before: page.before,
-            ...(supportsItemCursor ? { cursor: page.cursor ?? null } : {})
-          }
+      const pageToken: ChatPageToken = {
+        before: page.before,
+        ...(supportsItemCursor ? { cursor: page.cursor ?? null } : {})
+      }
+      const selected = resolveSelectedChatPage({
+        currentItems,
+        pageItems: page.items,
+        pageToken,
+        retainedToken: state.pages[id] ?? cachedPage,
+        reset: retrying || detached
+      })
+      const merged = selected.items
+      const nextPage = selected.token
       const unread = removeUnread(state.unread, id)
       if (unread !== state.unread) writeUnread(unread)
       try {
