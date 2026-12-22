@@ -327,7 +327,10 @@ export class GitService {
     this.changed()
     try {
       const status = await this.status(target)
-      const blocker = checkGitOperation(target.kind, action, !ownTurn && Boolean(await this.checkoutBlocker(dir)), status)
+      const busy = ownTurn ? null : await this.checkoutBlocker(dir)
+      const blocker = checkGitOperation(target.kind, action, Boolean(busy), status)
+      // 带上清空的具体说明（哪个会话/任务占用了目录），避免客户端只显示 chat-busy 代码。
+      if (blocker === 'chat-busy' && busy) throw new Rejection(blocker, busy)
       if (blocker) throw new Rejection(blocker)
       const binding = await this.taskAt(dir)
       const expectedBranch = target.kind === 'task' ? this.tasks.get(target.id).repos.find((repo) => repo.path === target.project)?.branch : binding?.repo.branch

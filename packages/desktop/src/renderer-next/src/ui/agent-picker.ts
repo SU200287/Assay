@@ -17,6 +17,19 @@ export function isAgentReady(status: AgentCliStatus | undefined): boolean {
   return status.phase !== 'error' || status.path !== null || status.currentVersion !== null
 }
 
+/**
+ * Agents the in-chat switcher offers: ready ones, plus the conversation's own agent so its
+ * current choice never disappears. Readiness stays in `isAgentReady` so both pickers agree.
+ */
+export function switchableAgentKinds(
+  kinds: readonly AgentKind[],
+  statuses: readonly AgentCliStatus[],
+  current: AgentKind | undefined
+): AgentKind[] {
+  const byAgent = statusByAgent(statuses)
+  return kinds.filter((kind) => kind === current || isAgentReady(byAgent.get(kind)))
+}
+
 /** Why an agent cannot be picked, or null when it can. */
 export function agentUnavailableReason(
   status: AgentCliStatus | undefined,

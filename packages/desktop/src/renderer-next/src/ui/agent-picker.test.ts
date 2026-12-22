@@ -16,7 +16,8 @@ import {
   modelMeta,
   resolveChatModel,
   sortAgentKinds,
-  statusByAgent
+  statusByAgent,
+  switchableAgentKinds
 } from './agent-picker'
 
 function status(agent: AgentKind, overrides: Partial<AgentCliStatus> = {}): AgentCliStatus {
@@ -80,6 +81,24 @@ describe('agent readiness', () => {
       status('cursor', { availability: 'current' })
     ]
     expect(sortAgentKinds(['claude', 'codex', 'cursor'], statuses)).toEqual(['claude', 'cursor', 'codex'])
+  })
+
+  it('offers ready agents to the in-chat switcher, including ones with an update available', () => {
+    const statuses = [
+      status('claude', { availability: 'current' }),
+      status('codex', { availability: 'available' }),
+      status('cursor', { availability: 'missing' }),
+      status('opencode', { availability: 'unknown', phase: 'error', error: 'daemon-unavailable' })
+    ]
+    expect(switchableAgentKinds(['claude', 'codex', 'cursor', 'opencode'], statuses, 'claude')).toEqual([
+      'claude',
+      'codex'
+    ])
+  })
+
+  it('keeps the conversation agent in the switcher even when it is not ready', () => {
+    const statuses = [status('claude', { availability: 'current' }), status('codex', { availability: 'missing' })]
+    expect(switchableAgentKinds(['claude', 'codex'], statuses, 'codex')).toEqual(['claude', 'codex'])
   })
 
   it('indexes statuses by agent', () => {

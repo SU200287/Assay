@@ -12,7 +12,12 @@ export type CachedConversation = {
   items: ChatItem[]
   page: CachedChatPage
   savedAt: number
+  format: number
 }
+
+// 旧版本写出的快照可能与页游标不一致（条目从半截开始却声称已到会话开头），
+// 升级后忽略旧格式，由 core 的尾页重建一份可靠快照。
+const CACHE_RECORD_FORMAT = 2
 
 const DB_NAME = 'assay.conversationCache'
 const DB_VERSION = 1
@@ -62,9 +67,10 @@ function pageOf(value: unknown): CachedChatPage | null {
   }
 }
 
-function recordOf(value: unknown): CachedConversation | null {
+export function parseCachedConversation(value: unknown): CachedConversation | null {
   if (!value || typeof value !== 'object') return null
-  const record = value as { items?: unknown; page?: unknown; savedAt?: unknown }
+  const record = value as { items?: unknown; page?: unknown; savedAt?: unknown; format?: unknown }
+  if (record.format !== CACHE_RECORD_FORMAT) return null
   const savedAt = record.savedAt
   if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return null
   if (Date.now() - savedAt > MAX_AGE_MS) return null
@@ -72,7 +78,7 @@ function recordOf(value: unknown): CachedConversation | null {
   if (!parsed.success || parsed.data.length === 0) return null
   const page = pageOf(record.page)
   if (!page) return null
-  return { items: parsed.data, page, savedAt }
+  return { items: parsed.data, page, savedAt, format: CACHE_RECORD_FORMAT }
 }
 
 export async function loadConversationCache(id: string): Promise<CachedConversation | null> {
@@ -81,7 +87,7 @@ export async function loadConversationCache(id: string): Promise<CachedConversat
   return new Promise((resolve) => {
     try {
       const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(id)
-      request.onsuccess = () => resolve(recordOf(request.result))
+      request.onsuccess = () => resolve(parseCachedConversation(request.result))
       request.onerror = () => resolve(null)
     } catch {
       resolve(null)
@@ -111,7 +117,7 @@ export async function saveConversationCache(
     try {
       const tx = db.transaction(STORE, 'readwrite')
       const store = tx.objectStore(STORE)
-      store.put({ id, items: value.items, page: value.page, savedAt })
+      store.put({ id, items: value.items, page: value.page, savedAt, format: CACHE_RECORD_FORMAT })
       const count = store.count()
       count.onsuccess = () => {
         let remove = count.result - MAX_ENTRIES

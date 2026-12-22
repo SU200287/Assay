@@ -89,7 +89,10 @@ describe('Git management', () => {
     expect(() => service.writer(direct)).toThrow('项目提交需要填写提交信息')
     conversations[0]!.sessionId = 'agent'; conversations[0]!.chat = { turn: 'running' }
     expect((await service.status(direct)).blocker).toBeTruthy()
-    await expect(service.execute(direct, { kind: 'fetch' })).rejects.toMatchObject({ reason: 'chat-busy' })
+    await expect(service.execute(direct, { kind: 'fetch' })).rejects.toMatchObject({
+      reason: 'chat-busy',
+      message: expect.stringContaining('会话「test」正在使用')
+    })
     await expect(service.openProject('relative')).rejects.toMatchObject({ reason: 'invalid-params' })
     await expect(service.openProject(root)).rejects.toMatchObject({ reason: 'repo-not-git' })
     await expect(service.openProject(remote)).rejects.toMatchObject({ reason: 'repo-not-git' })

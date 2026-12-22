@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, LANGUAGE_NAMES, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, TRANSLATE_LANGUAGES, type AgentAccounts, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type RpcConnection, type TranslateLanguage, type TurnEvidence } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, canReuseConversation, CHAT_COMMAND_ARGUMENTS, CHAT_PERMISSION_MODES, isBrowserTool, isPreviewImage, isPreviewPage, isPreviewTool, LANGUAGE_NAMES, looksLikeMultipleQuestions, MAX_CHAT_IMAGES, previewRequest, TRANSLATE_LANGUAGES, type AgentAccounts, type AgentCliStatus, type AgentKind, type AppEnvironment, type ChatDiff, type ChatItem, type ChatModel, type ChatCommand, type ChatImage, type ChatQueued, type ChatReference, type ChatReferenceTarget, type ModelProvider, type ProjectFileMatch, type SavedChatCommand, type SplitFollowUpRoute, type SplitPlan, type TaskRepo, type RpcConnection, type TranslateLanguage, type TurnEvidence } from '@antumi/protocol'
 import { hasEarlierChatPage, useCore } from '../core/core'
 import { projectDisplayKey, projectFolderName, useProjectDisplay } from '../core/project-display'
 import { Icon } from '../ui/Icon'
@@ -8,6 +8,7 @@ import { AgentMark } from '../ui/AgentMark'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { PermissionPicker } from '../ui/PermissionPicker'
 import { SelectChip } from '../ui/SelectChip'
+import { switchableAgentKinds } from '../ui/agent-picker'
 import { composerPermissionChoices, currentPermissionText, isComposerPermission } from '../ui/permission-modes'
 import { modeLabel, RequestDock, RequestReceipt, RequestWaitingLine, type RequestItem } from './RequestDock'
 import { requestContextFor, type RequestContext } from './request-context'
@@ -2446,7 +2447,7 @@ export function RealThread() {
   const triggerDismissed = useRef(false)
   const [agentHandoff, setAgentHandoff] = useState<AgentKind | null>(null)
   const [handoffNote, setHandoffNote] = useState('')
-  const [installedAgents, setInstalledAgents] = useState<AgentKind[] | null>(null)
+  const [agentStatuses, setAgentStatuses] = useState<AgentCliStatus[] | null>(null)
   const [agentStatusFailed, setAgentStatusFailed] = useState(false)
   const plusInput = useRef<HTMLInputElement>(null)
   const menuList = useRef<HTMLDivElement>(null)
@@ -2679,6 +2680,8 @@ export function RealThread() {
     start: null
   })
   const windowGuard = useRef<HTMLDivElement>(null)
+  // 已到本地最早一轮、但 core 还有更早分页时的哨兵；滚到顶部自动取下一页，不丢历史。
+  const olderGuard = useRef<HTMLDivElement>(null)
   // 补挂旧轮次前记下阅读锚点；内容变高后用它把视口放回原处。
   const prependAnchor = useRef<{
     key: string
@@ -2973,7 +2976,7 @@ export function RealThread() {
         firstKey: visibleFirstKeyRef.current
       }
     }
-    void loadEarlier()
+    return loadEarlier().then(() => undefined)
   }, [loadEarlier])
   // 右侧消息刻度按 id 跳转：先把 core 里更早的分页读进 store，再把包含目标消息的轮次
   // 挂到窗口里，最后滚到视口中间。窗口只常驻最新几轮，所以不能只靠 scrollIntoView。
@@ -3040,6 +3043,25 @@ export function RealThread() {
     observer.observe(guard)
     return () => observer.disconnect()
   }, [effectiveStart, expandOlder])
+  // 本地最早一轮之前 core 还有分页时，滚到顶部同样自动向前补一页；失败后等用户手动重试。
+  useEffect(() => {
+    const guard = olderGuard.current
+    const root = scroll.current
+    if (!guard || !root || effectiveStart > 0 || !hasEarlier || selectError || typeof IntersectionObserver === 'undefined') return
+    let loading = false
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (loading || !entries.some((entry) => entry.isIntersecting)) return
+        loading = true
+        void loadOlderFromCore().finally(() => {
+          loading = false
+        })
+      },
+      { root, rootMargin: `${TRANSCRIPT_WINDOW_OVERSCAN_PX}px 0px 0px 0px` }
+    )
+    observer.observe(guard)
+    return () => observer.disconnect()
+  }, [effectiveStart, hasEarlier, selectError, loadOlderFromCore])
   // 补挂旧轮次后恢复阅读位置。浏览器若已经做滚动锚定，delta 会接近 0，不会二次补偿。
   useLayoutEffect(() => {
     const anchor = prependAnchor.current
@@ -3713,15 +3735,12 @@ export function RealThread() {
     void rpc.call('system.agentCliStatus', {}).then(
       (statuses) => {
         if (disposed) return
-        // 只把已安装或由工作台管理的 Agent 放进切换菜单；可安装/缺失的不展示。
-        const installed = statuses
-          .filter((status) => status.availability === 'current' || status.availability === 'managed' || status.availability === 'unknown')
-          .map((status) => status.agent)
-        setInstalledAgents(installed)
+        // 保留完整状态，由 switchableAgentKinds 复用与新建会话一致的可用性规则。
+        setAgentStatuses(statuses)
       },
       () => {
         if (disposed) return
-        setInstalledAgents(null)
+        setAgentStatuses(null)
         setAgentStatusFailed(true)
       }
     )
@@ -3729,8 +3748,8 @@ export function RealThread() {
   }, [rpc])
 
   // 状态还在读取时只显示当前 Agent，避免短暂把未安装的 Agent 全列出来；读取失败才回退完整列表。
-  const switchableAgents = installedAgents
-    ? AGENT_KINDS.filter((kind) => installedAgents.includes(kind) || kind === conversation?.agent)
+  const switchableAgents = agentStatuses
+    ? switchableAgentKinds(AGENT_KINDS, agentStatuses, conversation?.agent)
     : agentStatusFailed
       ? AGENT_KINDS
       : conversation?.agent
@@ -5915,9 +5934,11 @@ export function RealThread() {
               </button>
             </div>
           ) : hasEarlier ? (
-            <button type="button" className="load-earlier" onClick={loadOlderFromCore}>
-              加载更早的消息
-            </button>
+            <div className="thread-window-more" ref={olderGuard}>
+              <button type="button" className="load-earlier" onClick={() => void loadOlderFromCore()}>
+                加载更早的消息
+              </button>
+            </div>
           ) : null}
           {opening && items.length > 0 ? <div className="chat-opening-bar" aria-hidden="true" /> : null}
           {opening && items.length === 0 ? (
