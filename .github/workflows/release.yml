@@ -100,7 +100,7 @@ jobs:
   build-macos:
     name: Build macOS disk images
     needs: verify
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
