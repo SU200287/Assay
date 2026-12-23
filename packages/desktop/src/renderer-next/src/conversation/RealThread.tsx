@@ -1635,6 +1635,9 @@ function ReasoningView({
   const body = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const wasStreaming = useRef(false)
+  // 待执行的贴底滚动（每帧最多一次）；以及程序贴底后的 scrollTop，用来识别自己触发的 scroll 事件。
+  const scrollFrame = useRef<number | null>(null)
+  const pinnedTop = useRef(-1)
   const rpc = useCore((state) => state.rpc)
   const [translateTo, setTranslateTo] = useState<TranslateLanguage>(() => readReasoningTranslateTo())
   const [showOriginal, setShowOriginal] = useState(false)
@@ -1656,16 +1659,28 @@ function ReasoningView({
       if (wasStreaming.current) {
         wasStreaming.current = false
         element.scrollTop = element.scrollHeight
+        pinnedTop.current = element.scrollTop
       }
       return
     }
     wasStreaming.current = true
-    // 与 Markdown 流式合批同一节奏，避免每个 delta 都读写 scrollHeight。
-    const timer = setTimeout(() => {
-      if (stick.current) element.scrollTop = element.scrollHeight
-    }, 50)
-    return () => clearTimeout(timer)
+    // 文本持续到达时不再取消已安排的滚动，否则高频 delta 会把防抖一直往后推，思考区停在顶部不动。
+    if (scrollFrame.current !== null) return
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null
+      const current = body.current
+      if (!current || !stick.current) return
+      current.scrollTop = current.scrollHeight
+      pinnedTop.current = current.scrollTop
+    })
   }, [item.text, item.streaming, open])
+  useEffect(
+    () => () => {
+      if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current)
+      scrollFrame.current = null
+    },
+    []
+  )
   return (
     <details
       className="real-reasoning"
@@ -1721,8 +1736,11 @@ function ReasoningView({
         ref={body}
         onScroll={(event) => {
           const element = event.currentTarget
+          const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+          // scroll 事件晚于程序贴底派发，期间文本可能又长高；这种自己触发的滚动不算用户上翻。
+          if (element.scrollTop === pinnedTop.current && distance >= 24) return
           // 用户往上翻后不再抢滚动；回到底部附近时恢复跟随。
-          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
+          stick.current = distance < 24
         }}
       >
         {shownText}

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -206,6 +206,9 @@ describe('TfsService', () => {
     project = path.join(root, 'repo')
     mkdirSync(path.join(project, 'src'), { recursive: true })
     mkdirSync(path.join(project, 'bin'), { recursive: true })
+    // 挂起项对应的本地文件真实存在，避免状态刷新把“待新增项本地已删除”的清理逻辑混进其它用例。
+    writeFileSync(path.join(project, 'src', 'New.cs'), 'class New {}')
+    writeFileSync(path.join(project, 'bin', 'out.dll'), 'binary')
     settings = new TfsSettingsStore(path.join(root, 'antumi.db'))
     calls = []
     previewConflict = null
@@ -338,6 +341,26 @@ describe('TfsService', () => {
     const detection = await service().detect(project)
     expect(detection.tfs).toBe(false)
     expect(calls).toHaveLength(0)
+  })
+
+  it('undoes pending adds whose local file was deleted and hides them from status', async () => {
+    rmSync(path.join(project, 'src', 'New.cs'))
+    const changed: string[] = []
+    const tfs = new TfsService(settings, (changedProject) => changed.push(changedProject), {
+      runner, tfPath: 'tf.exe', platform: 'win32'
+    })
+    const status = await tfs.status(project)
+    expect(status.changes.map((change) => change.path)).toEqual(['bin/out.dll'])
+    const undo = calls.find((call) => call.args[1] === 'undo')
+    expect(undo?.args).toEqual(['vc', 'undo', path.join(project, 'src', 'New.cs'), '/recursive', '/noprompt'])
+    expect(changed).toEqual([project])
+  })
+
+  it('does not undo a pending edit whose local file is missing', async () => {
+    rmSync(path.join(project, 'bin', 'out.dll'))
+    const status = await service().status(project)
+    expect(status.changes.map((change) => change.path)).toEqual(['bin/out.dll', 'src/New.cs'])
+    expect(calls.some((call) => call.args[1] === 'undo')).toBe(false)
   })
 
   it('marks a pending change as a conflict from tf resolve /preview', async () => {

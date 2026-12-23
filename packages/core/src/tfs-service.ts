@@ -362,7 +362,10 @@ export class TfsService {
     const result = await this.runner(tfPath, ['vc', 'status', detection.project, '/recursive', '/format:xml', '/noprompt'], TF_STATUS_TIMEOUT_MS)
     if (result.code !== 0) throw new Rejection('tfs-status-failed', commandError('读取 TFS 挂起更改失败', result))
     const rules = await this.effectiveRules(detection)
-    const changes = parseStatusXml(decode(result.stdout), detection.project)
+    const parsed = parseStatusXml(decode(result.stdout), detection.project)
+    const pruned = await this.dropMissingAdds(tfPath, parsed)
+    if (pruned.length !== parsed.length) this.changed(detection.project)
+    const changes = pruned
       .map((change) => ({ ...change, ignored: isIgnored(change.path, rules), conflict: change.kind === 'conflict' || change.conflict }))
     // tf status does not list conflicts as pending changes; tf resolve /preview does, without
     // touching anything. Its lines carry a path, so match the pending change it names.
@@ -378,6 +381,33 @@ export class TfsService {
       }
     }
     return { detection, changes, rules: this.settings.rules(detection.project), busy: this.busy.has(this.queueKey(detection)) } satisfies TfsStatus
+  }
+
+  // TFVC 在本地删除文件后仍保留其“新增”挂起项，磁盘上已不存在的待新增项要撤销挂起并从列表移除；
+  // 只处理新增/分支，已受控文件的本地删除仍交给 tf 判断，不能用 undo 覆盖用户改动。
+  private async dropMissingAdds(tfPath: string, changes: readonly TfsChange[]): Promise<TfsChange[]> {
+    const missing: TfsChange[] = []
+    for (const change of changes) {
+      if (change.kind !== 'add' && change.kind !== 'branch') continue
+      const exists = await stat(change.localPath).then(() => true, () => false)
+      if (!exists) missing.push(change)
+    }
+    if (missing.length === 0) return [...changes]
+    const removed = new Set<string>()
+    const undone: string[] = []
+    // 目录和目录内文件同时缺失时先撤销目录（递归），子项随之消失，避免重复 undo 报错。
+    const ordered = [...missing].sort((left, right) => left.localPath.length - right.localPath.length)
+    for (const change of ordered) {
+      if (undone.some((root) => !samePath(root, change.localPath) && isInside(root, change.localPath))) {
+        removed.add(change.path)
+        continue
+      }
+      const result = await this.runner(tfPath, ['vc', 'undo', change.localPath, '/recursive', '/noprompt'], TF_TIMEOUT_MS)
+      if (result.code !== 0) continue
+      undone.push(change.localPath)
+      removed.add(change.path)
+    }
+    return changes.filter((change) => !removed.has(change.path))
   }
 
   // Saves the project's own ignore lines; the built-in defaults stay in code.
@@ -621,7 +651,27 @@ export class TfsService {
     if (current !== watcher) return
     const full = resolveInside(watcher.project, relative)
     const info = await stat(full).catch(() => null)
-    if (!info?.isFile()) return
+    if (!info) {
+      // 文件在防抖期间被删除：查一次该路径的挂起项，待新增项直接撤销并通知面板刷新。
+      const removed = await this.queued(
+        watcher.queueKey,
+        async () => {
+          const scoped = await this.runner(
+            watcher.tfPath,
+            ['vc', 'status', full, '/recursive', '/format:xml', '/noprompt'],
+            TF_TIMEOUT_MS
+          )
+          if (scoped.code !== 0) return false
+          const changes = parseStatusXml(decode(scoped.stdout), watcher.project)
+          const pruned = await this.dropMissingAdds(watcher.tfPath, changes)
+          return pruned.length !== changes.length
+        },
+        'low'
+      )
+      if (removed) this.changed(watcher.project)
+      return
+    }
+    if (!info.isFile()) return
     if (this.busy.has(watcher.queueKey)) {
       // A check-in or add holds the workspace; try again once it is done.
       setTimeout(() => void this.autoAdd(watcher, relative), 2_000)
