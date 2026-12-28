@@ -30,7 +30,8 @@ import { dockResizerRight, dockDragColumns, DOCK_RESIZER_INSET, fitDockWidth, si
 import { Thread } from '../conversation/Thread'
 import { RealThread } from '../conversation/RealThread'
 import { RealDock } from '../dock/RealDock'
-import { conversationRunState, useCore, pickProjectFolder } from '../core/core'
+import { conversationRunState, sourceAutoInfo, useCore, pickProjectFolder } from '../core/core'
+import { SourceAutoHeader } from '../ui/SourceAutoBadge'
 import {
   projectDisplayKey,
   projectDisplayName,
@@ -1607,6 +1608,7 @@ export function App() {
   const coreStatus = useCore((state) => state.status)
   const rpc = useCore((state) => state.rpc)
   const coreConversations = useCore((state) => state.conversations)
+  const coreTasks = useCore((state) => state.tasks)
   const coreActiveId = useCore((state) => state.activeId)
   const handoff = useCore((state) => state.handoff)
   const selectCore = useCore((state) => state.select)
@@ -1616,6 +1618,8 @@ export function App() {
     return rpc.on('browser.showTab', ({ tabId }) => openBrowserTab(tabId))
   }, [rpc])
   const active = coreStatus === 'connected' ? coreConversations.find((each) => each.id === coreActiveId) : undefined
+  const activeTask = active?.taskId ? coreTasks.find((task) => task.id === active.taskId) : undefined
+  const activeAutoSource = active ? sourceAutoInfo(active, activeTask) : null
   const live = Boolean(active)
   const empty = coreStatus === 'connected' && !active && !draft
   const routinesSupported = coreStatus === 'connected' && rpc?.features.includes('routines') === true
@@ -2108,6 +2112,7 @@ export function App() {
               <div className="thread-head-title">
                 <span className="thread-head-project" title={projectPath || projectName}>
                   {projectName}
+                  {activeAutoSource ? <SourceAutoHeader source={activeAutoSource} /> : null}
                   {live ? null : <span className="thread-head-branch"> · {thread.branch}</span>}
                 </span>
                 <h1 title={title}>{title}</h1>

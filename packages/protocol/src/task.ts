@@ -9,6 +9,15 @@ import { TaskChannelSource } from './channel'
 export const TaskReviewNotice = z.object({ id: z.string().uuid(), taskId: z.string().uuid() })
 export type TaskReviewNotice = z.infer<typeof TaskReviewNotice>
 
+// A task opened automatically by a source's automation instead of by the user: direct start opens
+// it in the matched project, investigate opens it from the automatic analysis. Kept on the task so
+// the conversation keeps showing where it came from across renames and restarts.
+export const TaskSourceAutomation = z.object({
+  mode: z.enum(['direct', 'investigate']),
+  at: z.number()
+})
+export type TaskSourceAutomation = z.infer<typeof TaskSourceAutomation>
+
 // pending: not handed to an agent yet · running: an agent works on it in the task's chat
 // review: handed in, and the user has not judged the result · done: the user accepted it,
 // or closed the task themselves · abandoned: cancelled, the user decided not to do it (before
@@ -126,6 +135,8 @@ export const Task = z.object({
   // The issue a task was imported from, and that issue's text as fetched.
   source: TaskSource.nullable().default(null),
   sourceSnapshot: SourceSnapshot.nullable().default(null),
+  // Set when source automation opened the task; absent for manual imports and starts.
+  sourceAutomation: TaskSourceAutomation.nullable().optional(),
   channelSource: TaskChannelSource.nullable().optional(),
   // Images the user attached, in order; kept out of the details so those stay plain text.
   images: z.array(TaskImage).default([]),

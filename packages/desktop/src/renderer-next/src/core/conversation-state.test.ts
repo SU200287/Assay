@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Conversation } from '@antumi/protocol'
+import { Task, type Conversation } from '@antumi/protocol'
 import {
   UNREAD_LIMIT,
   addUnread,
@@ -7,6 +7,8 @@ import {
   groupConversations,
   reconcileUnread,
   removeUnread,
+  sourceAutoFromTask,
+  sourceAutoInfo,
   unreadAfterChange
 } from './core'
 
@@ -26,6 +28,39 @@ function conversation(
     ...overrides
   }
 }
+
+describe('automatic source badges', () => {
+  const source = { provider: 'zentao', instance: 'default', name: '禅道', key: 'task-1', url: 'https://zentao.test/task-1' }
+  const automaticTask = Task.parse({
+    id: 'task', title: '自动任务', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude',
+    source, sourceAutomation: { mode: 'direct', at: 123 }, createdAt: 1, updatedAt: 2
+  })
+
+  it('carries the stored automation provenance into the sidebar row', () => {
+    expect(sourceAutoFromTask(automaticTask)).toEqual({
+      provider: 'zentao', name: '禅道', key: 'task-1', url: 'https://zentao.test/task-1', mode: 'direct', at: 123
+    })
+    const groups = groupConversations([conversation({ id: 'chat', taskId: 'task', source })], [automaticTask])
+    expect(groups[0]?.chats[0]?.autoSource).toEqual({
+      provider: 'zentao', name: '禅道', key: 'task-1', url: 'https://zentao.test/task-1', mode: 'direct', at: 123
+    })
+    expect(archivedChats([conversation({ id: 'archived', taskId: 'task', source, archivedAt: 9 })], [automaticTask])[0]?.autoSource)
+      .toMatchObject({ provider: 'zentao', key: 'task-1', mode: 'direct' })
+  })
+
+  it('does not mark manually imported or started source tasks, but keeps existing automatic analyses marked', () => {
+    const manualTask = Task.parse({
+      id: 'manual', title: '手动任务', details: '', status: 'pending', repos: [], dependsOn: [], agent: 'claude',
+      source, createdAt: 1, updatedAt: 2
+    })
+    expect(sourceAutoFromTask(manualTask)).toBeNull()
+    expect(sourceAutoInfo(conversation({ id: 'manual-chat', taskId: 'manual', source }), manualTask)).toBeNull()
+    const autoAnalysis = conversation({ id: 'analysis', source, autoInvestigationId: 'a1', createdAt: 7 })
+    expect(sourceAutoInfo(autoAnalysis)).toEqual({
+      provider: 'zentao', name: '禅道', key: 'task-1', url: 'https://zentao.test/task-1', mode: 'investigate', at: 7
+    })
+  })
+})
 
 describe('archived chats', () => {
   it('derives the archive list from archivedAt, newest first', () => {

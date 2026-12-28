@@ -37,6 +37,7 @@ import { BrandMark } from '../ui/BrandMark'
 import { FieldSelect } from '../ui/FieldSelect'
 import { UsageDashboard } from './UsageDashboard'
 import { PluginsPanel } from './PluginsPanel'
+import { SourcesPanel } from './SourcesPanel'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { PERMISSION_SELECT_OPTIONS, permissionModeFromValue } from './permission-mode'
 import { useShell, type Palette, type Theme } from './store'
@@ -59,6 +60,7 @@ import {
   CARD_SCHEDULES,
   CARD_SHORTCUTS,
   CARD_SKILLS,
+  CARD_SOURCES,
   CARD_THEME,
   CARD_TRANSLATION,
   CARD_UPDATE,
@@ -606,7 +608,7 @@ type JumpTarget = { readonly anchor: string; readonly nonce: number }
 const NAV_GROUPS: readonly { readonly label: string; readonly ids: readonly CategoryId[] }[] = [
   { label: '界面', ids: ['appearance', 'shortcuts'] },
   { label: '智能体', ids: ['agent', 'extensions'] },
-  { label: '自动化', ids: ['automation', 'usage'] },
+  { label: '自动化', ids: ['sources', 'automation', 'usage'] },
   { label: '系统', ids: ['general', 'diagnostics'] }
 ]
 
@@ -955,6 +957,8 @@ function CategoryContent({
       return <AgentCategory rpc={rpc} query={query} />
     case 'extensions':
       return <ExtensionsCategory rpc={rpc} query={query} />
+    case 'sources':
+      return <SourcesCategory rpc={rpc} query={query} />
     case 'automation':
       return <AutomationCategory rpc={rpc} query={query} />
     case 'usage':
@@ -3996,6 +4000,11 @@ function ExtensionsCategory({ rpc, query }: { rpc: RpcConnection; query: string 
       />
     </>
   )
+}
+
+function SourcesCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {
+  const cards: readonly CardContent[] = [{ id: CARD_SOURCES.id, content: <SourcesPanel rpc={rpc} /> }]
+  return <CategoryCards categoryId="sources" query={query} cards={cards} />
 }
 
 function AutomationCategory({ rpc, query }: { rpc: RpcConnection; query: string }) {

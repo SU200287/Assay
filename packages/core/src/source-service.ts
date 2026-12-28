@@ -50,7 +50,11 @@ import { sourceProblem, sourceRejection } from './source-error'
 import type { FlowOwner, LoginFlows } from './source-login-flow'
 import type { SourceCredential, SourceIssueDetail, SourceProvider, SourceSettings } from './source-provider'
 
-const POLL_MS = 15 * 60_000
+// Sources are polled per instance at their configured interval; this tick only checks who is due,
+// so changing one source's interval never delays another.
+const POLL_TICK_MS = 60_000
+export const DEFAULT_POLL_MINUTES = 15
+export const MAX_POLL_MINUTES = 1440
 // Trackers rate-limit per user; a stuck refresh button should not burn through that.
 const MIN_REFRESH_MS = 10_000
 const CALL_TIMEOUT_MS = 20_000
@@ -256,7 +260,7 @@ export class SourceService {
 
   start(): void {
     this.refreshAll()
-    this.timer = setInterval(() => this.refreshAll(), POLL_MS)
+    this.timer = setInterval(() => this.refreshAll(), POLL_TICK_MS)
     this.timer.unref()
   }
 
@@ -287,6 +291,7 @@ export class SourceService {
           enabled: entry.enabled,
           // A record saved before a field existed shows that field's default.
           settings: { ...this.defaults(provider), ...entry.settings },
+          ...(entry.pollMinutes !== undefined ? { pollMinutes: entry.pollMinutes } : {}),
           credential: this.credentialStatus(provider, entry.instance),
           ...(this.writes(provider) ? { writeback: this.writebackRules(provider.id, entry.instance), writebackLanes: this.config.get(provider.id, entry.instance)?.writebackLanes ?? [], writebackOptions: this.config.get(provider.id, entry.instance)?.writebackOptions ?? NO_WRITEBACK_OPTIONS } : {}),
           ...(this.automatic ? { autoInvestigation: this.automatic.info(provider.id, entry.instance) } : {})
@@ -318,9 +323,12 @@ export class SourceService {
     return this.track(params.provider, () => this.saveSettingsInner(params))
   }
 
-  private async saveSettingsInner({ provider: id, instance, settings, enabled }: RpcParsedParams<'sources.saveSettings'>) {
+  private async saveSettingsInner({ provider: id, instance, settings, enabled, pollMinutes }: RpcParsedParams<'sources.saveSettings'>) {
     const check = this.guard(id, instance)
     const provider = this.provider(id)
+    if (pollMinutes !== undefined && (!Number.isInteger(pollMinutes) || pollMinutes < 1 || pollMinutes > MAX_POLL_MINUTES)) {
+      throw new Rejection('invalid-params', `获取间隔需为 1–${MAX_POLL_MINUTES} 的整数分钟`)
+    }
     let normalized: Record<string, string>
     try {
       normalized = await provider.normalizeSettings(settings)
@@ -329,7 +337,16 @@ export class SourceService {
     }
     check()
     const previous = this.config.get(id, instance)
-    await this.config.save({ ...previous, provider: id, instance, enabled: enabled ?? previous?.enabled ?? true, settings: normalized })
+    const nextEnabled = enabled ?? previous?.enabled ?? true
+    const intervalChanged = pollMinutes !== undefined && pollMinutes !== previous?.pollMinutes
+    const connectionChanged = !previous || previous.enabled !== nextEnabled || JSON.stringify(previous.settings) !== JSON.stringify(normalized)
+    const saved = { ...previous, provider: id, instance, enabled: nextEnabled, settings: normalized, ...(pollMinutes !== undefined ? { pollMinutes } : {}) }
+    await this.config.save(saved)
+    // Only the poll interval changed: the connection did not, so keep the baseline and findings.
+    if (!connectionChanged && intervalChanged) {
+      this.events.listChanged(this.list())
+      return this.descriptor(id)
+    }
     // A credential was made for one host; it must not follow a changed site anywhere else.
     const rebound = provider.settings.some(
       (field) => field.bindsCredential && previous && previous.settings[field.key] !== normalized[field.key]
@@ -375,6 +392,10 @@ export class SourceService {
 
   private async disconnectInner(id: string, instance: string): Promise<void> {
     this.provider(id)
+    // While sync is on the login is kept alive on purpose; signing out waits for sync to be turned off.
+    if (this.config.get(id, instance)?.enabled) {
+      throw new Rejection('source-sync-enabled', '请先关闭同步开关，再退出登录')
+    }
     await this.credentials.delete(id, instance)
     this.reset(id, instance)
   }
@@ -493,12 +514,12 @@ export class SourceService {
   }
 
   // A source that cannot write back says nothing of the issue's state or type: the task goes ahead.
-  async fixContext(source: TaskSource): Promise<{ source: TaskSource; snapshot: SourceSnapshot; facts: Transitions | null; dryRun: boolean }> {
+  async fixContext(source: TaskSource): Promise<{ source: TaskSource; snapshot: SourceSnapshot; facts: Transitions | null; dryRun: boolean; attachments: NonNullable<SourceIssue['attachments']> }> {
     const check = this.guard(source.provider, source.instance)
     const facts = await this.writer(source)?.transitions() ?? null
     const detail = await this.fetch(this.requireReady(source.provider, source.instance), source.key, this.state(source.provider, source.instance).controller.signal)
     check()
-    return { source: { ...source, key: detail.issue.key, url: detail.issue.url }, snapshot: detail.snapshot, facts, dryRun: this.writebackFor(source.provider, source.instance, facts ?? {}).options.dryRun }
+    return { source: { ...source, key: detail.issue.key, url: detail.issue.url }, snapshot: detail.snapshot, facts, dryRun: this.writebackFor(source.provider, source.instance, facts ?? {}).options.dryRun, attachments: detail.issue.attachments ?? [] }
   }
   async taskDraftContext(run: InvestigationRun, source: TaskSource, taskId?: string) {
     const { provider, instance } = source
@@ -761,8 +782,19 @@ export class SourceService {
 
   private refreshAll(): void {
     this.list().forEach((source) =>
-      source.instances.forEach((instance) => void this.refresh(source.provider, instance.instance))
+      source.instances.forEach((instance) => {
+        if (!this.pollDue(source.provider, instance.instance)) return
+        void this.refresh(source.provider, instance.instance)
+      })
     )
+  }
+
+  // A source is due once its own interval has passed since the last attempt. The interval is read
+  // from the saved configuration; an unsaved default instance polls at the default.
+  private pollDue(id: string, instance: string): boolean {
+    const state = this.state(id, instance)
+    const minutes = this.config.get(id, instance)?.pollMinutes ?? DEFAULT_POLL_MINUTES
+    return this.now() - state.lastRefresh >= minutes * 60_000
   }
 
   // images false asks for the text alone; deferred is how many images the provider left for later.

@@ -372,6 +372,19 @@ describe('TfsService', () => {
     expect(calls.some((call) => call.args.includes('/preview'))).toBe(true)
   })
 
+  it('lists files hidden by local ignore rules without default build artifacts', async () => {
+    mkdirSync(path.join(project, 'Scripts'), { recursive: true })
+    writeFileSync(path.join(project, 'Scripts', 'delivery.sql'), 'select 1;\n')
+    writeFileSync(path.join(project, '.tfignore'), 'Scripts/\n')
+    settings.set(project, ['local-rules/'])
+    mkdirSync(path.join(project, 'local-rules'), { recursive: true })
+    writeFileSync(path.join(project, 'local-rules', 'note.md'), 'note\n')
+    expect(await service().ignoredFiles(project)).toEqual([
+      'Scripts/delivery.sql',
+      'local-rules/note.md'
+    ])
+  })
+
   it('reads and writes the project .tfignore, applying it to status', async () => {
     const tfs = service()
     const missing = await tfs.ignoreFile(project)

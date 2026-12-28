@@ -10,6 +10,8 @@ import { SourceInvestigationStore, investigationInstance, type InvestigationRun,
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { matchSourceProject } from './source-project-match'
+import { officeAttachment } from './source-attachments'
 import type { SourceQuestion } from './source-question-store'
 
 export type InvestigationSnapshot = {
@@ -53,13 +55,20 @@ type Deps = {
   // Asking on the issue when the analysis needs input, by the report it saved.
   questions?: QuestionDesk
   report?(id: string): SourceReport | null
+  // Direct start: registered local projects to match a tracker project name against, opening the
+  // task in the matched project, starting it, and reading it back while it runs.
+  projects?(): readonly string[]
+  directStart?(run: InvestigationRun, projectPath: string, link: (keys: readonly string[]) => TaskCreationLink): Promise<Task>
+  directRun?(task: Task, run: InvestigationRun): Promise<Task>
+  directTask?(id: string): Task | null
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
+const DIRECT_WAIT = new Set(['agent-capacity', 'run-in-progress', 'chat-starting', 'chat-busy'])
 const QUEUED = new Set(['queued', 'retry-wait'])
 const ACTIVE = new Set(['preparing', 'running'])
 const CONNECTION_BLOCKED = new Set(['source-auth-failed', 'source-not-configured', 'source-bad-query', 'source-invalid-settings'])
 const READ_ONLY_UNSUPPORTED = 'agent-read-only-unsupported'
-const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable'])
+const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable', 'project-sync-conflict'])
 // Only an instruction from the user's own chat turn can authorize a repair.
 export function repairReply(text: string): 'as-proposed' | 'with-scope' | null {
   const value = text.trim()
@@ -98,6 +107,7 @@ export class SourceInvestigationService {
   private readonly stopping = new Map<string, Promise<void>>()
   // Agents started again to go on from a stop: a pass must not take that start for one behind its back.
   private readonly resuming = new Set<string>()
+  private readonly startingDirect = new Set<string>()
   // Runs whose question is being looked at, so a pass does not deliver a reply twice.
   private readonly replying = new Set<string>()
   private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
@@ -250,11 +260,14 @@ export class SourceInvestigationService {
           this.store.remember(snapshot.binding, issue.key, runId)
           if (baseline) continue
           const skipped = snapshot.handled.has(issue.key)
+          const office = officeAttachment(issue.attachments)
           const now = this.now()
           this.store.saveRun({ id: runId!, provider: snapshot.provider, instance: snapshot.instance, binding: snapshot.binding,
-            scope: snapshot.scope, key: issue.key, title: issue.title, url: issue.url, status: skipped ? 'skipped' : 'queued',
+            scope: snapshot.scope, key: issue.key, title: issue.title, url: issue.url, status: skipped || office ? 'skipped' : 'queued',
+            mode: setting.config.mode,
             conversationId: null, config: null, submitted: false, imagesPending: false, aliases: [],
-            reason: skipped ? 'already-handled' : null, message: null, attempts: 0, retryAt: null,
+            reason: office ? 'office-attachment' : skipped ? 'already-handled' : null,
+            message: office ? `包含 Word/Excel 附件「${office.name}」，已跳过` : null, attempts: 0, retryAt: null,
             createdAt: now, updatedAt: now, startedAt: null, canRetry: false })
         }
         this.store.saveSetting({ ...setting, binding: snapshot.binding, scope: snapshot.scope, baselineReady: true,
@@ -491,10 +504,15 @@ export class SourceInvestigationService {
       else if (run.reason === SOURCE_RUN_AWAITING_REPLY) void this.awaitReply(run.id).catch((error: unknown) => console.error('[antumi-core] waiting on a reply on the issue failed:', error))
       else this.resume(run)
     }
-    for (const run of this.store.active()) this.observe(run)
+    for (const run of this.store.active()) {
+      if (run.config?.mode === 'direct') await this.observeDirect(run.id)
+      else this.observe(run)
+    }
     this.advanceRepairReplies()
-    if (this.store.active().length > 0) return
-    if (this.store.uncertain().some((run) => this.deps.getConversation(run.id)?.chat?.turn === 'running')) return
+    // Direct runs open ordinary tasks and do not take the one analysis slot: further new issues
+    // can still be picked up while they run.
+    if (this.store.active().some((run) => run.config?.mode !== 'direct')) return
+    if (this.store.uncertain().some((run) => run.config?.mode !== 'direct' && this.deps.getConversation(run.id)?.chat?.turn === 'running')) return
     const settings = this.store.settings().filter((entry) => entry.config.enabled && entry.baselineReady)
     const last = settings.findIndex((entry) => investigationInstance(entry.provider, entry.instance) === this.lastInstance)
     const ordered = [...settings.slice(last + 1), ...settings.slice(0, last + 1)]
@@ -505,15 +523,18 @@ export class SourceInvestigationService {
       if (!snapshot?.healthy || snapshot.binding !== setting.binding || snapshot.scope !== setting.scope) continue
       const run = this.store.queued(setting.provider, setting.instance).reverse().find((entry) => entry.retryAt === null || entry.retryAt <= this.now())
       if (!run) continue
-      if (run.binding !== snapshot.binding || run.scope !== snapshot.scope || !snapshot.issues.some((issue) => issue.key === run.key || run.aliases.includes(issue.key)) ||
-        (!run.conversationId && snapshot.handled.has(run.key))) {
+      // A direct run whose task already exists finishes starting it even if the issue left the query.
+      const issueKnown = snapshot.issues.some((issue) => issue.key === run.key || run.aliases.includes(issue.key))
+      if (run.binding !== snapshot.binding || run.scope !== snapshot.scope ||
+        (!run.directTaskId && (!issueKnown || (!run.conversationId && snapshot.handled.has(run.key))))) {
         this.update(run, { status: 'skipped', reason: 'already-handled', retryAt: null }); continue
       }
-      const config = run.config ?? setting.config
+      // A direct run without its task yet takes the latest settings, so a changed mapping applies.
+      const config = run.config?.mode === 'direct' && !run.directTaskId ? setting.config : run.config ?? setting.config
       const blocked = this.deps.available(config)
       if (blocked) { this.block(setting, blocked); continue }
       if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
-      if (!run.conversationId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
+      if (!run.conversationId && !run.directTaskId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
         this.block(setting, 'daily-limit'); continue
       }
       try { await this.deps.validate(config) }
@@ -529,8 +550,47 @@ export class SourceInvestigationService {
         connection.binding !== run.binding || connection.scope !== run.scope) continue
       if (config === setting.config && JSON.stringify(latest.config) !== JSON.stringify(config)) { this.rerun = true; continue }
       this.block(setting, null)
+      if (config.mode === 'direct') {
+        if (!this.deps.directStart || !this.deps.directRun || !this.deps.directTask || !this.deps.projects) {
+          this.block(setting, 'invalid-configuration'); continue
+        }
+        if (run.directTaskId) {
+          this.update(run, { status: 'preparing', config, retryAt: null, reason: null, message: null, canRetry: false })
+          this.lastInstance = investigationInstance(run.provider, run.instance)
+          await this.runDirect(run.id)
+          this.rerun = true
+          return
+        }
+        const issue = connection.issues.find((entry) => entry.key === run.key || run.aliases.includes(entry.key))
+        const match = matchSourceProject(issue?.scope, config.projectMappings, this.deps.projects())
+        if (match.kind !== 'matched') {
+          const reason = match.kind === 'ambiguous' ? 'project-ambiguous' : 'project-unmatched'
+          const message = match.kind === 'ambiguous'
+            ? `本地有多个与「${match.scopeName}」匹配的项目，请配置项目映射：${match.paths.join('、')}`
+            : match.scopeName ? `本地没有与「${match.scopeName}」匹配的项目` : '事项没有项目信息，无法匹配本地项目'
+          this.update(run, { status: 'skipped', reason, message, retryAt: null, canRetry: true })
+          this.rerun = true
+          return
+        }
+        const next = this.update(run, { status: 'preparing', config, directProject: match.path, attempts: run.attempts + 1,
+          retryAt: null, reason: null, message: null, canRetry: false, startedAt: run.startedAt ?? this.now(), mode: 'direct' })
+        this.lastInstance = investigationInstance(run.provider, run.instance)
+        const taskId = randomUUID()
+        try {
+          const task = await this.deps.directStart(next, match.path, (keys) => this.store.directTaskLink(next, taskId, keys))
+          const current = this.store.run(run.id)
+          if (current && current.status === 'preparing') {
+            this.update(current, { directTaskId: task.id })
+            await this.runDirect(run.id)
+          }
+        } catch (error) {
+          this.directFailure(run.id, error instanceof Rejection ? error.reason : 'request-failed', error instanceof Error ? error.message : String(error))
+        }
+        this.rerun = true
+        return
+      }
       const next = this.update(run, { status: 'preparing', config, conversationId: run.id, attempts: run.attempts + 1,
-        retryAt: null, reason: null, message: null, canRetry: false })
+        retryAt: null, reason: null, message: null, canRetry: false, mode: 'analyze' })
       this.lastInstance = investigationInstance(run.provider, run.instance)
       try {
         if (this.deps.getConversation(run.id)) await this.deps.retry(next)
@@ -546,6 +606,100 @@ export class SourceInvestigationService {
       return
     }
   }
+  // A direct run opens its task and starts it in the matched project; once started it follows
+  // that task's state instead of an analysis conversation.
+  private async observeDirect(id: string): Promise<void> {
+    const run = this.store.run(id)
+    if (!run || run.config?.mode !== 'direct' || !ACTIVE.has(run.status) || this.startingDirect.has(id)) return
+    if (!run.directTaskId) {
+      // Core stopped between claiming the run and creating its task: queue it for another try.
+      if (run.status === 'preparing') {
+        this.update(run, { status: 'retry-wait', reason: 'direct-interrupted', message: '启动中断，稍后重试', retryAt: this.now(), canRetry: true, attempts: Math.max(0, run.attempts - 1) })
+      }
+      return
+    }
+    const task = this.deps.directTask?.(run.directTaskId) ?? null
+    if (!task) {
+      this.update(run, { status: 'handed-over', reason: 'task-deleted', message: '关联任务已删除，不会自动重建', conversationId: null, canRetry: false })
+      return
+    }
+    if (task.status === 'pending' && !task.conversationId) {
+      if (run.status !== 'preparing' || run.conversationId !== null) {
+        this.update(run, { status: 'preparing', conversationId: null, reason: null, message: null, canRetry: false })
+      }
+      await this.runDirect(id)
+      return
+    }
+    this.settleDirectRun(run, task)
+  }
+
+  private async runDirect(id: string): Promise<void> {
+    if (this.startingDirect.has(id)) return
+    const run = this.store.run(id)
+    if (!run || run.config?.mode !== 'direct' || run.status !== 'preparing' || !run.directTaskId) return
+    const task = this.deps.directTask?.(run.directTaskId) ?? null
+    if (!task) {
+      this.update(run, { status: 'handed-over', reason: 'task-deleted', message: '关联任务已删除，不会自动重建', conversationId: null, canRetry: false })
+      return
+    }
+    if (task.status !== 'pending' || task.conversationId) {
+      this.settleDirectRun(run, task)
+      return
+    }
+    this.startingDirect.add(id)
+    try {
+      const updated = await this.deps.directRun?.(task, run) ?? task
+      const current = this.store.run(id)
+      if (current) this.settleDirectRun(current, updated)
+    } catch (error) {
+      const current = this.store.run(id)
+      // The agent may have started before the error surfaced (for example an uncertain delivery).
+      const latest = current?.directTaskId ? this.deps.directTask?.(current.directTaskId) ?? null : null
+      if (current && latest && (latest.conversationId || latest.status !== 'pending')) this.settleDirectRun(current, latest)
+      else this.directFailure(id, error instanceof Rejection ? error.reason : 'request-failed', error instanceof Error ? error.message : String(error))
+    } finally {
+      this.startingDirect.delete(id)
+    }
+  }
+
+  private settleDirectRun(run: InvestigationRun, task: Task): void {
+    const startedAt = run.directStartedAt ?? this.now()
+    if (task.status === 'done') {
+      this.update(run, { status: 'completed', conversationId: task.conversationId ?? run.conversationId, directStartedAt: startedAt, reason: null, message: null, retryAt: null, canRetry: false })
+      return
+    }
+    if (task.status === 'abandoned') {
+      this.update(run, { status: 'handed-over', reason: 'task-abandoned', message: '任务已取消', conversationId: task.conversationId ?? run.conversationId, directStartedAt: startedAt, canRetry: false })
+      return
+    }
+    if (!task.conversationId) return
+    if (run.status !== 'running' || run.conversationId !== task.conversationId || run.directStartedAt === undefined || run.reason !== null || run.message !== null) {
+      this.update(run, { status: 'running', conversationId: task.conversationId, directStartedAt: startedAt, reason: null, message: null, retryAt: null, canRetry: false })
+    }
+  }
+
+  private directFailure(id: string, reason: string, message: string): void {
+    const run = this.store.run(id)
+    if (!run || !ACTIVE.has(run.status)) return
+    if (CONNECTION_BLOCKED.has(reason)) {
+      const setting = this.store.setting(run.provider, run.instance)
+      if (setting) this.store.saveSetting({ ...setting, reason, message })
+    }
+    if (DIRECT_WAIT.has(reason)) {
+      this.update(run, { status: 'retry-wait', reason, message: message || '等待执行 Agent 空出位置', retryAt: this.now() + 60_000, canRetry: false })
+    } else if (reason === 'source-already-imported') {
+      this.update(run, { status: 'skipped', reason: 'already-handled', message, retryAt: null, canRetry: false })
+    } else if (reason === 'source-office-attachment') {
+      this.update(run, { status: 'skipped', reason: 'office-attachment', message, retryAt: null, canRetry: false })
+    } else if (FATAL.has(reason) || run.attempts > BACKOFF.length) {
+      this.update(run, { status: 'failed', reason, message, retryAt: null, canRetry: true })
+    } else {
+      const wait = BACKOFF[Math.max(0, Math.min(run.attempts - 1, BACKOFF.length - 1))]!
+      this.update(run, { status: 'retry-wait', reason, message, retryAt: this.now() + wait, canRetry: false })
+    }
+    void this.tick()
+  }
+
   private observe(run: InvestigationRun): void {
     if (this.preparing.has(run.id)) return
     const conversation = this.deps.getConversation(run.id)

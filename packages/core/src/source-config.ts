@@ -7,6 +7,8 @@ export const InstanceConfig = z.object({
   instance: SourceId,
   enabled: z.boolean(),
   settings: z.record(z.string(), z.string()),
+  // How often this instance is polled, in minutes; absent, the 15-minute default.
+  pollMinutes: z.number().int().min(1).max(1440).optional(),
   // The rules for writing back to issues (docs/SOURCE-WRITEBACK.md); absent, none.
   writeback: SourceWritebackConfig.optional(),
   // Rules for single issue types, and how rules run (docs/SOURCE-AUTOMATION.md). Fields beside

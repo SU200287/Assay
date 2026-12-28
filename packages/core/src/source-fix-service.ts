@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type SourceAttachmentInfo, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
@@ -9,9 +9,10 @@ import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 import { HANDBACK_IDS, PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
+import { officeAttachment } from './source-attachments'
 
 export type Delivery = { urls: string[]; local: string[] }
-export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
+export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean; attachments?: readonly SourceAttachmentInfo[] }
 
 type Deps = {
   candidates(): InvestigationRun[]
@@ -166,6 +167,8 @@ export class SourceFixService {
     if (linked) throw new Rejection('source-already-imported', `这个事项已有任务「${linked.title}」，不重复创建`)
     if (this.deps.allowed(run) !== true) throw new Rejection('invalid-configuration', '事项自动化已关闭、不允许新建任务，或来源已变更')
     const context = await this.deps.prepare(run)
+    const office = officeAttachment(context.attachments)
+    if (office) throw new Rejection('source-office-attachment', `事项包含 Word/Excel 附件「${office.name}」，已跳过`)
     if (context.dryRun) throw new Rejection('source-dry-run', '来源处于演练模式，不新建任务')
     // An analysis the user went on with from a closed issue may still open its task.
     if (context.facts?.statusCategory === 'done' && run.startFacts?.statusCategory !== 'done') throw new Rejection('source-done', '事项已完成，不新建任务')

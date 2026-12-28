@@ -41,8 +41,9 @@ import { ProjectMemoryStore } from './project-memory-store'
 import { ProjectMemoryService } from './project-memory-service'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
-import { mkdir, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { channelPlatform, latestStartedAgent, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
@@ -76,6 +77,8 @@ import { DiscussionService } from './discussion-service'
 import { startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
+import { syncProjectLatest } from './project-sync'
+import { officeAttachment } from './source-attachments'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TfsService } from './tfs-service'
 import { TfsSettingsStore } from './tfs-settings'
@@ -670,6 +673,19 @@ ${comments}` }, [], Infinity)
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
   (plugins) => server?.broadcast('plugins.changed', { plugins }), browser)
 await plugins.load()
+// Plugins shipped with the app (currently the ZenTao source) are installed on first start, so a
+// fresh installation does not need to download them.
+const bundledPluginRoot = [
+  process.env.ANTUMI_BUNDLED_PLUGINS,
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../bundled-plugins'),
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bundled-plugins')
+].find((candidate): candidate is string => Boolean(candidate))
+if (bundledPluginRoot) {
+  const entries = await readdir(bundledPluginRoot, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (entry.isDirectory()) await plugins.installBundled(path.join(bundledPluginRoot, entry.name))
+  }
+}
 const pets = new PetLibrary(path.join(paths.home, 'pets'), {
   developmentDirectory: process.env.ANTUMI_PET_DIRECTORY,
   changed: (state) => server?.broadcast('pets.changed', state)
@@ -1172,6 +1188,9 @@ daemon.onConnect(() => {
 })
 
 const sourceName = (provider: string) => sources.list().find((source) => source.provider === provider)?.name ?? provider
+// A direct task's instructions: the issue text is fenced off as untrusted reference, so the task
+// details say plainly that it is what to carry out.
+const DIRECT_TASK_INSTRUCTION = '请根据下面的来源事项完成任务：在当前项目中实现需求或修复问题，按项目规则完成验证，并说明改动和验证结果。'
 // What an automatic run's issue is now, read for both stages through the same limit.
 const sourceRunChecks = new SourceRunChecks(async ({ provider, instance, key, url }) =>
   await sources.writer({ provider, instance, key, url, name: sourceName(provider) })?.transitions() ?? null)
@@ -1218,8 +1237,67 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   questions: sourceQuestions,
   report: (id) => writeback.draft({ kind: 'conversation', id }),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
+  projects: () => projects.recent(),
+  directTask: (id) => { try { return service.get(id) } catch { return null } },
+  directStart: async (run, projectPath, link) => {
+    // Config was stored with the run: the agent, model and note come from this run's settings.
+    const checkSettings = run.config
+    if (!checkSettings?.agent) throw new Rejection('invalid-configuration', '请选择执行 Agent')
+    const agentCheck = environment.current()?.checks.find((entry) => entry.tool === checkSettings.agent)
+    if (!agentCheck || agentCheck.status !== 'ok' || agentCheck.problem || chatSettings.current().disabledAgents?.includes(checkSettings.agent)) {
+      throw new Rejection('agent-unavailable', '所选执行 Agent 当前不可用')
+    }
+    if (checkSettings.modelProvider) {
+      const resolved = modelProviders.resolve(checkSettings.modelProvider)
+      if (!resolved) throw new Rejection('model-provider-unavailable', '所选服务商不存在或没有 API Key')
+      if (!providerEndpoint(resolved.provider, checkSettings.agent)) throw new Rejection('model-provider-agent-unsupported', '所选服务商不支持这个执行 Agent')
+    }
+    const canonical = await realpath(projectPath).catch(() => { throw new Rejection('missing-repo', `项目不存在：${projectPath}`) })
+    if (!(await stat(canonical).catch(() => null))?.isDirectory()) throw new Rejection('missing-repo', `项目不存在：${projectPath}`)
+    // Fetch the issue fresh, with its text stored as the task's untrusted snapshot.
+    const context = await sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) })
+    const office = officeAttachment(context.attachments)
+    if (office) throw new Rejection('source-office-attachment', `事项包含 Word/Excel 附件「${office.name}」，已跳过`)
+    const snapshot = sources.automaticSnapshot(run.provider, run.instance)
+    if (!snapshot?.healthy || snapshot.binding !== run.binding || snapshot.scope !== run.scope) {
+      throw new Rejection('source-changed', '来源已改变，自动接单已停止')
+    }
+    const permissionMode = await conversations.unattendedStartMode(checkSettings.agent, chatSettings.current().unattendedMode, checkSettings.model, checkSettings.modelProvider ?? undefined)
+    await conversations.validateStartOptions(checkSettings.agent, { permissionMode, model: checkSettings.model, effort: checkSettings.effort }, checkSettings.modelProvider ?? undefined)
+    const details = [DIRECT_TASK_INSTRUCTION, checkSettings.note.trim()].filter(Boolean).join('\n\n')
+    return service.createLinkedTask({
+      title: run.title.trim() || context.source.key,
+      details,
+      agent: checkSettings.agent,
+      squadId: null,
+      repos: [{ path: canonical, worktreePath: null, branch: null, startRef: null, start: null, reference: false }],
+      source: context.source,
+      sourceSnapshot: context.snapshot,
+      sourceAutomation: { mode: 'direct', at: run.startedAt ?? Date.now() },
+      launch: { model: checkSettings.model ?? null, effort: checkSettings.effort ?? null, modelProvider: checkSettings.modelProvider ?? null }
+    }, link([context.source.key, run.key, ...run.aliases]))
+  },
+  directRun: async (task) => {
+    const blocker = service.scheduleBlocker(task.id)
+    if (blocker) throw new Rejection(blocker)
+    // Refresh the matched project (TFVC in place, Git's remote branches) before the chat starts.
+    for (const repo of task.repos) {
+      if (!repo.reference) await syncProjectLatest(repo.path, { tfs })
+    }
+    const mode = chatSettings.current().unattendedMode
+    await service.start(task.id, mode === 'bypass', mode, task.launch)
+    return service.get(task.id)
+  },
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')
+    if (config.mode === 'direct') {
+      for (const mapping of config.projectMappings) {
+        if (!(await stat(mapping.projectPath).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${mapping.projectPath}`)
+      }
+      const permissionMode = await conversations.unattendedStartMode(config.agent, chatSettings.current().unattendedMode, config.model, config.modelProvider ?? undefined)
+      await conversations.validateStartOptions(config.agent, { permissionMode, model: config.model, effort: config.effort }, config.modelProvider)
+      return
+    }
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
@@ -1362,14 +1440,15 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     prs: () => pullRequests.current,
     updates: () => sourceUpdates ?? null
   }),
-  create: async (_run, context, proposal, link) => {
+  create: async (run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,
       details: proposal.details,
       dependsOn: proposal.dependsOn,
       launch: { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
       repos: proposal.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })),
-      source: context.source, sourceSnapshot: context.snapshot
+      source: context.source, sourceSnapshot: context.snapshot,
+      sourceAutomation: { mode: 'investigate', at: run.startedAt ?? Date.now() }
     }, link)
   },
   start: async (task) => {

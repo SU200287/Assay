@@ -25,6 +25,24 @@ import { ChatVisualization, type VisualizationScope } from './ChatVisualization'
 // The folders a conversation works in, the primary first: where a file a reply names is looked for.
 export const ChatRoots = createContext<readonly string[]>([])
 
+// A path is cut after its directory separators into inline pieces: a line breaks between pieces
+// when it can, and only inside one when that piece alone is wider than the cell. Copying the text
+// keeps it whole.
+function withPathBreaks(children: ReactNode): ReactNode {
+  if (typeof children !== 'string' || children.includes('\n') || !/[\\/]/.test(children)) return children
+  const parts: ReactNode[] = []
+  let start = 0
+  for (const match of children.matchAll(/[\\/]+/g)) {
+    const end = (match.index ?? 0) + match[0].length
+    if (end >= children.length) break
+    parts.push(<span className="chat-path-segment" key={start}>{children.slice(start, end)}</span>)
+    start = end
+  }
+  if (start === 0) return children
+  parts.push(<span className="chat-path-segment" key={start}>{children.slice(start)}</span>)
+  return parts
+}
+
 // Files open in the chat inspector; outside a chat, or on older cores, they are revealed.
 function FileLink({ reference, code = true, children }: { reference: FileReference; code?: boolean; children: ReactNode }) {
   const roots = useContext(ChatRoots)
@@ -32,7 +50,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
   const scope = useChatFiles()
   const supported = useFilePreviewSupported()
   const candidates = fileCandidates(reference.path, roots)
-  if ((!canRevealFile() && !(scope && supported)) || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
+  if ((!canRevealFile() && !(scope && supported)) || candidates.length === 0) return code ? <code>{withPathBreaks(children)}</code> : <>{withPathBreaks(children)}</>
   // A reply from a former workspace must keep resolving relative paths there.
   const target = scope && roots !== scope.roots && candidates.length === 1 ? { ...reference, path: candidates[0]! } : reference
   const reveal = async () => {
@@ -53,7 +71,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
       data-file-line={reference.line ?? undefined}
       onClick={() => void reveal()}
     >
-      {code ? <code>{children}</code> : children}
+      {code ? <code>{withPathBreaks(children)}</code> : withPathBreaks(children)}
     </button>
   )
 }
@@ -125,7 +143,7 @@ function ChatLink({ href, title, className, children }: { href?: string; title?:
   if (image) return <ImageLink image={image}>{children}</ImageLink>
   if (target?.kind === 'file') return <FileLink reference={target} code={false}>{children}</FileLink>
   const standalone = className?.split(' ').includes('chat-link-standalone')
-  return <a href={href} title={title ?? href} className={className} target="_blank" rel="noreferrer">{standalone ? <><span className="chat-web-link-label">{children}</span><ExternalIcon /></> : children}</a>
+  return <a href={href} title={title ?? href} className={className} target="_blank" rel="noreferrer">{standalone ? <><span className="chat-web-link-label">{withPathBreaks(children)}</span><ExternalIcon /></> : withPathBreaks(children)}</a>
 }
 
 // An image a reply embeds. One on this machine is shown; one on the web is not fetched, which would
@@ -213,7 +231,7 @@ const components: Components = {
   // Inline code is a string with no newline and no language; a block's always ends in one.
   code: ({ node: _node, className, children, ...props }) => {
     const reference = !className && typeof children === 'string' && !children.includes('\n') ? fileReference(children) : null
-    return reference ? <FileLink reference={reference}>{children}</FileLink> : <code className={className} {...props}>{children}</code>
+    return reference ? <FileLink reference={reference}>{children}</FileLink> : <code className={className} {...props}>{withPathBreaks(children)}</code>
   },
   pre: ({ node, ...props }) => {
     const code = node?.children.find((child): child is HastElement => child.type === 'element' && child.tagName === 'code')

@@ -35,8 +35,10 @@
 .md-file-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .markdown strong { font-weight: 600; }
 
-/* 行内代码与围栏代码共用一套底色；围栏块在下方单独排。 */
-.markdown code { font-family: var(--mono); font-size: 0.86em; background: var(--fill); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; color: var(--text-2); overflow-wrap: anywhere; }
+/* 行内代码与围栏代码共用一套底色；围栏块在下方单独排。换行时每行仍保持完整边框与圆角。 */
+.markdown code { font-family: var(--mono); font-size: 0.86em; background: var(--fill); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; color: var(--text-2); overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+/* 路径按目录分隔符切成片段：优先在分隔符处换行，单段过长时才在内部断开。 */
+.md-path-segment { display: inline-block; max-width: 100%; overflow-wrap: anywhere; text-decoration: inherit; }
 
 .markdown blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--border-2); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: color-mix(in srgb, var(--fill) 72%, transparent); color: var(--text-2); }
 .markdown blockquote > :last-child { margin-bottom: 0; }
@@ -107,10 +109,15 @@
 }
 .md-code-run { color: var(--accent); }
 
-/* 表格：外层负责横向滚动，表格按内容撑开，宽表不会挤扁列或撑破消息；隔行淡底便于横向读。 */
-.md-table { margin: 14px 0 18px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
-.markdown table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 0.93em; }
-.markdown th, .markdown td { border-bottom: 1px solid var(--border); padding: 10px 14px; text-align: left; vertical-align: top; }
+/* 表格：铺满消息宽度，按内容分配列宽；长文本和长路径在单元格内换行，不再横向滚动。
+   .markdown 作为尺寸容器，窄容器里表格按列数堆叠成逐行卡片（见下方 @container）。 */
+.markdown { container-type: inline-size; }
+.md-table { margin: 14px 0 18px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.markdown table { width: 100%; max-width: 100%; border-collapse: collapse; font-size: 0.93em; overflow-wrap: anywhere; }
+.markdown th, .markdown td { min-width: 8em; border-bottom: 1px solid var(--border); padding: 10px 14px; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-break: normal; }
+.markdown table:has(thead tr > :nth-child(7)) :is(th, td) { min-width: 5.5em; }
+.markdown table:has(thead tr > :nth-child(11)) :is(th, td) { min-width: 4em; }
+.markdown table:has(thead tr > :nth-child(15)) :is(th, td) { min-width: 3em; }
 .markdown th { background: var(--fill); font-weight: 600; }
 .markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fill) 55%, transparent); }
 .markdown tr:last-child td { border-bottom: 0; }
@@ -351,6 +358,7 @@ body .column .markdown th {
   letter-spacing: 0.015em;
 }
 
+body .column .markdown table:has(thead tr > :nth-child(5)) :is(th, td) { padding: 11px 10px; }
 body .column .markdown td { color: var(--text-2); }
 body .column .markdown tbody tr td:first-child { color: var(--text); font-weight: 500; }
 body .column .markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fill) 34%, transparent); }
@@ -411,26 +419,49 @@ body .column .reply.real-reply.markdown {
 }
 
 
-/* 宽表格横向滚动时固定首列，长文档里目录/字段列不会滚丢。 */
-body .column .markdown .md-table th:first-child,
-body .column .markdown .md-table td:first-child {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  background: var(--surface);
-  box-shadow: 1px 0 0 var(--border);
-}
+/* 表格里的路径不再单行省略，改为在单元格内按分隔符换行。 */
+.markdown .md-table .file-link { vertical-align: top; }
+.markdown .md-table .file-link-name { max-width: 100%; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 
-body .column .markdown .md-table th:first-child {
-  background: color-mix(in srgb, var(--fill) 70%, var(--surface));
+/* 容器不够宽或列太多时，每一行变成一张卡片：首列作标题，其余单元格把表头显示在值上方。 */
+@container (max-width: 720px) {
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) { overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) table { display: block; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) thead { display: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody { display: flex; flex-direction: column; gap: 8px; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr { display: block; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > td { display: block; min-width: 0; padding: 4px 0; border: 0; background: transparent; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > td + td { border-top: 1px solid var(--border); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > td:first-child { padding-top: 0; color: var(--text); font-weight: 600; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > td:last-child { padding-bottom: 0; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > td::before { display: block; content: attr(data-label); margin-bottom: 2px; color: var(--text-3); font-size: var(--fs-small); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(5)) tbody > tr > :is(td:first-child, td:not([data-label]))::before { content: none; }
 }
-
-body .column .markdown .md-table tbody tr:nth-child(even) td:first-child {
-  background: color-mix(in srgb, var(--fill) 34%, var(--surface));
+@container (max-width: 580px) {
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) { overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) table { display: block; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) thead { display: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody { display: flex; flex-direction: column; gap: 8px; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr { display: block; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > td { display: block; min-width: 0; padding: 4px 0; border: 0; background: transparent; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > td + td { border-top: 1px solid var(--border); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > td:first-child { padding-top: 0; color: var(--text); font-weight: 600; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > td:last-child { padding-bottom: 0; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > td::before { display: block; content: attr(data-label); margin-bottom: 2px; color: var(--text-3); font-size: var(--fs-small); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table > thead > tr > :nth-child(4)) tbody > tr > :is(td:first-child, td:not([data-label]))::before { content: none; }
 }
-
-body .column .markdown .md-table tbody tr:hover td:first-child {
-  background: color-mix(in srgb, var(--fill) 55%, var(--surface));
+@container (max-width: 440px) {
+  :is(body .column .markdown, .markdown) .md-table:has(> table) { overflow: visible; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) table { display: block; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) thead { display: none; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody { display: flex; flex-direction: column; gap: 8px; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr { display: block; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > td { display: block; min-width: 0; padding: 4px 0; border: 0; background: transparent; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > td + td { border-top: 1px solid var(--border); }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > td:first-child { padding-top: 0; color: var(--text); font-weight: 600; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > td:last-child { padding-bottom: 0; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > td::before { display: block; content: attr(data-label); margin-bottom: 2px; color: var(--text-3); font-size: var(--fs-small); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+  :is(body .column .markdown, .markdown) .md-table:has(> table) tbody > tr > :is(td:first-child, td:not([data-label]))::before { content: none; }
 }
 
 /* 长代码块默认折叠到可读高度，顶部按钮展开全文；复制仍复制完整内容。 */

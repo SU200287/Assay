@@ -1,7 +1,7 @@
 import type { SpawnOptions } from 'node:child_process'
 import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
-import { antumiPaths, readCoreEndpoint } from '@antumi/protocol/node'
+import { antumiPaths, runningCore } from '@antumi/protocol/node'
 import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem } from '../shared/backend-location'
 import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
@@ -107,10 +107,12 @@ export class AppBackend {
 
   // Re-read on every call: core rewrites its endpoint with a new port/token on restart. Nothing
   // until it is known which backend this is: the renderer must not find this machine's core while
-  // the chosen one is still starting.
+  // the chosen one is still starting. A file left by a core killed at shutdown (a reboot) names a
+  // port nothing answers; only a reachable core is returned, so the renderer keeps waiting for the
+  // new core to write its endpoint instead of failing after a few quick connection refusals.
   async coreEndpoint(): Promise<CoreEndpoint | null> {
     await this.decide()
-    return this.session ? this.session.endpoint() : readCoreEndpoint()
+    return this.session ? this.session.endpoint() : runningCore()
   }
 
   // Asked while a window looks for core, which it does only without one: brings back this machine's

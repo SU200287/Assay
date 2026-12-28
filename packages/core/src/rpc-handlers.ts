@@ -31,6 +31,7 @@ import { findFiles, searchContent, searchFiles } from './file-search'
 import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
+import { mergeReplayChatItems } from './chat-item-replay'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { sendSourceRunMessage } from './source-run-reconcile'
@@ -710,12 +711,6 @@ export function createRpcHandlers(
   const aroundPage = (id: string, itemId: string, limit: number | undefined) => {
     const result = conversations.chatPageAround(id, itemId, limit)
     return { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
-  }
-  // Replayed items are older than the tail snapshot; the newer item wins on the same id.
-  const mergeChatItems = (older: ChatItem[], newer: ChatItem[]): ChatItem[] => {
-    const byId = new Map(older.map((item) => [item.id, item]))
-    for (const item of newer) byId.set(item.id, item)
-    return [...byId.values()]
   }
   // The user going on with a conversation themselves: core no longer continues it after a limit.
   const userTask = <T>(id: string, act: () => T): T => {
@@ -1598,7 +1593,7 @@ export function createRpcHandlers(
             missed = null
           }
         }
-        result = missed === null ? tail : { ...tail, items: mergeChatItems(missed, tail.items) }
+        result = missed === null ? tail : { ...tail, items: mergeReplayChatItems(missed, tail.items) }
       } else {
         result = page(id, undefined, limit)
       }

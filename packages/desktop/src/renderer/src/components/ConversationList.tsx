@@ -150,6 +150,23 @@ function TaskMark({ task, conversation }: { task: Task; conversation: Conversati
   )
 }
 
+type SourceAutoBadgeInfo = { provider: string; name: string; key: string; url: string; mode: 'direct' | 'investigate'; at: number }
+
+function sourceAutoBadge(conversation: Conversation, task?: Task | null): SourceAutoBadgeInfo | null {
+  if (task?.source && task.sourceAutomation) {
+    return { provider: task.source.provider, name: task.source.name, key: task.source.key, url: task.source.url, mode: task.sourceAutomation.mode, at: task.sourceAutomation.at }
+  }
+  if (!conversation.autoInvestigationId || !conversation.source) return null
+  return { provider: conversation.source.provider, name: conversation.source.name, key: conversation.source.key, url: conversation.source.url, mode: 'investigate', at: conversation.createdAt }
+}
+
+// A compact source marker on the title line: 14px high, so the row keeps its height.
+function SourceAutoBadge({ source }: { source: SourceAutoBadgeInfo }) {
+  const glyph = source.provider === 'zentao' ? '禅' : Array.from(source.name.trim())[0] ?? '自'
+  const label = `由${source.name}自动启动${source.key ? ` · ${source.key}` : ''}`
+  return <span className="source-auto-badge" data-provider={source.provider} role="img" aria-label={label} title={label}>{glyph}</span>
+}
+
 // As a conversation's, with the task's status between the projects and how its chat stands.
 function TaskMeta({ task, conversation, heading = 'none' }: { task: Task; conversation: Conversation; heading?: GroupBy }) {
   const agent = agentLabel(conversation.agent)
@@ -427,6 +444,7 @@ export function ConversationList() {
   const conversationRow = (conversation: Conversation, heading: GroupBy) => {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
+    const auto = sourceAutoBadge(conversation, conversation.taskId ? tasks.find((task) => task.id === conversation.taskId) : null)
     return <li key={conversation.id}>
       {renamingId === conversation.id
         ? <div className="task-row conversation-row" data-renaming>
@@ -458,6 +476,7 @@ export function ConversationList() {
           <ConversationMark conversation={conversation} />
           <span className="conversation-row-title">
             <ConversationIdentity profile={conversation.profile} />
+            {auto && <SourceAutoBadge source={auto} />}
             <span className="task-row-title">{conversation.title}</span><SourceCommentBadge target={{ kind: 'conversation', id: conversation.id }} />
           </span>
           <span className="conversation-trailing">
@@ -504,6 +523,7 @@ export function ConversationList() {
   const taskRow = (task: Task, conversation: Conversation, heading: GroupBy) => {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
+    const auto = sourceAutoBadge(conversation, task)
     return <li key={task.id}>
       {renamingId === task.id
         ? <div className="task-row conversation-row" data-renaming>
@@ -528,6 +548,7 @@ export function ConversationList() {
         >
           <TaskMark task={task} conversation={conversation} />
           <span className="conversation-row-title">
+            {auto && <SourceAutoBadge source={auto} />}
             <span className="task-row-title">{task.title}</span><SourceCommentBadge target={{ kind: 'task', id: task.id }} />
           </span>
           <span className="conversation-trailing">

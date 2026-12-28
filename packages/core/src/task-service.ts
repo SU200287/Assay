@@ -136,7 +136,10 @@ export class TaskService {
       return
     }
     if (this.importedKeys(source.provider, source.instance).has(source.key)) throw new Rejection('source-already-imported', '事项已有任务')
-    this.changed(this.store.create(conversation.title, { source, agent: conversation.agent, sourceSnapshot: snapshot }, {
+    this.changed(this.store.create(conversation.title, {
+      source, agent: conversation.agent, sourceSnapshot: snapshot,
+      ...(conversation.autoInvestigationId ? { sourceAutomation: { mode: 'investigate' as const, at: conversation.createdAt } } : {})
+    }, {
       id: randomUUID(), investigationId: conversation.id, investigationOnly: true, write() {}
     }))
   }
@@ -340,7 +343,7 @@ export class TaskService {
 
   private workspaceStarts: (taskId: string) => ReadonlyMap<string, string> = () => new Map()
   setWorkspaceStarts(starts: (taskId: string) => ReadonlyMap<string, string>): void { this.workspaceStarts = starts }
-  async createLinkedTask(fields: Pick<Task, 'title' | 'details' | 'repos' | 'agent' | 'squadId'> & { images?: string[]; source?: Task['source']; sourceSnapshot?: Task['sourceSnapshot']; launch?: Task['launch']; dependsOn?: string[] }, link: TaskCreationLink): Promise<Task> {
+  async createLinkedTask(fields: Pick<Task, 'title' | 'details' | 'repos' | 'agent' | 'squadId'> & { images?: string[]; source?: Task['source']; sourceSnapshot?: Task['sourceSnapshot']; sourceAutomation?: Task['sourceAutomation']; launch?: Task['launch']; dependsOn?: string[] }, link: TaskCreationLink): Promise<Task> {
     const images = await this.resolveImages((fields.images ?? []).map((id) => ({ id, name: 'image' })))
     const existing = link.investigationId ? this.store.taskForInvestigation(link.investigationId) : null
     const dependsOn = fields.dependsOn && this.resolveIds(fields.dependsOn)

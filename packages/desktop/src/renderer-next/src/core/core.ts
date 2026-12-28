@@ -33,7 +33,7 @@ export type NewChatOptions = {
 
 // An archived chat as the sidebar lists it, derived from the core conversation rather than a local
 // index: archivedAt is the authority, so a reconnect cannot bring an archived chat back as active.
-export type ArchivedChat = { id: string; title: string; path: string; archivedAt: number }
+export type ArchivedChat = { id: string; title: string; path: string; archivedAt: number; autoSource?: SourceAutoInfo }
 
 type CoreState = {
   status: CoreStatus
@@ -216,18 +216,20 @@ export function reconcileUnread(
 }
 
 // 已归档列表直接取 core 的 archivedAt，按归档时间倒序；标题和路径只是跟随会话显示。
-export function archivedChats(conversations: readonly Conversation[]): ArchivedChat[] {
+export function archivedChats(conversations: readonly Conversation[], tasks: readonly Task[] = []): ArchivedChat[] {
   return conversations
-    .flatMap((conversation) =>
-      conversation.archivedAt != null
-        ? [{
-            id: conversation.id,
-            title: conversation.title,
-            path: conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath,
-            archivedAt: conversation.archivedAt
-          }]
-        : []
-    )
+    .flatMap((conversation) => {
+      if (conversation.archivedAt == null) return []
+      const task = conversation.taskId ? tasks.find((each) => each.id === conversation.taskId) : undefined
+      const autoSource = sourceAutoInfo(conversation, task)
+      return [{
+        id: conversation.id,
+        title: conversation.title,
+        path: conversation.projectGroupPath ?? conversation.projectPaths[0] ?? conversation.workspacePath,
+        archivedAt: conversation.archivedAt,
+        ...(autoSource ? { autoSource } : {})
+      }]
+    })
     .sort((a, b) => b.archivedAt - a.archivedAt)
 }
 
@@ -1266,6 +1268,48 @@ export function selectWhenReady(id: string): void {
   pendingSelectId = id
 }
 
+// Where an automatically started conversation came from: kept on the task at creation (not
+// inferred from the title), so the badge survives renames, restarts and archive/restore.
+export type SourceAutoInfo = {
+  provider: string
+  name: string
+  key: string
+  url: string
+  mode: 'direct' | 'investigate'
+  at: number
+}
+
+export function sourceAutoFromTask(task: Pick<Task, 'source' | 'sourceAutomation'>): SourceAutoInfo | null {
+  if (!task.source || !task.sourceAutomation) return null
+  return {
+    provider: task.source.provider,
+    name: task.source.name,
+    key: task.source.key,
+    url: task.source.url,
+    mode: task.sourceAutomation.mode,
+    at: task.sourceAutomation.at
+  }
+}
+
+export function sourceAutoInfo(
+  conversation: Pick<Conversation, 'source' | 'autoInvestigationId' | 'createdAt'>,
+  task?: Pick<Task, 'source' | 'sourceAutomation'> | null
+): SourceAutoInfo | null {
+  if (task) {
+    const fromTask = sourceAutoFromTask(task)
+    if (fromTask) return fromTask
+  }
+  if (!conversation.autoInvestigationId || !conversation.source) return null
+  return {
+    provider: conversation.source.provider,
+    name: conversation.source.name,
+    key: conversation.source.key,
+    url: conversation.source.url,
+    mode: 'investigate',
+    at: conversation.createdAt
+  }
+}
+
 export type ProjectGroup = { id: string; name: string; color: string; chats: RealChat[] }
 export type RealChat = {
   id: string
@@ -1279,6 +1323,7 @@ export type RealChat = {
   // Pinned chats stay first in their project; the rest follow most recently updated.
   pinned?: boolean
   updatedAt?: number
+  autoSource?: SourceAutoInfo
 }
 
 const colors = ['var(--accent)', 'var(--project-blue, #2878d4)', 'var(--project-green, #208654)']
@@ -1323,6 +1368,7 @@ export function groupConversations(conversations: Conversation[], tasks: Task[] 
     }
     const task = conversation.taskId ? tasks.find((each) => each.id === conversation.taskId) : undefined
     const run = conversationRunState(conversation)
+    const autoSource = sourceAutoInfo(conversation, task)
     group.chats.push({
       id: conversation.id,
       title: conversation.title,
@@ -1337,7 +1383,8 @@ export function groupConversations(conversations: Conversation[], tasks: Task[] 
             : run.state,
       meta: task ? `任务 · ${taskStatus[task.status] ?? task.status}` : run.label,
       pinned: conversation.pinnedAt != null,
-      updatedAt: conversation.updatedAt
+      updatedAt: conversation.updatedAt,
+      ...(autoSource ? { autoSource } : {})
     })
     groups.set(path, group)
   }

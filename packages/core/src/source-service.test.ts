@@ -720,8 +720,11 @@ describe('SourceService', () => {
     expect(inbox.items).toHaveLength(3)
   })
 
-  it('forgets the credential on disconnect but keeps the settings', async () => {
+  it('forgets the credential on disconnect but keeps the settings, only after sync is turned off', async () => {
     await setUp()
+    await expect(service.disconnect('demo', 'default')).rejects.toMatchObject({ reason: 'source-sync-enabled' })
+    expect(service.list()[0]?.instances[0]?.credential.configured).toBe(true)
+    await service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' }, enabled: false })
     await service.disconnect('demo', 'default')
     expect(service.list()[0]?.instances[0]).toMatchObject({
       settings: { site: 'https://demo.test', query: 'mine' },
@@ -864,6 +867,55 @@ describe('SourceService', () => {
         expect(automatic!.taskDraft(id)).toBeNull()
       }
     }
+  })
+
+  it('polls at the saved interval and keeps findings when only the interval changes', async () => {
+    await service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' } })
+    await signIn()
+    await service.refresh('demo', 'default')
+    await until(() => service.inbox('demo', 'default').refreshedAt !== null)
+    const due = () => (service as unknown as { pollDue(id: string, instance: string): boolean }).pollDue('demo', 'default')
+    clock += 14 * 60_000
+    expect(due()).toBe(false)
+    clock += 60_000
+    expect(due()).toBe(true)
+    const refreshedAt = service.inbox('demo', 'default').refreshedAt
+    const saved = await service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' }, pollMinutes: 5 })
+    expect(saved.instances[0]?.pollMinutes).toBe(5)
+    // Changing only the poll interval must not clear the inbox or reset the automation baseline.
+    expect(service.inbox('demo', 'default').refreshedAt).toBe(refreshedAt)
+    await expect(service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' }, pollMinutes: 0 })).rejects.toThrow()
+  })
+
+  it('carries attachment metadata into a task context without needing attachment bytes', async () => {
+    await service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' } })
+    await signIn()
+    demo.fetch = async (_settings, _credential, key) => ({ ...issue(key, { attachments: [{ name: '需求.docx' }, { name: '读取.md' }] }), markdown: '# text', images: [] })
+    const context = await service.fixContext({ provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/issues/D-1' })
+    expect(context.attachments).toEqual([{ name: '需求.docx' }, { name: '读取.md' }])
+  })
+
+  it('resumes polling automatically after a restart while the source is still enabled', async () => {
+    await service.saveSettings({ provider: 'demo', instance: 'default', settings: { site: 'https://demo.test' }, pollMinutes: 5 })
+    await signIn()
+    await until(() => service.inbox('demo', 'default').refreshedAt !== null)
+    const before = demo.listed.length
+    service.stop()
+    await service.pause(['demo'])
+    const reloadedConfig = new SourceConfigStore(path.join(dir, 'sources.json'))
+    const reloadedCredentials = new CredentialStore(path.join(dir, 'credentials.json'))
+    await reloadedConfig.load()
+    await reloadedCredentials.load()
+    const restarted = new SourceService(
+      [demo], reloadedConfig, reloadedCredentials, new LoginFlows(), tasks, store, attachments,
+      { inboxChanged: (inbox) => inboxes.push(inbox), listChanged: (list) => lists.push(list) },
+      env, () => clock, 50
+    )
+    service = restarted
+    restarted.start()
+    await until(() => demo.listed.length > before)
+    expect(restarted.list()[0]?.instances[0]).toMatchObject({ enabled: true, pollMinutes: 5, credential: { configured: true } })
+    restarted.stop()
   })
 
   it('runs an automatic investigation in its picked mode, told by its prompt and how to open a task', async () => {

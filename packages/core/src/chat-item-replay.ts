@@ -1,4 +1,4 @@
-import type { ChatItem } from '@antumi/protocol'
+import { chatItemKey, type ChatItem } from '@antumi/protocol'
 
 /**
  * The newest chat item batches per conversation, for a client that reconnects and asks what it
@@ -87,4 +87,14 @@ export class ChatItemReplay {
     this.batches.delete(conversationId)
     this.weights.delete(conversationId)
   }
+}
+
+// tail 是按时间排列的最新一页；游标之后的补发可能包含比尾页更早的条目，也包含尾页里已有条目的
+// 新版本。以尾页为骨架，尾页外的旧条目按补发顺序放到前面，重复条目用补发的新值，保持时间顺序。
+export function mergeReplayChatItems(missed: readonly ChatItem[], tail: readonly ChatItem[]): ChatItem[] {
+  const replay = new Map<string, ChatItem>()
+  for (const item of missed) replay.set(chatItemKey(item), item)
+  const inTail = new Set(tail.map(chatItemKey))
+  const older = [...replay.entries()].filter(([key]) => !inTail.has(key)).map(([, item]) => item)
+  return [...older, ...tail.map((item) => replay.get(chatItemKey(item)) ?? item)]
 }

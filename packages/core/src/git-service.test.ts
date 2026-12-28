@@ -425,7 +425,7 @@ describe('Git management', () => {
     expect((await service.history(target, 'HEAD', 0, 'Antumi Test')).commits).toHaveLength(100)
   })
 
-  it('compares divergence, fast-forwards pull and refuses a divergent pull', async () => {
+  it('compares divergence, fast-forwards pull and merges a divergent pull automatically', async () => {
     const peer = path.join(root, 'peer')
     git(root, 'clone', '-q', remote, peer); git(peer, 'config', 'user.name', 'Peer'); git(peer, 'config', 'user.email', 'peer@t')
     writeFileSync(path.join(peer, 'peer.txt'), 'peer'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'peer'); git(peer, 'push', '-q')
@@ -435,12 +435,30 @@ describe('Git management', () => {
     commit('local.txt', 'local')
     writeFileSync(path.join(peer, 'peer.txt'), 'peer2'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'peer2'); git(peer, 'push', '-q')
     const before = git(repo, 'rev-parse', 'HEAD')
-    await expect(service.execute(target, { kind: 'pull' })).rejects.toMatchObject({ reason: 'git-operation-failed' })
-    expect(git(repo, 'rev-parse', 'HEAD')).toBe(before)
+    expect(await service.execute(target, { kind: 'pull' })).toMatchObject({ state: 'done' })
+    // 分叉但无冲突时自动生成合并提交，两边的改动都在。
+    expect(git(repo, 'rev-parse', 'HEAD')).not.toBe(before)
+    expect(git(repo, 'log', '-1', '--format=%P').split(' ')).toHaveLength(2)
+    expect(readFileSync(path.join(repo, 'peer.txt'), 'utf8')).toBe('peer2')
+    expect(readFileSync(path.join(repo, 'local.txt'), 'utf8')).toBe('local')
     const comparison = await service.compare(target, 'refs/remotes/origin/main', false)
-    expect(comparison).toMatchObject({ ahead: 1, behind: 1 }); expect(comparison.files.map((file) => file.path)).toEqual(['peer.txt'])
-    expect((await service.compare(target, 'refs/remotes/origin/main', true)).files.map((file) => file.path)).toEqual(['local.txt', 'peer.txt'])
+    // 领先远端的是本地提交和合并提交这两个提交。
+    expect(comparison).toMatchObject({ ahead: 2, behind: 0 })
   })
+
+  it('stops a divergent pull on conflicts and finishes the merge once they are resolved', async () => withEditors('false', async () => {
+    const peer = path.join(root, 'peer')
+    git(root, 'clone', '-q', remote, peer); git(peer, 'config', 'user.name', 'Peer'); git(peer, 'config', 'user.email', 'peer@t')
+    writeFileSync(path.join(peer, 'file.txt'), 'theirs\n'); git(peer, 'add', '.'); git(peer, 'commit', '-q', '-m', 'peer file'); git(peer, 'push', '-q')
+    commit('file.txt', 'mine\n', 'local file')
+    expect(await service.execute(target, { kind: 'pull' })).toMatchObject({ state: 'conflicts', branch: 'main' })
+    expect(await service.status(target)).toMatchObject({ operation: 'merge', conflicts: ['file.txt'] })
+    writeFileSync(path.join(repo, 'file.txt'), 'both\n')
+    await service.execute(target, { kind: 'resolve', file: 'file.txt' })
+    expect(await service.execute(target, { kind: 'continue' })).toMatchObject({ state: 'done' })
+    expect(readFileSync(path.join(repo, 'file.txt'), 'utf8')).toBe('both\n')
+    expect(git(repo, 'log', '-1', '--format=%P').split(' ')).toHaveLength(2)
+  }))
 
   it('pulls past local work the incoming commits leave alone', async () => {
     const peer = path.join(root, 'peer')

@@ -77,6 +77,30 @@ export class PluginService {
     this.publish([])
   }
 
+  // Installs a plugin shipped with the app (such as the bundled ZenTao source) on first start,
+  // recording it as bundled so updates still come from its recommended repository. An explicit
+  // uninstall leaves the source id owned, so the next start does not bring it back.
+  async installBundled(directory: string): Promise<PluginInfo | null> {
+    return this.serialize(async () => {
+      if (this.closing) return null
+      let manifest: PluginManifest
+      try {
+        manifest = await readManifest(directory, this.antumiVersion)
+      } catch (error) {
+        console.error(`[antumi-core] bundled plugin at ${directory} is not usable:`, this.message(error))
+        return null
+      }
+      if (this.registry.plugins.some((record) => record.manifest.id === manifest.id)) return this.info(manifest.id)
+      if (manifest.contributes.sources.some((source) => this.registry.owners[source.id])) return null
+      try {
+        return await this.installInner({ kind: 'local', path: directory }, undefined, { kind: 'bundled' })
+      } catch (error) {
+        console.error(`[antumi-core] bundled plugin ${manifest.id} could not be installed:`, this.message(error))
+        return null
+      }
+    })
+  }
+
   recommended(): RecommendedPlugin[] {
     return this.catalog.map((entry) => ({ ...entry }))
   }

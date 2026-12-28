@@ -7189,7 +7189,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   background: var(--fill);
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
+/* One piece of a path: it wraps as a unit, and splits inside only when it cannot fit a line. */
+.chat-path-segment { display: inline-block; max-width: 100%; overflow-wrap: anywhere; text-decoration: inherit; }
 .chat-markdown pre {
   margin: 0.5em 0;
   padding: 8px 12px;
@@ -7233,6 +7238,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   background: none;
   color: inherit;
   font: inherit;
+  text-align: start;
   cursor: pointer;
 }
 .chat-file-link code { text-decoration: underline dotted color-mix(in srgb, var(--text-muted) 70%, transparent); text-underline-offset: 2px; }
@@ -7367,12 +7373,61 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-user-delivery-details { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: fit-content; max-width: min(100%, 560px); padding: 8px 12px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); text-align: left; }
 .chat-user-delivery-details p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-message-time { align-self: center; margin-left: 2px; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* A block so a wide table scrolls by itself; as wide as its columns, so the frame hugs them. */
-.chat-markdown table { display: block; width: max-content; max-width: 100%; margin: 0.6em 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); border-collapse: separate; border-spacing: 0; }
-.chat-markdown th,
-.chat-markdown td { padding: 6px 12px; text-align: left; vertical-align: top; }
+/* Tables fill the reply; columns take width from their content and wrap instead of scrolling
+   sideways. The message is the size container for the stacked layout below. */
+.chat-markdown { container-type: inline-size; }
+.chat-markdown table { display: table; width: 100%; max-width: 100%; margin: 0.6em 0; border: 1px solid var(--border); border-radius: var(--radius); border-collapse: separate; border-spacing: 0; overflow-wrap: anywhere; }
+.chat-markdown :is(th, td) { min-width: 7em; padding: 8px 12px; text-align: start; vertical-align: top; overflow-wrap: anywhere; word-break: normal; }
 .chat-markdown th { background: var(--fill); font-weight: 600; }
 .chat-markdown td { border-top: 1px solid var(--border); }
+.chat-markdown thead th:first-child { border-top-left-radius: inherit; }
+.chat-markdown thead th:last-child { border-top-right-radius: inherit; }
+.chat-markdown table:has(thead tr > :nth-child(5)) :is(th, td) { padding: 8px; }
+.chat-markdown table:has(thead tr > :nth-child(7)) :is(th, td) { min-width: 5em; }
+.chat-markdown table:has(thead tr > :nth-child(11)) :is(th, td) { min-width: 3.5em; }
+.chat-markdown table:has(thead tr > :nth-child(15)) :is(th, td) { min-width: 2.5em; }
+.chat-markdown :is(th, td) > :first-child { margin-top: 0; }
+.chat-markdown :is(th, td) > :last-child { margin-bottom: 0; }
+.chat-markdown :is(th, td) pre { overflow-x: visible; white-space: pre-wrap; }
+.chat-markdown :is(th, td) .chat-file-link { max-width: 100%; white-space: normal; }
+/* A pane too narrow for the columns stacks each row as a card: the first cell titles the card,
+   and every following cell names its header above its value. */
+@container (max-width: 720px) {
+  .chat-markdown table:has(thead tr > :nth-child(5)) { display: block; border: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) thead { display: none; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) tbody { display: flex; flex-direction: column; gap: 8px; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) tr { display: block; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+  .chat-markdown table:has(thead tr > :nth-child(5)) td { display: block; min-width: 0; padding: 4px 0; border: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) td + td { border-top: 1px solid var(--border); }
+  .chat-markdown table:has(thead tr > :nth-child(5)) td:first-child { padding-top: 0; font-weight: 600; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) td:last-child { padding-bottom: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) td::before { display: block; content: attr(data-label); color: var(--text-muted); font-size: var(--chat-font-small); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+  .chat-markdown table:has(thead tr > :nth-child(5)) :is(td:first-child, td:not([data-label]))::before { content: none; }
+}
+@container (max-width: 580px) {
+  .chat-markdown table:has(thead tr > :nth-child(4)) { display: block; border: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) thead { display: none; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) tbody { display: flex; flex-direction: column; gap: 8px; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) tr { display: block; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+  .chat-markdown table:has(thead tr > :nth-child(4)) td { display: block; min-width: 0; padding: 4px 0; border: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) td + td { border-top: 1px solid var(--border); }
+  .chat-markdown table:has(thead tr > :nth-child(4)) td:first-child { padding-top: 0; font-weight: 600; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) td:last-child { padding-bottom: 0; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) td::before { display: block; content: attr(data-label); color: var(--text-muted); font-size: var(--chat-font-small); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+  .chat-markdown table:has(thead tr > :nth-child(4)) :is(td:first-child, td:not([data-label]))::before { content: none; }
+}
+@container (max-width: 440px) {
+  .chat-markdown table { display: block; border: 0; }
+  .chat-markdown table thead { display: none; }
+  .chat-markdown table tbody { display: flex; flex-direction: column; gap: 8px; }
+  .chat-markdown table tr { display: block; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+  .chat-markdown table td { display: block; min-width: 0; padding: 4px 0; border: 0; }
+  .chat-markdown table td + td { border-top: 1px solid var(--border); }
+  .chat-markdown table td:first-child { padding-top: 0; font-weight: 600; }
+  .chat-markdown table td:last-child { padding-bottom: 0; }
+  .chat-markdown table td::before { display: block; content: attr(data-label); color: var(--text-muted); font-size: var(--chat-font-small); font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+  .chat-markdown table :is(td:first-child, td:not([data-label]))::before { content: none; }
+}
 .chat-markdown a,
 .chat-user a { color: var(--accent); }
 :is(.chat-markdown, .chat-user) .chat-web-link { text-decoration-thickness: from-font; text-underline-offset: 0.18em; text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent); }
@@ -12376,3 +12431,11 @@ button.squad-member-main { cursor: pointer; }
   .appearance-preview-window::before,
   .appearance-preview-window::after { transition: none; }
 }
+.source-mapping-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.source-mapping-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(180px, 2fr) auto; gap: 8px; align-items: center; }
+.source-mapping-row .input { min-width: 0; }
+
+/* 自动启动来源标记：固定在标题行内，14px 高，不改变会话行高。 */
+.source-auto-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; margin-right: 4px; border-radius: 4px; background: var(--accent-bg); color: var(--accent); font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: 0; vertical-align: -2px; user-select: none; }
+.source-auto-badge[data-provider='zentao'] { background: color-mix(in srgb, var(--info) 12%, transparent); color: var(--info); }
+.conversation-row-title > .source-auto-badge { margin-right: -4px; vertical-align: 0; }

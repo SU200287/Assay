@@ -45,7 +45,7 @@ function IssueRow({ issue, name, busy, investigating = false, selected = false, 
         {onView ? <button type="button" className="inbox-row-title inbox-row-view-title" aria-expanded={selected} aria-controls={panelId} onClick={(event) => onView(event.currentTarget)}>{issue.title}</button> : <div className="inbox-row-title">{issue.title}</div>}
         {(automation || investigating) && <div className="inbox-row-automation">
           {automation
-            ? <span className="inbox-investigating" data-auto-state={automation.status} title={autoInvestigationReason(automation.reason, automation.message, automation) ?? undefined}>{autoInvestigationStatus(automation.status, automation.reason)}</span>
+            ? <span className="inbox-investigating" data-auto-state={automation.status} title={autoInvestigationReason(automation.reason, automation.message, automation) ?? undefined}>{autoInvestigationStatus(automation.status, automation.reason, automation)}</span>
             : <span className="inbox-investigating">{t('SourceInboxView.investigating')}</span>}
           {automation && <AnalysisStop run={automation} />}
           {automation && <AnalysisQuestion run={automation} />}

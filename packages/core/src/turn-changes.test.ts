@@ -150,4 +150,52 @@ describe('turn workspace changes', () => {
       { path: 'Scripts/delivery.sql', root: project, change: 'add', additions: 3, deletions: 0 }
     ])
   })
+
+  it('lists SQL scripts hidden by .tfignore as add, update and delete', async () => {
+    const project = path.join(root, 'tfvc-ignored')
+    mkdirSync(path.join(project, 'Scripts'), { recursive: true })
+    mkdirSync(path.join(project, 'Tests', 'Regression'), { recursive: true })
+    const oldSql = path.join(project, 'Scripts', 'old.sql')
+    const untouchedSql = path.join(project, 'Scripts', 'untouched.sql')
+    const removedSql = path.join(project, 'Scripts', 'removed.sql')
+    writeFileSync(oldSql, 'select 1;\n')
+    writeFileSync(untouchedSql, 'select 0;\n')
+    writeFileSync(removedSql, 'select -1;\n')
+    utimesSync(oldSql, oldTime, oldTime)
+    utimesSync(untouchedSql, oldTime, oldTime)
+    utimesSync(removedSql, oldTime, oldTime)
+
+    const detection: TfsDetection = {
+      tfs: true,
+      project,
+      workspace: null,
+      workspaceRoot: null,
+      serverPath: null,
+      collection: null,
+      tfPath: null
+    }
+    let ignored = ['Scripts/old.sql', 'Scripts/untouched.sql', 'Scripts/removed.sql']
+    const tfs: WorkspaceTfs = {
+      detect: async () => detection,
+      status: async (): Promise<TfsStatus> => ({ detection, changes: [], rules: [], busy: false }),
+      ignoredFiles: async () => [...ignored]
+    }
+    const before = await snapshotWorkspaces([project], tfs)
+    const startedAt = Date.now()
+    await wait(10)
+    writeFileSync(oldSql, 'select 1;\nselect 2;\n')
+    writeFileSync(path.join(project, 'Scripts', 'delivery.sql'), 'select 3;\n')
+    writeFileSync(path.join(project, 'Tests', 'Regression', 'Verify.sql'), 'select 4;\n')
+    rmSync(removedSql)
+    ignored = ['Scripts/old.sql', 'Scripts/untouched.sql', 'Scripts/delivery.sql', 'Tests/Regression/Verify.sql']
+    const after = await snapshotWorkspaces([project], tfs)
+
+    const files = await changedFilesBetween(before, after, startedAt)
+    expect(files).toEqual([
+      { path: 'Scripts/delivery.sql', root: project, change: 'add', additions: 0, deletions: 0 },
+      { path: 'Scripts/old.sql', root: project, change: 'update', additions: 0, deletions: 0 },
+      { path: 'Scripts/removed.sql', root: project, change: 'delete', additions: 0, deletions: 0 },
+      { path: 'Tests/Regression/Verify.sql', root: project, change: 'add', additions: 0, deletions: 0 }
+    ])
+  })
 })

@@ -24,6 +24,8 @@ import { blockCommand, runsAtOnce } from './code-commands'
 import { FileLink, isFileTarget, openFileInFilesTab } from './FileLink'
 import { MermaidDiagram } from './MermaidDiagram'
 import { remarkAlerts } from './markdown-alerts'
+import { remarkTableLabels } from './markdown-tables'
+import { PathText } from './PathText'
 import { splitStreamingMarkdown } from './markdown-stream'
 import { documentImageSource, documentReference } from './markdown-document'
 import './markdown.css'
@@ -189,12 +191,13 @@ function MarkdownImage({ src, alt }: { src?: string; alt: string }) {
 /** Markdown 链接：文件预览里指向本机文件的链接在右栏打开对应文件，其余按外链处理。 */
 function MarkdownLink({ node: _node, href, title, children, ...props }: ComponentProps<'a'> & ExtraProps) {
   const documentPath = useContext(MarkdownDocumentPath)
+  const label = <PathText>{children}</PathText>
   if (documentPath && href) {
     // 文档内锚点不改变应用地址栏的 hash。
     if (href.startsWith('#')) {
       return (
         <a {...props} href={href} title={title} onClick={(event) => event.preventDefault()}>
-          {children}
+          {label}
         </a>
       )
     }
@@ -207,14 +210,14 @@ function MarkdownLink({ node: _node, href, title, children, ...props }: Componen
           title={reference.path}
           onClick={() => openFileInFilesTab(reference.path, reference.line ?? undefined)}
         >
-          {children}
+          {label}
         </button>
       )
     }
   }
   return (
     <a {...props} href={href} title={title} target="_blank" rel="noreferrer">
-      {children}
+      {label}
     </a>
   )
 }
@@ -267,7 +270,7 @@ const COMPONENTS: Components = {
   a: MarkdownLink,
   code: ({ children }) => {
     const text = String(children)
-    return isFileTarget(text) ? <FileLink path={text} /> : <code>{children}</code>
+    return isFileTarget(text) ? <FileLink path={text} /> : <code><PathText>{children}</PathText></code>
   },
   img: ({ node: _node, src, alt }) => (
     <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt ?? ''} />
@@ -388,7 +391,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   // 合批后的文本没变时复用同一个 ReactMarkdown 元素，React 可以整棵跳过解析结果的重建。
   const rendered = useMemo(() => (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
+      remarkPlugins={[remarkGfm, remarkTableLabels, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
       rehypePlugins={plugins}
       components={COMPONENTS}
     >

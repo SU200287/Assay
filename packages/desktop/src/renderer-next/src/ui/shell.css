@@ -1556,3 +1556,44 @@ kbd {
 }
 
 .status-browser:hover { color: var(--accent); }
+
+/* 自动启动来源标记：固定在标题行内，14px 高，不改变会话行高。 */
+.source-auto-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  vertical-align: -2px;
+  user-select: none;
+}
+.source-auto-badge[data-provider='zentao'] {
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--info);
+}
+.source-auto-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  color: var(--text-3);
+  font-family: var(--font);
+  font-size: var(--fs-caption);
+  letter-spacing: 0;
+  line-height: 1.2;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.source-auto-header .source-auto-badge { margin-right: 0; vertical-align: 0; }
+.source-auto-header-text { color: var(--text-2); }
+.source-auto-key { color: var(--info); font-family: var(--mono); text-decoration: none; }
+a.source-auto-key:hover { text-decoration: underline; }

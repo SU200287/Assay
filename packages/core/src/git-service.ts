@@ -434,12 +434,19 @@ export class GitService {
         await writeGit(dir, action.remote ? ['fetch', remoteAt(action.remote)] : ['fetch', '--all'])
         break
       case 'pull': {
-        requireBranch()
+        const branch = requireBranch()
         if (!status.upstream) throw new Rejection('git-no-upstream', '当前分支没有 upstream，请先推送并建立跟踪。')
         const tracked = status.branches.find((entry) => entry.ref === `refs/heads/${status.branch}`)?.upstream
         const remote = tracked ? /^refs\/remotes\/([^/]+)\/(.+)$/.exec(tracked) : null
         if (!remote?.[1] || !remote[2]) throw new Rejection('git-no-upstream')
-        await writeGit(dir, ['pull', '--ff-only', remoteAt(remote[1]), remote[2]])
+        // 与 VSCode 的拉取一致：能快进就快进，两边分叉时自动合并；仅当合并不了（工作区冲突）时停下，
+        // 保留合并现场并返回 conflicts，由界面提示用户解决冲突后完成合并或中止。
+        try {
+          await writeGit(dir, ['pull', '--no-rebase', '--no-edit', remoteAt(remote[1]), remote[2]])
+        } catch (error) {
+          if (await gitOperation(dir) === 'merge' && (await conflictFiles(dir)).length) return { state: 'conflicts', branch }
+          throw error
+        }
         break
       }
       case 'update': return updateBranch(dir, status, action.ref, action.method, remoteAt)

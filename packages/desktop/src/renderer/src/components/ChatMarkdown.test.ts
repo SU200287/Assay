@@ -49,6 +49,16 @@ describe('inline visualization replies', () => {
   })
 })
 
+describe('table wrapping', () => {
+  it('labels cells from the header and breaks long paths after separators', () => {
+    const html = render('| 维度 | 路径 |\n| --- | --- |\n| 代码 | `Code/Web/InventoryList.aspx.cs:13` |')
+    expect(html).toContain('data-label="维度"')
+    expect(html).toContain('data-label="路径"')
+    expect(html).toContain('class="chat-path-segment"')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('Code/Web/InventoryList.aspx.cs:13')
+  })
+})
+
 describe('Markdown themes in conversations and plans', () => {
   it.each(MARKDOWN_THEMES)('applies %s to chat replies while keeping GFM, code actions and safe links', (theme) => {
     usePreferences.setState({ markdownTheme: theme })

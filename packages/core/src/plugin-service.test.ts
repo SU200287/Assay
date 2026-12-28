@@ -65,6 +65,20 @@ describe('plugin installation and activation', () => {
     await expect(plugins.pageCall(info.id, 'demo', 'echo', null)).resolves.toEqual({ result: null })
   })
 
+  it('installs a bundled plugin on first start and does not bring it back after an explicit uninstall', async () => {
+    const from = path.join(root, 'bundled-input')
+    await pluginFixture(from, { version: '1.0.0' })
+    const info = await plugins.installBundled(from)
+    expect(info).toMatchObject({ version: '1.0.0', origin: { kind: 'bundled' }, enabled: true })
+    await plugins.uninstall(info!.id)
+    expect(await plugins.installBundled(from)).toBeNull()
+    const restarted = createService()
+    await restarted.load()
+    expect(await restarted.installBundled(from)).toBeNull()
+    expect(restarted.list()).toEqual([])
+    await restarted.close()
+  })
+
   it('bounds concurrent calls without blocking on installs and preserves backend failures', async () => {
     const info = await installPage({ delay: 300, pageError: 'Readable backend failure' })
     const calls = Array.from({ length: 4 }, () => plugins.pageCall(info.id, 'demo', 'echo', null).catch((error: unknown) => error))

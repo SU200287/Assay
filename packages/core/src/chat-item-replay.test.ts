@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
-import { ChatItemReplay } from './chat-item-replay'
+import { ChatItemReplay, mergeReplayChatItems } from './chat-item-replay'
 
 function item(id: string): ChatItem {
   return { kind: 'user', id, text: id, images: [], stageId: 'stage', revision: 1, at: 1 }
@@ -38,6 +38,24 @@ describe('ChatItemReplay', () => {
     replay.remember('b', [item('b1')])
     expect(replay.since('a', 0)?.map((each) => each.id)).toEqual(['a1'])
     expect(replay.since('b', 0)?.map((each) => each.id)).toEqual(['b1'])
+  })
+
+  it('merges replay batches into the tail in chronological order', () => {
+    const tail = [item('u1'), item('r1'), item('a1'), item('turn1')]
+    const newerA1 = { ...item('a1'), kind: 'assistant' as const, text: 'final', streaming: false }
+    const overlapping = mergeReplayChatItems([item('r1'), newerA1, item('turn1')], tail)
+    expect(overlapping.map((each) => each.id)).toEqual(['u1', 'r1', 'a1', 'turn1'])
+    expect(overlapping[2]).toBe(newerA1)
+
+    const olderAndOverlap = mergeReplayChatItems([item('old'), newerA1], tail)
+    expect(olderAndOverlap.map((each) => each.id)).toEqual(['old', 'u1', 'r1', 'a1', 'turn1'])
+
+    const states = [
+      { ...item('state'), stageId: 'stage-a' },
+      { ...item('state'), stageId: 'stage-b' }
+    ]
+    const mergedStates = mergeReplayChatItems([{ ...states[1]! }], states)
+    expect(mergedStates.map((each) => each.stageId)).toEqual(['stage-a', 'stage-b'])
   })
 
   it('drops old large batches so replay memory stays bounded', () => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'r
 import { createPortal } from 'react-dom'
 import { useCore } from '../core/core'
 import { Icon } from './Icon'
+import { PathText } from './PathText'
 import { isAbsoluteFilePath, isFileTarget, isFilePath, parseFileTarget, resolveFilePath } from '../dock/file-target'
 import './file-link.css'
 
@@ -117,7 +118,7 @@ export function FileLink({ path }: { path: string }) {
       onBlur={handleBlur}
     >
       <button type="button" className="file-link-name" title={openTitle} onClick={openInPanel}>
-        {path}
+        <PathText>{path}</PathText>
       </button>
       {menu
         ? createPortal(

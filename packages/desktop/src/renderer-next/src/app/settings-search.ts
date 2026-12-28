@@ -18,6 +18,7 @@ export type CategoryId =
   | 'appearance'
   | 'agent'
   | 'extensions'
+  | 'sources'
   | 'automation'
   | 'usage'
   | 'diagnostics'
@@ -213,6 +214,13 @@ export const CARD_PLUGINS: CardSpec = {
   keywords: ['plugin', 'plugins', 'market', 'recommend', 'install', 'uninstall', '插件', '市场', '推荐', '安装', '卸载', '更新', 'GitHub', 'ZIP']
 }
 
+export const CARD_SOURCES: CardSpec = {
+  id: 'sources',
+  title: '任务来源',
+  description: '配置禅道等来源的连接、登录、定时获取间隔、事项自动化、项目映射与附件跳过规则。',
+  keywords: ['source', 'task source', 'zentao', '禅道', 'jira', 'tapd', 'github', '来源', '任务来源', '定时获取', '轮询', '监控', '自动接单', '事项自动化', '直接执行', '项目映射', 'Agent', '连接', '登录']
+}
+
 export const CARD_SCHEDULES: CardSpec = {
   id: 'schedules',
   title: '定时',
@@ -296,6 +304,14 @@ export const CATEGORY_BY_ID: Record<CategoryId, CategorySpec> = {
     keywords: ['extensions', '扩展', 'mcp', 'skill', '技能', '插件', 'plugin', '工具'],
     cards: [CARD_MCP, CARD_SKILLS, CARD_PLUGINS]
   },
+  sources: {
+    id: 'sources',
+    label: '来源',
+    description: '禅道等任务来源的连接、登录、定时获取和自动接单设置。',
+    icon: 'globe',
+    keywords: ['sources', '来源', '任务来源', '禅道', 'zentao', 'jira', 'tapd', '登录', '定时', '监控', '自动接单', '事项自动化', '项目映射'],
+    cards: [CARD_SOURCES]
+  },
   automation: {
     id: 'automation',
     label: '自动化',
@@ -328,6 +344,7 @@ export const CATEGORY_ORDER: readonly CategoryId[] = [
   'appearance',
   'agent',
   'extensions',
+  'sources',
   'automation',
   'usage',
   'diagnostics'

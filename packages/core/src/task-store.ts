@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { Rejection } from './rejection'
-import { CheckSummary, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskReviewNote, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
+import { CheckSummary, SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskCheck, TaskImage, TaskLaunchOptions, TaskPlan, TaskReviewNote, TaskSource, TaskSourceAutomation, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
@@ -654,12 +654,25 @@ export const MIGRATIONS = [
    );
    CREATE INDEX task_review_notes_task ON task_review_notes(task_id, created_at);`,
   // 用户在这个 stage 执行 /clear 的时间：之前的内容不再进入当前对话，下一次启动也不恢复旧会话。
-  `ALTER TABLE conversation_stages ADD COLUMN context_cleared_at INTEGER;`
+  `ALTER TABLE conversation_stages ADD COLUMN context_cleared_at INTEGER;`,
+  // Source automation provenance on a task, kept apart from manual imports and starts; existing
+  // direct-start tasks are recovered from the investigation ledger, and automatic analyses marked.
+  `ALTER TABLE tasks ADD COLUMN source_automation TEXT;
+   UPDATE tasks SET source_automation = json_object('mode', 'direct', 'at', COALESCE(
+     (SELECT CAST(COALESCE(json_extract(r.data, '$.directStartedAt'), json_extract(r.data, '$.createdAt'), tasks.created_at) AS INTEGER)
+      FROM source_investigation_runs r WHERE json_extract(r.data, '$.directTaskId') = tasks.id LIMIT 1),
+     tasks.created_at))
+   WHERE source_automation IS NULL AND EXISTS (
+     SELECT 1 FROM source_investigation_runs r WHERE json_extract(r.data, '$.directTaskId') = tasks.id
+   );
+   UPDATE tasks SET source_automation = json_object('mode', 'investigate', 'at', tasks.created_at)
+   WHERE source_automation IS NULL AND source_investigation_conversation_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = tasks.source_investigation_conversation_id AND c.auto_investigation_id IS NOT NULL);`
 ]
 
 
 const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squadId,
-  derived_from AS derivedFrom, origin_conversation_id AS originConversationId, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, channel_source AS channelSource, images,
+  derived_from AS derivedFrom, origin_conversation_id AS originConversationId, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, source_automation AS sourceAutomation, channel_source AS channelSource, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
   source_investigation_conversation_id AS sourceInvestigationConversationId,
   source_investigation_only AS sourceInvestigationOnly,
@@ -672,6 +685,7 @@ const TaskRow = Task.omit({
   dependsOn: true,
   source: true,
   sourceSnapshot: true,
+  sourceAutomation: true,
   channelSource: true,
   images: true,
   awaitingInput: true,
@@ -683,6 +697,7 @@ const TaskRow = Task.omit({
 }).extend({
   source: z.string().nullable(),
   sourceSnapshot: z.string().nullable(),
+  sourceAutomation: z.string().nullable(),
   channelSource: z.string().nullable(),
   images: z.string().nullable(),
   awaitingInput: z.number(),
@@ -742,6 +757,7 @@ export type TaskPatch = Partial<
     | 'abandonReason'
     | 'source'
     | 'sourceSnapshot'
+    | 'sourceAutomation'
     | 'channelSource'
     | 'images'
     | 'awaitingInput'
@@ -868,10 +884,11 @@ export class TaskStore {
         .all(ids)
         .map((row) => DependencyRow.parse(row))
     )
-    return rows.map((row) => ({
+    return rows.map(({ sourceAutomation, ...row }) => ({
       ...row,
       source: parseColumn(TaskSource, row.source, `source of task ${row.id}`),
       sourceSnapshot: parseColumn(SourceSnapshot, row.sourceSnapshot, `source snapshot of task ${row.id}`),
+      ...(sourceAutomation === null ? {} : { sourceAutomation: parseColumn(TaskSourceAutomation, sourceAutomation, `source automation of task ${row.id}`) }),
       channelSource: parseColumn(TaskChannelSource, row.channelSource, `channel source of task ${row.id}`),
       images: parseColumn(TaskImages, row.images, `images of task ${row.id}`) ?? [],
       awaitingInput: row.awaitingInput !== 0,
@@ -1005,12 +1022,12 @@ export class TaskStore {
     return this.many(`${SELECT} WHERE json_extract(channel_source, '$.channelId') = ? AND json_extract(channel_source, '$.tenant') = ? AND json_extract(channel_source, '$.place') = ? AND json_extract(channel_source, '$.messageId') = ?`, source.channelId, source.tenant, source.place, source.messageId)[0] ?? null
   }
 
-  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'source' | 'sourceSnapshot' | 'launch' | 'dependsOn' | 'originConversationId'> = {}, link?: TaskCreationLink): Task {
+  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'source' | 'sourceSnapshot' | 'sourceAutomation' | 'launch' | 'dependsOn' | 'originConversationId'> = {}, link?: TaskCreationLink): Task {
     const id = link?.id ?? randomUUID()
     const at = this.now()
     this.transaction(() => {
-      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, images, source, source_snapshot, launch, origin_conversation_id)
-        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, JSON.stringify(initial.launch ?? {}), initial.originConversationId ?? null)
+      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, images, source, source_snapshot, source_automation, launch, origin_conversation_id)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, initial.sourceAutomation ? JSON.stringify(initial.sourceAutomation) : null, JSON.stringify(initial.launch ?? {}), initial.originConversationId ?? null)
       for (const [position, repo] of (initial.repos ?? []).entries()) {
         this.db.prepare('INSERT INTO task_repos (task_id, position, path, worktree_path, branch, start_ref, is_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(id, position, repo.path, repo.worktreePath, repo.branch, repo.startRef, repo.reference ? 1 : 0)
@@ -1097,6 +1114,10 @@ export class TaskStore {
       if (patch.sourceSnapshot !== undefined) {
         sets.push('source_snapshot = ?')
         values.push(patch.sourceSnapshot === null ? null : JSON.stringify(patch.sourceSnapshot))
+      }
+      if (patch.sourceAutomation !== undefined) {
+        sets.push('source_automation = ?')
+        values.push(patch.sourceAutomation === null ? null : JSON.stringify(patch.sourceAutomation))
       }
       if (patch.channelSource !== undefined) {
         sets.push('channel_source = ?')

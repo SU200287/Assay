@@ -195,9 +195,22 @@ export const SourceFixInfo = z.object({
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 
+// How an issue's tracker project is matched to a local project: an explicit mapping wins over the
+// directory-name match. scopeId follows a renamed project; scopeName is the tracker's own name.
+export const SourceProjectMapping = z.object({
+  scopeId: z.string().min(1).max(500).optional(),
+  scopeName: z.string().trim().min(1).max(200),
+  projectPath: z.string().trim().min(1).max(4096)
+})
+export type SourceProjectMapping = z.infer<typeof SourceProjectMapping>
+
 export const AutoInvestigationConfig = z.object({
   enabled: z.boolean().default(false),
+  // analyze: look into the issue first, then open a task; direct: match the project and start at once.
+  mode: z.enum(['analyze', 'direct']).default('analyze'),
   projectPaths: z.array(z.string().trim().min(1)).max(10).default([]),
+  // Direct mode: tracker project name/id to local project path, overriding name matching.
+  projectMappings: z.array(SourceProjectMapping).max(100).default([]),
   agent: AgentKind.nullable().default(null),
   model: z.string().min(1).max(200).optional(),
   effort: z.string().min(1).max(100).optional(),
@@ -205,6 +218,7 @@ export const AutoInvestigationConfig = z.object({
   // Left out, the agent's discussion mode: it only reads, as before the mode could be picked.
   permissionMode: ChatPermissionMode.optional(),
   // What the investigation is told to do; empty, DEFAULT_INVESTIGATION_PROMPT.
+  // Direct mode: extra instructions appended to the task; empty, Antumi's default wording.
   note: z.string().trim().max(100000).default(''),
   dailyLimit: z.number().int().min(1).max(100).default(10),
   autoFix: SourceFixConfig.optional()
@@ -215,6 +229,8 @@ export const AutoInvestigationStatus = z.enum(['queued', 'preparing', 'running',
 export const AutoInvestigationRun = z.object({
   id: z.string().uuid(), provider: SourceId, instance: SourceId, key: SourceKey,
   title: z.string(), url: z.string(), status: AutoInvestigationStatus,
+  // Direct start (mode direct): no analysis conversation, the task opens in the matched project.
+  mode: z.enum(['analyze', 'direct']).optional(),
   conversationId: z.string().uuid().nullable(),
   reason: z.string().nullable(), message: z.string().nullable(),
   attempts: z.number().int().nonnegative(), retryAt: z.number().nullable(),
@@ -245,6 +261,8 @@ export const SourceInstanceInfo = z.object({
   instance: SourceId,
   enabled: z.boolean(),
   settings: z.record(z.string(), z.string()),
+  // How often the source is polled, in minutes. Older cores leave it out; 15 when absent.
+  pollMinutes: z.number().int().min(1).max(1440).optional(),
   credential: CredentialStatus,
   autoInvestigation: AutoInvestigationInfo.optional(),
   // The rules for writing back, when the provider can (docs/SOURCE-WRITEBACK.md).
@@ -273,6 +291,15 @@ export type SourceDescriptor = z.infer<typeof SourceDescriptor>
 
 export const ISSUE_STATUS_CATEGORIES = ['todo', 'doing', 'done', 'unknown'] as const
 
+// An attachment's name (and type when the tracker gives it), reported without fetching the file.
+// A tracker plugin may report these in its list and/or fetch answer; core only needs the names to
+// decide whether an automated task should be skipped.
+export const SourceAttachmentInfo = z.object({
+  name: z.string().min(1).max(300),
+  mime: z.string().min(1).max(200).optional()
+})
+export type SourceAttachmentInfo = z.infer<typeof SourceAttachmentInfo>
+
 export const SourceIssue = z.object({
   key: SourceKey,
   title: z.string().max(MAX_ISSUE_TITLE_LENGTH),
@@ -282,6 +309,8 @@ export const SourceIssue = z.object({
   type: z.string().max(100),
   priority: z.string().max(100).nullable(),
   updatedAt: z.number().nullable(),
+  // The issue's attachments as metadata only; older plugins leave them out.
+  attachments: z.array(SourceAttachmentInfo).max(100).optional(),
   // The type by the tracker's id for it (type is its label), and the project or team the issue is
   // in: what a writeback lane is keyed by. Plugins from before SDK 0.7 leave them out.
   typeId: z.string().min(1).max(500).optional(),

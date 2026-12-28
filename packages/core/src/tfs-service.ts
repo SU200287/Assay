@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { TextDecoder } from 'node:util'
@@ -702,6 +702,11 @@ export class TfsService {
 
   // Defaults, the project's .tfignore, then the user's own lines; later rules can negate earlier ones.
   private async effectiveRules(detection: TfsDetection): Promise<string[]> {
+    return [...DEFAULT_IGNORES, ...(await this.localIgnoreRules(detection))]
+  }
+
+  // 项目 .tfignore 与本机忽略规则（不含内置构建产物默认规则），保持“后写规则覆盖前写”的顺序。
+  private async localIgnoreRules(detection: TfsDetection): Promise<string[]> {
     const files = [path.join(detection.project, '.tfignore')]
     if (detection.workspaceRoot && !samePath(detection.workspaceRoot, detection.project)) {
       files.push(path.join(detection.workspaceRoot, '.tfignore'))
@@ -714,7 +719,34 @@ export class TfsService {
         if (rule && !rule.startsWith('#')) local.push(rule)
       }
     }
-    return [...DEFAULT_IGNORES, ...local, ...this.settings.rules(detection.project)]
+    return [...local, ...this.settings.rules(detection.project)]
+  }
+
+  // 被 .tfignore / 本机规则忽略的本地文件不会进入 TFVC 挂起更改（Scripts/ 等目录甚至不被版本控制跟踪），
+  // 但它们是回合交付的一部分（例如 SQL 脚本）。这里只列出项目自定义规则命中的现存文件，跳过默认构建产物目录。
+  async ignoredFiles(project: string): Promise<string[]> {
+    const detection = await this.requireDetection(project)
+    const rules = await this.localIgnoreRules(detection)
+    if (rules.length === 0) return []
+    const files: string[] = []
+    const visit = async (dir: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) {
+          if (entry.name === '.git') continue
+          const relative = relativeInside(detection.project, full)
+          if (!relative || isIgnored(`${relative}/`, DEFAULT_IGNORES)) continue
+          await visit(full)
+          continue
+        }
+        if (!entry.isFile()) continue
+        const relative = relativeInside(detection.project, full)
+        if (relative && isIgnored(relative, rules)) files.push(relative)
+      }
+    }
+    await visit(detection.project)
+    return files.sort()
   }
 
   private tfPath(): Promise<string | null> {

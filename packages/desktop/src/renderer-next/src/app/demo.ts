@@ -1,3 +1,5 @@
+import type { SourceAutoInfo } from '../core/core'
+
 export type ChatState = 'ok' | 'run' | 'wait' | 'idle'
 
 export type Chat = {
@@ -11,6 +13,7 @@ export type Chat = {
   meta: string
   pinned?: boolean
   updatedAt?: number
+  autoSource?: SourceAutoInfo
 }
 
 export type Project = { id: string; name: string; color: string; chats: Chat[] }

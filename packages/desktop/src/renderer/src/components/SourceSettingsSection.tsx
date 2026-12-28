@@ -67,8 +67,14 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
   const inbox = useCore((s) => s.inboxes[inboxKey({ provider: source.provider, instance: DEFAULT_INSTANCE })])
   const [values, setValues] = useState<Record<string, string>>(instance?.settings ?? {})
   const [busy, setBusy] = useState(false)
+  const pollSupported = useCore((state) => state.rpc?.features.includes('source-poll-interval') ?? false)
+  const savedPoll = instance?.pollMinutes ?? 15
+  const [pollMinutes, setPollMinutes] = useState(savedPoll)
   const saved = instance?.settings ?? {}
-  const dirty = source.settings.some((field) => (values[field.key] ?? '') !== (saved[field.key] ?? ''))
+  const settingsDirty = source.settings.some((field) => (values[field.key] ?? '') !== (saved[field.key] ?? ''))
+  const pollDirty = pollSupported && pollMinutes !== savedPoll
+  const dirty = settingsDirty || pollDirty
+  const pollValid = Number.isInteger(pollMinutes) && pollMinutes >= 1 && pollMinutes <= 1440
   const hasSaved = source.settings.every((field) => !field.required || (saved[field.key] ?? '') !== '')
 
   // Settings saved elsewhere (another window, the CLI) replace what is shown, unless the user is typing.
@@ -78,20 +84,26 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
     }
   }, [JSON.stringify(instance?.settings)])
 
+  useEffect(() => {
+    if (!pollDirty) setPollMinutes(savedPoll)
+  }, [savedPoll])
+
   if (!instance) {
     return null
   }
   const { credential } = instance
 
   const save = async (): Promise<boolean> => {
+    if (!pollValid) return false
     setBusy(true)
     const result = await perform((rpc) =>
-      rpc.call('sources.saveSettings', { provider: source.provider, instance: DEFAULT_INSTANCE, settings: values })
+      rpc.call('sources.saveSettings', { provider: source.provider, instance: DEFAULT_INSTANCE, settings: values, ...(pollSupported ? { pollMinutes } : {}) })
     )
     setBusy(false)
     const next = result?.instances.find((entry) => entry.instance === DEFAULT_INSTANCE)
     if (next) {
       setValues(next.settings)
+      setPollMinutes(next.pollMinutes ?? 15)
     }
     return result !== null
   }
@@ -143,6 +155,24 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
           </div>
         )})}
 
+        {pollSupported && (
+          <div className="settings-field">
+            <label className="settings-field-label" htmlFor={`${ids}-poll`}>{t('SourceSettingsSection.pollMinutes')}</label>
+            <input
+              id={`${ids}-poll`}
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={1440}
+              value={pollMinutes}
+              disabled={busy}
+              onChange={(event) => setPollMinutes(Number(event.target.value))}
+            />
+            <p className="settings-field-hint">{t('SourceSettingsSection.pollMinutesHint')}</p>
+          </div>
+        )}
+
         <div className="source-account">
           <div className="source-account-text">
             <span className="settings-field-label">{t('SourceSettingsSection.account')}</span>
@@ -154,7 +184,7 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
             )}
           </div>
           {credential.source === 'store' && (
-            <button type="button" className="button ghost" onClick={disconnect}>{t('SourceSettingsSection.signOut')}</button>
+            <button type="button" className="button ghost" disabled={instance.enabled} title={instance.enabled ? '请先关闭同步开关，再退出登录' : undefined} onClick={disconnect}>{t('SourceSettingsSection.signOut')}</button>
           )}
           {credential.source !== 'env' && (
             <button type="button" className="button" disabled={busy} onClick={() => void connect()}>
@@ -170,7 +200,7 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
               <span id={`${ids}-enabled`}>{t('SourceSettingsSection.syncToInbox')}</span>
             </div>
           )}
-          <button type="submit" className="button" disabled={busy || !dirty}>
+          <button type="submit" className="button" disabled={busy || !dirty || !pollValid}>
             {busy ? t('SourceSettingsSection.saving') : t('SourceSettingsSection.saveSettings')}
           </button>
         </div>

@@ -37,7 +37,7 @@ function shortName(ref: string): string {
 
 // Brings one remote-tracking branch up to date, and nothing else: no tags, no other branches. The
 // remote must be one the repo has, and `--` keeps git from reading it as an option.
-async function fetched(dir: string, ref: string): Promise<boolean> {
+export async function fetchBranch(dir: string, ref: string): Promise<boolean> {
   const [remote, ...rest] = shortName(ref).split('/')
   const branch = rest.join('/')
   const remotes = (await gitOrNull(dir, ['remote']))?.split('\n') ?? []
@@ -67,13 +67,13 @@ export async function resolveStart(dir: string, picked: string | null, stacked: 
   if (picked) {
     // Checked before fetching, so only a ref the repo has reaches the network.
     if (!(await commitOf(dir, picked))) throw new Rejection('start-not-found', `${shortName(picked)} is not a branch in ${dir}`)
-    const note = picked.startsWith('refs/remotes/') && !(await fetched(dir, picked)) ? 'fetch-failed' : null
+    const note = picked.startsWith('refs/remotes/') && !(await fetchBranch(dir, picked)) ? 'fetch-failed' : null
     return started(dir, picked, shortName(picked), note, at)
   }
   if (stacked) return started(dir, `refs/heads/${stacked}`, stacked, null, at)
   const origin = await originDefault(dir)
   if (!origin) return started(dir, START_HEAD, await headName(dir), 'no-remote-default', at)
-  return started(dir, origin, shortName(origin), (await fetched(dir, origin)) ? null : 'fetch-failed', at)
+  return started(dir, origin, shortName(origin), (await fetchBranch(dir, origin)) ? null : 'fetch-failed', at)
 }
 
 async function refsUnder(dir: string, prefix: string): Promise<string[]> {

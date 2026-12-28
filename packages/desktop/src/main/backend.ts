@@ -36,7 +36,8 @@ async function launch(names: ('daemon' | 'core')[]): Promise<void> {
     // The Electron binary doubles as the Node that runs them; each strips or scopes the flag
     // before anything of the user's inherits it.
     ELECTRON_RUN_AS_NODE: '1',
-    ANTUMI_MCP_JS: join(backend, 'mcp.mjs')
+    ANTUMI_MCP_JS: join(backend, 'mcp.mjs'),
+    ANTUMI_BUNDLED_PLUGINS: join(process.resourcesPath, 'bundled-plugins')
   }
   for (const name of names) {
     const log = openSync(join(logs, `${name}.log`), 'a')

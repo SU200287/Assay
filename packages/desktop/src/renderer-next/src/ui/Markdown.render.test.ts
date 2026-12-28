@@ -48,7 +48,19 @@ describe('message markdown streaming', () => {
       })
     )
     expect(html).toContain('class="file-link"')
-    expect(html).toContain('Scripts/2026-12-16/uspChangeSMTMaterial.sql')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('Scripts/2026-12-16/uspChangeSMTMaterial.sql')
+  })
+
+  it('labels table cells from their headers and keeps long paths wrappable', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '| 维度 | 路径 |\n| --- | --- |\n| 代码 | `Code/Web/InventoryList.aspx.cs:13` |'
+      })
+    )
+    expect(html).toContain('data-label="维度"')
+    expect(html).toContain('data-label="路径"')
+    expect(html).toContain('class="md-path-segment"')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('Code/Web/InventoryList.aspx.cs:13')
   })
 
   it('renders a markdown file as a document with GFM tables, aligned cells and sanitized HTML', () => {

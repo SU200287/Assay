@@ -181,6 +181,30 @@ describe('TaskStore migrations', () => {
     reopened.close()
   })
 
+  it('keeps source automation provenance and backfills tasks from the investigation ledger', () => {
+    const store = new TaskStore(file)
+    const source = { provider: 'zentao', instance: 'default', name: '禅道', key: 'task-1', url: 'https://zentao.test/task-1' }
+    const task = store.create('Automatic', { source, sourceAutomation: { mode: 'direct', at: 123 } })
+    expect(store.get(task.id)?.sourceAutomation).toEqual({ mode: 'direct', at: 123 })
+    expect(store.update(task.id, { sourceAutomation: { mode: 'investigate', at: 456 } }).sourceAutomation).toEqual({ mode: 'investigate', at: 456 })
+    store.close()
+
+    // A database from before the column: the direct task is recovered from the run's link.
+    const legacy = path.join(dir, 'legacy.db')
+    const raw = new DatabaseSync(legacy)
+    const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN source_automation'))
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
+    raw.prepare("INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('auto-task', 'Auto', 'running', 1, 1)").run()
+    raw.prepare("INSERT INTO tasks (id, title, status, created_at, updated_at) VALUES ('manual-task', 'Manual', 'running', 2, 2)").run()
+    raw.prepare("INSERT INTO source_investigation_runs (id, instance_key, binding, key, data) VALUES ('run-1', 'zentao/default', 'b', 'task-1', ?)")
+      .run(JSON.stringify({ id: 'run-1', directTaskId: 'auto-task', directStartedAt: 99, createdAt: 10 }))
+    raw.close()
+    const reopened = new TaskStore(legacy)
+    expect(reopened.get('auto-task')?.sourceAutomation).toEqual({ mode: 'direct', at: 99 })
+    expect(reopened.get('manual-task')?.sourceAutomation).toBeUndefined()
+    reopened.close()
+  })
+
   it('drops what the terminal view left: tasks run there with their runs, terminal stages, and conversations with no other', () => {
     const raw = new DatabaseSync(file)
     raw.exec('PRAGMA foreign_keys = ON')

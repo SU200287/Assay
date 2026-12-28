@@ -27,6 +27,9 @@ extraResources:
     to: backend/plugins
   - from: out/backend/node_modules/node-pty
     to: backend/node_modules/node-pty
+  # Task source plugins shipped with the app: installed into the user's plugin store on first run.
+  - from: ../../bundled-plugins
+    to: bundled-plugins
   # The Windows UI Automation sidecar, run by the app's main process as a PowerShell child.
   - from: resources/computer-use-windows
     to: computer-use-windows

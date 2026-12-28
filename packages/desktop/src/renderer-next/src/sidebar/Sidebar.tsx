@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from 'react-dom'
 import { agentDescriptor, isSnoozed, isWorkingConversation, type Conversation, type ConversationMessageHit, type ConversationSearchHit, type ProjectGroupInfo } from '@antumi/protocol'
 import { projects } from '../app/demo'
-import { archivedChats, groupConversations, pickProjectFolder, prefetchConversation, useCore, type ProjectGroup } from '../core/core'
+import { archivedChats, groupConversations, pickProjectFolder, prefetchConversation, sourceAutoFromTask, sourceAutoInfo, useCore, type ProjectGroup } from '../core/core'
 import { useShell } from '../app/store'
 import { startNewChat } from '../app/start-new-chat'
 import { openProjectDialog, projectDialogNote } from '../app/project-dialog'
@@ -21,6 +21,7 @@ import {
   useProjectDisplay
 } from '../core/project-display'
 import { AgentMark } from '../ui/AgentMark'
+import { SourceAutoBadge } from '../ui/SourceAutoBadge'
 import {
   clearHandledNeedsHistory,
   formatNeedsTime,
@@ -458,6 +459,7 @@ export function Sidebar() {
     () => new Map(coreConversations.map((conversation) => [conversation.id, conversation])),
     [coreConversations]
   )
+  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
   const memberRoots = useMemo(
     () => (groupSupported ? groupRootsByMember(Object.values(groups)) : new Map<string, string>()),
     [groupSupported, groups]
@@ -521,7 +523,7 @@ export function Sidebar() {
   const source = real ? realProjects : projects
   const shownActiveId = real ? coreActiveId : activeChatId
   // 已归档列表只认 core 的 archivedAt，不再维护本机索引；重连后状态与 core 一致。
-  const archived = useMemo(() => archivedChats(coreConversations), [coreConversations])
+  const archived = useMemo(() => archivedChats(coreConversations, tasks), [coreConversations, tasks])
   const settledConversations = useMemo(
     () => (real ? coreConversations.filter((conversation) => conversation.archivedAt == null && conversation.settledAt != null) : []),
     [real, coreConversations]
@@ -1524,7 +1526,10 @@ export function Sidebar() {
                   }}
                 >
                   <span className="lifecycle-text">
-                    <span className="lifecycle-title">{entry.title}</span>
+                    <span className="lifecycle-title">
+                      {entry.autoSource ? <SourceAutoBadge source={entry.autoSource} /> : null}
+                      {entry.title}
+                    </span>
                     <span className="lifecycle-meta">
                       {projectNameOf(entry.path)} · 归档于 {formatNeedsTime(entry.archivedAt, clock)}
                     </span>
@@ -1579,6 +1584,7 @@ export function Sidebar() {
             const blocked = lifecycleBlocker(conversation)
             const archiveBlocker = conversation.taskId ? '任务会话不能归档，请先删除任务' : blocked
             const autoSettleOn = !(conversation.autoSettleDisabled ?? false)
+            const autoSource = sourceAutoInfo(conversation, conversation.taskId ? taskById.get(conversation.taskId) : undefined)
             return (
               <div className="lifecycle-row" key={conversation.id}>
                 <button
@@ -1597,6 +1603,7 @@ export function Sidebar() {
                   <span className="lifecycle-text">
                     <span className={`lifecycle-title${unread.includes(conversation.id) ? ' unread' : ''}`}>
                       {conversation.pinnedAt != null ? <Icon name="pin" size={10} className="chat-pin" /> : null}
+                      {autoSource ? <SourceAutoBadge source={autoSource} /> : null}
                       <Highlight text={conversation.title} needle={needle} />
                     </span>
                     <span className="lifecycle-meta">
@@ -2103,8 +2110,9 @@ export function Sidebar() {
 
         {mode === 'tasks' ? (
           <div className="task-list">
-            {visibleTasks.map((task) => (
-              <div className="task-row" key={task.id}>
+            {visibleTasks.map((task) => {
+              const autoSource = sourceAutoFromTask(task)
+              return <div className="task-row" key={task.id}>
                 <span
                   className={`state-dot ${task.status === 'running' ? 'run' : task.status === 'review' ? 'warn' : task.status === 'done' ? 'ok' : ''}`}
                   role="img"
@@ -2124,7 +2132,10 @@ export function Sidebar() {
                   }}
                   title={task.title}
                 >
-                  <span className="task-title">{task.title}</span>
+                  <span className="task-title">
+                    {autoSource ? <SourceAutoBadge source={autoSource} /> : null}
+                    {task.title}
+                  </span>
                   <span className="task-meta">
                     {task.repos[0] ? projectNameOf(task.repos[0].path) : ''}
                     {task.agent
@@ -2133,7 +2144,7 @@ export function Sidebar() {
                   </span>
                 </button>
               </div>
-            ))}
+            })}
             {!visibleTasks.length ? <div className="side-empty">还没有任务。在项目菜单里新建任务。</div> : null}
           </div>
         ) : null}
@@ -2422,6 +2433,7 @@ export function Sidebar() {
                             title={chat.branch ? `${chat.title} · ${chat.branch}` : chat.title}
                           >
                             {chat.pinned ? <Icon name="pin" size={10} className="chat-pin" /> : null}
+                            {chat.autoSource ? <SourceAutoBadge source={chat.autoSource} /> : null}
                             <Highlight text={chat.title} needle={needle} />
                           </span>
                           {hitById.get(chat.id) ? (
@@ -2616,7 +2628,7 @@ export function Sidebar() {
             {showArchived
               ? archived.map((entry) => (
                   <div className="archived-row" key={entry.id}>
-                    <span title={entry.path}>{entry.title}</span>
+                    <span title={entry.path}>{entry.autoSource ? <SourceAutoBadge source={entry.autoSource} /> : null}{entry.title}</span>
                     <div className="archived-actions">
                       <button
                         type="button"

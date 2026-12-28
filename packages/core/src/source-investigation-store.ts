@@ -19,7 +19,10 @@ export const InvestigationRun = AutoInvestigationRun.extend({
   // core wrote in a shape this one does not know is as good as none.
   startFacts: SourceRunFacts.optional().catch(undefined),
   // A stop that cut a turn short, and the go-ahead sent once the user went on from one.
-  interrupted: z.boolean().optional(), continueRef: z.string().optional()
+  interrupted: z.boolean().optional(), continueRef: z.string().optional(),
+  // Direct start (docs/SOURCE-AUTO-INVESTIGATION.md): the task opened for the issue and the local
+  // project it was matched to. Kept so a restart resumes the same task instead of opening another.
+  directTaskId: z.string().uuid().optional(), directProject: z.string().optional(), directStartedAt: z.number().optional()
 })
 export type InvestigationRun = z.infer<typeof InvestigationRun>
 const JsonRow = z.object({ data: z.string() })
@@ -104,5 +107,24 @@ export class SourceInvestigationStore {
   saveRun(value: InvestigationRun): void {
     this.db.prepare('INSERT INTO source_investigation_runs(id,instance_key,binding,key,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(value.id, investigationInstance(value.provider, value.instance), value.binding, value.key, JSON.stringify(InvestigationRun.parse(value)))
+  }
+
+  // The direct task and the run that claimed it commit together: a crash cannot leave a task no run
+  // knows about, nor a second task for the same issue. keys are the issue keys the tracker gave.
+  directTaskLink(run: InvestigationRun, taskId: string, keys: readonly string[]): TaskCreationLink {
+    return { id: taskId, write: (db) => {
+      const row = db.prepare('SELECT data FROM source_investigation_runs WHERE id=?').get(run.id)
+      if (!row) throw new Rejection('source-changed', '自动接单记录已不存在')
+      const current = InvestigationRun.parse(JSON.parse(JsonRow.parse(row).data))
+      if (current.status === 'handed-over' || current.status === 'cancelled' || current.status === 'failed' || current.status === 'skipped') {
+        throw new Rejection('source-changed', '自动接单已停止')
+      }
+      const imported = db.prepare("SELECT id FROM tasks WHERE id<>? AND json_extract(source,'$.provider')=? AND json_extract(source,'$.instance')=? AND json_extract(source,'$.key')=?")
+      if ([...new Set([run.key, ...run.aliases, ...keys])].some((key) => imported.get(taskId, run.provider, run.instance, key))) {
+        throw new Rejection('source-already-imported', '事项已有任务，不重复创建')
+      }
+      const linked = InvestigationRun.parse({ ...current, directTaskId: taskId })
+      db.prepare('UPDATE source_investigation_runs SET data=? WHERE id=?').run(JSON.stringify(linked), run.id)
+    } }
   }
 }

@@ -7,6 +7,8 @@ import { changedFiles, changedFilesInRange, gitOrNull } from './git-changes'
 export type WorkspaceTfs = {
   detect(project: string): Promise<TfsDetection>
   status(project: string): Promise<TfsStatus>
+  // 被 .tfignore 隐藏但仍是交付物的本地文件（相对项目路径）；缺失时只看挂起更改。
+  ignoredFiles?(project: string): Promise<string[]>
 }
 
 type WorkspaceSnapshotFile = {
@@ -18,6 +20,8 @@ type WorkspaceSnapshotFile = {
   mtime: number | null
   // TFVC 挂起更改的修改时间；用于快照与 Agent 改动并发时兜底归因。
   date: number | null
+  // 被忽略规则遮住的本地文件（不在挂起更改里），用前后指纹判断新增、修改与删除。
+  local?: boolean
 }
 
 export type WorkspaceSnapshot = {
@@ -78,7 +82,7 @@ async function snapshotGit(root: string): Promise<WorkspaceSnapshot> {
   return { root, backend: 'git', head, files }
 }
 
-async function snapshotTfs(root: string, status: TfsStatus): Promise<WorkspaceSnapshot> {
+async function snapshotTfs(root: string, status: TfsStatus, tfs: WorkspaceTfs): Promise<WorkspaceSnapshot> {
   const files = new Map<string, WorkspaceSnapshotFile>()
   for (const change of status.changes) {
     // 被 .tfignore 隐藏的挂起项不进入默认交付列表；需要时在 TFS 页签勾选查看。
@@ -96,6 +100,22 @@ async function snapshotTfs(root: string, status: TfsStatus): Promise<WorkspaceSn
       date: change.date
     })
   }
+  // .tfignore 遮住的 SQL/脚本不在挂起更改里，前后快照按文件元数据对比补回本轮改动。
+  for (const filePath of await tfs.ignoredFiles?.(root).catch(() => []) ?? []) {
+    if (files.has(filePath)) continue
+    const absolute = path.join(root, ...filePath.split('/'))
+    const info = await stat(absolute).catch(() => null)
+    if (!info?.isFile()) continue
+    files.set(filePath, {
+      change: 'add',
+      additions: 0,
+      deletions: 0,
+      fingerprint: `local|${info.mtimeMs}|${info.size}`,
+      mtime: info.mtimeMs,
+      date: null,
+      local: true
+    })
+  }
   return { root, backend: 'tfs', head: null, files }
 }
 
@@ -109,7 +129,7 @@ export async function snapshotWorkspace(dir: string, tfs: WorkspaceTfs | null): 
     const detection = await tfs.detect(dir)
     if (!detection.tfs) return null
     const status = await tfs.status(detection.project)
-    return snapshotTfs(detection.project, status)
+    return snapshotTfs(detection.project, status, tfs)
   } catch {
     return null
   }
@@ -167,9 +187,21 @@ export async function changedFilesBetween(
       merged.set(key, {
         path: filePath,
         root: current.root,
-        change: file.change,
+        // 被忽略规则遮住的本地文件没有挂起状态，前快照里已存在即为修改，否则为新增。
+        change: file.local && prior ? 'update' : file.change,
         additions: file.additions + (existing?.additions ?? 0),
         deletions: file.deletions + (existing?.deletions ?? 0)
+      })
+    }
+    // 被忽略的本地文件删除后不会出现在结束快照里，补记为本轮删除。
+    for (const [filePath, file] of previous?.files ?? []) {
+      if (!file.local || current.files.has(filePath)) continue
+      merged.set(keyOf(current.root, filePath), {
+        path: filePath,
+        root: current.root,
+        change: 'delete',
+        additions: 0,
+        deletions: 0
       })
     }
   }
