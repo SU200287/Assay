@@ -103,6 +103,25 @@ describe('ConversationChanges', () => {
     expect(html).toContain('查看 Diff')
   })
 
+  it('marks each changed file with its change kind for colour and text cues', () => {
+    const html = render([edit, turn])
+    expect(html).toContain('data-change="update"')
+    expect(html).toContain('class="conversation-change-kind"')
+    expect(html).toContain('>M<')
+    expect(html).toContain('· 修改')
+    expect(html).toContain('class="conversation-change-type"')
+
+    const deleted = {
+      ...edit,
+      id: 'tool:delete-style',
+      diffs: [{ path: 'src/old.ts', change: 'delete' as const, patch: '@@\n-old' }]
+    } satisfies ChatItem
+    const deletedHtml = render([deleted, turn])
+    expect(deletedHtml).toContain('data-change="delete"')
+    expect(deletedHtml).toContain('>D<')
+    expect(deletedHtml).toContain('· 删除')
+  })
+
   it('leaves a file deleted by this turn without an open target', () => {
     const deleted = {
       ...edit,

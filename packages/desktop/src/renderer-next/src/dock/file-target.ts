@@ -10,16 +10,30 @@ export function isAbsoluteFilePath(text: string): boolean {
 
 // 绝对路径（Windows 盘符、UNC 或带目录的 POSIX 根路径）或项目内相对路径（至少一层目录），
 // 且带扩展名；相对路径让回复里的 `Scripts/a.sql` 也能点开，同时避开普通单词与 URL。
+// 工作区目录名可能含空格（如 `net core/...`），所以允许路径段内部的空格，
+// 但拒绝控制字符和段首尾空格，避免把“路径 + 普通文本”误判成文件。
 export function isFilePath(text: string): boolean {
   const value = text.trim()
-  if (!value || /\s/.test(value)) return false
+  if (!value || /[\u0000-\u001f\u007f]/.test(value)) return false
   if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)) return false
+  const windowsDrive = /^[A-Za-z]:[\\/]/.test(value)
   if (isAbsoluteFilePath(value)) {
     if (!/^(?:[A-Za-z]:[\\/]|\/(?:[^/]+\/)+|\\\\[^\\]+\\[^\\]+\\)/.test(value)) return false
-  } else if (!/^(?:[^\\/:*?"<>|\s]+[\\/])+/.test(value)) {
+  } else if (!/^(?:[^\\/:*?"<>|]+[\\/])+/.test(value)) {
     return false
   }
-  return /\.[A-Za-z0-9]{1,8}$/.test(value)
+  const segments = value.replace(/^[A-Za-z]:[\\/]/, '').split(/[\\/]/).filter(Boolean)
+  if (
+    segments.some(
+      (segment) =>
+        segment !== segment.trim() ||
+        /[*?"<>|]/.test(segment) ||
+        (windowsDrive && segment.includes(':'))
+    )
+  ) {
+    return false
+  }
+  return /\.[A-Za-z0-9]{1,12}$/.test(value)
 }
 
 /** 把相对路径按工作区根目录展开成绝对路径；已是绝对路径或缺少根目录时原样返回。 */
@@ -29,7 +43,69 @@ export function resolveFilePath(path: string, root: string | null | undefined): 
   const base = root.trim().replace(/[\\/]+$/, '')
   if (!base) return value
   const separator = base.includes('\\') ? '\\' : '/'
-  return `${base}${separator}${value.split(/[\\/]+/).filter(Boolean).join(separator)}`
+  const prefix = base.startsWith('\\\\') ? '\\\\' : base.startsWith('//') ? '//' : base.startsWith('/') ? '/' : ''
+  // 展开 ./ 和 ../，避免把未规范化的路径交给文件面板和编辑器。
+  const parts = base.slice(prefix.length).split(/[\\/]+/).filter(Boolean)
+  // 盘符和 UNC 共享名是根边界，不随相对路径的 .. 退出。
+  const floor = /^[A-Za-z]:$/.test(parts[0] ?? '') ? 1 : prefix === '\\\\' || prefix === '//' ? 2 : 0
+  for (const part of value.split(/[\\/]+/)) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.length > floor) parts.pop()
+    } else {
+      parts.push(part)
+    }
+  }
+  return `${prefix}${parts.join(separator)}`
+}
+
+/** 把 `file://` 本地链接还原成文件系统路径；只接受本机文件，网络主机名原样保留为 UNC。 */
+export function fileUrlToPath(href: string): string | null {
+  const match = /^file:\/\/(.*)$/i.exec(href.trim())
+  if (!match) return null
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(match[1] ?? '')
+  } catch {
+    return null
+  }
+  // file:///C:/repo/a.ts 和 file://localhost/home/a.ts 都带一个前导 /。
+  if (/^localhost(?=\/)/i.test(decoded)) decoded = decoded.slice('localhost'.length)
+  if (/^\/[A-Za-z]:[\\/]/.test(decoded)) decoded = decoded.slice(1)
+  // file://server/share/a.ts：没有前导斜杠时按 UNC 路径处理。
+  else if (decoded && !decoded.startsWith('/')) {
+    if (!/^[^/]+\//.test(decoded)) return null
+    decoded = `\\\\${decoded.replace(/\//g, '\\')}`
+  }
+  return decoded || null
+}
+
+// 正文里可直接识别的绝对路径：Windows 盘符、UNC 和带目录的 POSIX 根路径。
+// 只匹配不含空白的整段，路径里有空格时由 Markdown 行内代码承载，避免把后面的正文吞进来。
+const ABSOLUTE_REFERENCE =
+  /(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|()[\]{}，。；：！？、（）【】《》「」]+|\\\\[^\s"'<>|()[\]{}，。；：！？、（）【】《》「」]+|(?<![A-Za-z0-9_:/\\])\/(?:[^\s"'<>|()[\]{}，。；：！？、（）【】《》「」/]+\/)+[^\s"'<>|()[\]{}，。；：！？、（）【】《》「」]+)/g
+
+export type TextFileReference = {
+  /** 在原始文本中的起止偏移，用于切分前后的普通文本。 */
+  start: number
+  end: number
+  /** 含 `:line[:col]` 的原始引用文本，交给 FileLink 显示和解析。 */
+  text: string
+  target: FileTarget
+}
+
+// 扫描正文里的绝对文件路径，返回可直接渲染成 FileLink 的片段。
+// 句尾的英文标点不属于路径，先剥掉再校验，避免 `C:\repo\a.ts.` 这种写法漏链。
+export function findFileReferences(text: string): TextFileReference[] {
+  const references: TextFileReference[] = []
+  for (const match of text.matchAll(ABSOLUTE_REFERENCE)) {
+    const raw = match[0].replace(/[.,;:!?]+$/, '')
+    const target = parseFileTarget(raw)
+    if (!target) continue
+    const start = match.index ?? 0
+    references.push({ start, end: start + raw.length, text: raw, target })
+  }
+  return references
 }
 
 function positiveInteger(value: string | undefined): number | undefined {

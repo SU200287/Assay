@@ -14,6 +14,7 @@ import {
   type TurnFileChange
 } from './turn-delivery'
 import { changedFileAbsolutePath, openChangedFile } from './changed-file-open'
+import { CHANGE_LABEL, CHANGE_LETTER } from './change-kind'
 import './conversation-changes.css'
 
 // Agent 偶尔仍上报 Windows 反斜杠路径；两种分隔符都要拆，否则整条路径会被当成文件名。
@@ -241,13 +242,14 @@ export function ConversationChanges({
                 <button
                   type="button"
                   className="conversation-change-row"
+                  data-change={file.change}
                   key={file.path}
                   title={
                     openable
-                      ? `${file.path}（打开文件）`
+                      ? `${file.path}（打开文件） · ${CHANGE_LABEL[file.change]}`
                       : file.change === 'delete'
-                        ? `${file.path}（本轮已删除）`
-                        : `${file.path}（无法定位工作区）`
+                        ? `${file.path}（本轮已删除） · ${CHANGE_LABEL[file.change]}`
+                        : `${file.path}（无法定位工作区） · ${CHANGE_LABEL[file.change]}`
                   }
                   aria-disabled={!openable}
                   onClick={() => {
@@ -261,12 +263,19 @@ export function ConversationChanges({
                   onKeyDown={(event) => onRowKeyDown(event, file, openable, workspace)}
                 >
                   <Icon name="file" size={11} />
+                  <span
+                    className="conversation-change-kind"
+                    title={CHANGE_LABEL[file.change]}
+                    aria-label={CHANGE_LABEL[file.change]}
+                  >
+                    {CHANGE_LETTER[file.change]}
+                  </span>
                   <span className="conversation-change-name">{basename(file.displayPath)}</span>
                   <span className="conversation-change-path">{parent(file.displayPath)}</span>
                   <span className="conversation-change-meta mono">
                     {file.additions > 0 ? <span className="add">+{file.additions}</span> : null}
                     {file.deletions > 0 ? <span className="del">−{file.deletions}</span> : null}
-                    <span>· {fileType(file.displayPath)}</span>
+                    <span className="conversation-change-type">· {fileType(file.displayPath)}</span>
                   </span>
                 </button>
               )

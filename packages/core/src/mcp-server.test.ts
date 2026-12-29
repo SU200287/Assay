@@ -148,6 +148,21 @@ describe('antumi MCP server', () => {
     expect(response?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('没有返回') }] })
   })
 
+  it('answers a tool that throws with an error result and keeps serving later calls', async () => {
+    const server = createMcpHandler({
+      preview: checkPreviewFile,
+      browser: {
+        call: async (kind) => {
+          if (kind === 'click') throw new Error('core 拒绝了这次调用')
+          return { text: `did ${kind}` }
+        }
+      }
+    })
+    const failed = await server(frame('tools/call', { name: 'browser_click', arguments: { ref: 'e1' } }))
+    expect(failed?.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('core 拒绝了这次调用') }] })
+    expect(resultText(await server(frame('tools/call', { name: 'browser_snapshot', arguments: {} })))).toBe('did snapshot')
+  })
+
   it('adds the browser tools for a conversation, checks their arguments, and passes a screenshot through', async () => {
     const called: Array<[string, unknown]> = []
     const chat = createMcpHandler({

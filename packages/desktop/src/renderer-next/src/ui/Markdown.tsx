@@ -13,12 +13,13 @@ import {
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
-import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import remarkCjkFriendly from 'remark-cjk-friendly'
+import { fileUrlToPath, findFileReferences } from '../dock/file-target'
 import { CodeBlock } from './CodeBlock'
 import { blockCommand, runsAtOnce } from './code-commands'
 import { FileLink, isFileTarget, openFileInFilesTab } from './FileLink'
@@ -215,6 +216,14 @@ function MarkdownLink({ node: _node, href, title, children, ...props }: Componen
       )
     }
   }
+  // 聊天回复里的本地文件链接（相对路径、绝对路径或 file://）也走文件面板，
+  // 不再当成外链在新窗口打开；其余链接仍按外链处理。
+  if (href) {
+    const local = /^file:\/\//i.test(href) ? fileUrlToPath(href) : documentPath ? null : href
+    if (local && isFileTarget(local)) {
+      return <FileLink path={local} label={children} />
+    }
+  }
   return (
     <a {...props} href={href} title={title} target="_blank" rel="noreferrer">
       {label}
@@ -226,9 +235,17 @@ function MarkdownLink({ node: _node, href, title, children, ...props }: Componen
 function linkifyPaths(children: ReactNode): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child !== 'string') return child
-    const parts = child.split(/([A-Za-z]:[\/][^s"'，。；、）)]}<>]+)/g)
-    if (parts.length === 1) return child
-    return parts.map((part, index) => (isFileTarget(part) ? <FileLink key={index} path={part} /> : part))
+    const references = findFileReferences(child)
+    if (!references.length) return child
+    const parts: ReactNode[] = []
+    let cursor = 0
+    for (const reference of references) {
+      if (reference.start > cursor) parts.push(child.slice(cursor, reference.start))
+      parts.push(<FileLink key={`${reference.start}:${reference.text}`} path={reference.text} />)
+      cursor = reference.end
+    }
+    if (cursor < child.length) parts.push(child.slice(cursor))
+    return parts
   })
 }
 
@@ -241,6 +258,16 @@ const MarkdownRun = createContext<((command: string, run: boolean) => void) | nu
 const COMPONENTS: Components = {
   p: ({ children }) => <p>{linkifyPaths(children)}</p>,
   li: ({ children }) => <li>{linkifyPaths(children)}</li>,
+  // 标题和行内强调里的绝对路径同样可以点开，避免只认段落和单元格。
+  h1: ({ children }) => <h1>{linkifyPaths(children)}</h1>,
+  h2: ({ children }) => <h2>{linkifyPaths(children)}</h2>,
+  h3: ({ children }) => <h3>{linkifyPaths(children)}</h3>,
+  h4: ({ children }) => <h4>{linkifyPaths(children)}</h4>,
+  h5: ({ children }) => <h5>{linkifyPaths(children)}</h5>,
+  h6: ({ children }) => <h6>{linkifyPaths(children)}</h6>,
+  strong: ({ children }) => <strong>{linkifyPaths(children)}</strong>,
+  em: ({ children }) => <em>{linkifyPaths(children)}</em>,
+  del: ({ children }) => <del>{linkifyPaths(children)}</del>,
   // 表格单元格保留 align 等属性，GFM 的列对齐才能落到 CSS 上。
   td: ({ node: _node, children, ...props }) => <td {...props}>{linkifyPaths(children)}</td>,
   th: ({ node: _node, children, ...props }) => <th {...props}>{linkifyPaths(children)}</th>,
@@ -328,6 +355,12 @@ function rehypePluginsFor(document: boolean, highlight: boolean, plugin: Highlig
   return plugins
 }
 
+// 默认 URL 过滤会清空 file:// 链接；本地文件链接由 MarkdownLink 接管，不需要导航，
+// 因此只放行 file://，其它协议规则保持不变。
+function allowLocalFileUrl(url: string): string {
+  return /^file:\/\//i.test(url) ? url : defaultUrlTransform(url)
+}
+
 // 流式期间活跃块的 Markdown 解析按约 20fps 合批：整段解析（ReactMarkdown + remark）
 // 每帧执行一次太贵，降低到 50ms 一次既保持连续观感，也给输入和滚动留出主线程。
 const STREAM_MARKDOWN_INTERVAL_MS = 50
@@ -393,6 +426,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkTableLabels, remarkAlerts, remarkBreaks, remarkCjkFriendly]}
       rehypePlugins={plugins}
+      urlTransform={allowLocalFileUrl}
       components={COMPONENTS}
     >
       {displayText}

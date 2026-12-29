@@ -469,7 +469,7 @@ export function createMcpHandler(tools: McpTools) {
   // Per-MCP-process guard against a model repeating the same call without progress.
   const repeatReminder = createRepeatReminder()
 
-  const callEntry = async (entry: ToolEntry, args: Record<string, unknown>): Promise<McpResult> => {
+  const runEntry = async (entry: ToolEntry, args: Record<string, unknown>): Promise<McpResult> => {
     const refused = await tools.gate?.()
     if (refused) return textResult(refused, true)
     const retain = async (result: McpResult): Promise<McpResult> => tools.retain ? tools.retain(entry.spec.name, result) : result
@@ -491,6 +491,16 @@ export function createMcpHandler(tools: McpTools) {
       return textResult(`工具 ${entry.spec.name} 超过 ${Math.round(timeoutMs / 1000)} 秒没有返回，已结束这次调用；先用 browser_snapshot 看当前页面，或停止本轮后重试。`, true)
     }
     return result
+  }
+
+  // 工具执行抛错也必须回一个结果：异常冒出去会结束 serveMcp 的读行循环，
+  // 之后不再写任何响应，Agent 会一直等这次工具调用。
+  const callEntry = async (entry: ToolEntry, args: Record<string, unknown>): Promise<McpResult> => {
+    try {
+      return await runEntry(entry, args)
+    } catch (error) {
+      return textResult(`工具 ${entry.spec.name} 执行失败：${error instanceof Error ? error.message : String(error)}`, true)
+    }
   }
 
   const searchTools = (raw: unknown): McpResult => {

@@ -110,6 +110,14 @@ describe('TurnEvidenceCard', () => {
     expect(html).toContain('这一回合没有文件改动、截图或检查。')
   })
 
+  it('marks changed files with their change kind before opening the diff', () => {
+    const html = render(evidence())
+    expect(html).toContain('data-change="update"')
+    expect(html).toContain('class="turn-evidence-file-kind"')
+    expect(html).toContain('>M<')
+    expect(html).toContain('· 修改')
+  })
+
   it('hides test files from the recorded file list', () => {
     const html = render(
       evidence({

@@ -214,6 +214,22 @@ describe('turn delivery model', () => {
     expect(latestTurn([])).toBeNull()
   })
 
+  it('merges path variants and sorts files by display path', () => {
+    const turn = requireTurn(items)
+    const edits = {
+      ...firstEdit,
+      id: 'tool:variants',
+      diffs: [
+        { path: 'src\\z.ts', change: 'update' as const, patch: '@@\n+one' },
+        { path: 'src/a.ts', change: 'add' as const, patch: '@@\n+two' },
+        { path: 'src/z.ts', change: 'update' as const, patch: '@@\n+three' }
+      ]
+    } satisfies ChatItem
+    const files = turnFileChanges([edits, turn], turn, '/repo')
+    expect(files.map((file) => file.path)).toEqual(['src/a.ts', 'src\\z.ts'])
+    expect(files[1]).toMatchObject({ additions: 2, change: 'update' })
+  })
+
   it('hides test files from the turn delivery file list', () => {
     const turn = latestTurn(items)!
     const mixed = {
@@ -270,6 +286,17 @@ describe('workspace turn files', () => {
       project: 'C:\\Code\\docs',
       root: 'C:\\Code\\WT\\docs'
     })
+  })
+
+  it('sorts workspace files by display path regardless of snapshot order', () => {
+    const files = workspaceTurnFileChanges(
+      change([
+        { path: 'Scripts/z.sql', root: '/wt/app', change: 'add', additions: 1, deletions: 0 },
+        { path: 'Scripts/a.sql', root: '/wt/app', change: 'add', additions: 1, deletions: 0 }
+      ]),
+      '/wt/app'
+    )
+    expect(files.map((file) => file.displayPath)).toEqual(['Scripts/a.sql', 'Scripts/z.sql'])
   })
 
   it('uses the workspace root for free chats and keeps script-generated SQL', () => {

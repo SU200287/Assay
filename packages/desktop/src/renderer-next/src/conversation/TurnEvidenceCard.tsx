@@ -4,6 +4,7 @@ import { useCore } from '../core/core'
 import { openBrowserTab } from '../dock/browser-focus'
 import { AttachmentImage } from '../ui/AttachmentImage'
 import { Icon } from '../ui/Icon'
+import { CHANGE_LABEL, CHANGE_LETTER } from './change-kind'
 import { checkStatusLabel } from './turn-delivery'
 import { offlineSummary, reviewIssues } from './evidence-review'
 import { exportMarkdown, exportReview } from './local-export'
@@ -155,8 +156,12 @@ export function TurnEvidenceCard({ evidence }: { evidence: TurnEvidence }) {
   const checks = evidence.checks
   const issues = reviewIssues(evidence)
   const screenshots = evidence.screenshots
-  // 与「本轮交付」一致：测试文件不进入本轮改动列表。
-  const files = evidence.files.filter((file) => !isTestCodePath(file.path))
+  // 与「本轮交付」一致：测试文件不进入本轮改动列表，按路径稳定排序方便逐项核对。
+  const files = evidence.files
+    .filter((file) => !isTestCodePath(file.path))
+    .sort((left, right) =>
+      left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: 'base' })
+    )
   const shownFiles = files.slice(0, 8)
   const shownShots = screenshots.slice(0, 4)
   const empty = files.length === 0 && screenshots.length === 0 && checks.length === 0
@@ -230,12 +235,23 @@ export function TurnEvidenceCard({ evidence }: { evidence: TurnEvidence }) {
             <button
               type="button"
               className="turn-evidence-file"
+              data-change={file.change}
               key={file.path}
-              title={file.project ? file.path : `${file.path}（未匹配到任务仓库）`}
+              title={
+                (file.project ? file.path : `${file.path}（未匹配到任务仓库）`) +
+                ` · ${CHANGE_LABEL[file.change]}`
+              }
               disabled={!file.project}
               onClick={() => openFile(file)}
             >
               <Icon name="file" size={11} />
+              <span
+                className="turn-evidence-file-kind"
+                title={CHANGE_LABEL[file.change]}
+                aria-label={CHANGE_LABEL[file.change]}
+              >
+                {CHANGE_LETTER[file.change]}
+              </span>
               <span className="turn-evidence-file-name">{basename(file.path)}</span>
               <span className="turn-evidence-file-path">{file.path}</span>
               <span className="turn-evidence-file-count mono">

@@ -172,6 +172,29 @@ describe('BrowserService', () => {
     await expect(service.click(CONV_A, opened.tab.id, { ref: 'e1' })).resolves.toBeDefined()
   })
 
+  it('lets the agent hand off its conversation\'s tab without its connection watching', async () => {
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    const done: string[] = []
+    service.onHandoffDone((_conversationId, handoff) => done.push(handoff.reason))
+    // 智能体侧走 agentRequestHandoff：没有 watch 过会话的连接也能交接待用户填写的标签页。
+    const handed = service.agentRequestHandoff(CONV_A, opened.tab.id, {
+      reason: 'credentials',
+      message: '请登录',
+      resumeWhen: { urlIncludes: '/dashboard' }
+    })
+    expect(handed.handoff).toMatchObject({ state: 'user-driving', reason: 'credentials', message: '请登录' })
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+    await expect(service.click(CONV_A, opened.tab.id, { ref: 'e1' })).rejects.toMatchObject({ reason: 'browser-user-driving' })
+    // 其他会话不能操作这条标签页的交接。
+    expect(() => service.agentRequestHandoff(CONV_B, opened.tab.id, { reason: 'credentials' })).toThrow(Rejection)
+    // 用户登录到目标页后自动交还并继续。
+    const connection = fakeConnection()
+    service.watch(connection, CONV_A)
+    await service.userNavigate(connection, opened.tab.id, { url: 'http://localhost:5173/dashboard' })
+    await until(() => service.tabOf(opened.tab.id)?.handoff?.state === 'done')
+    expect(done).toEqual(['credentials'])
+  })
+
   it('resumes when the page says the field has been filled', async () => {
     const connection = fakeConnection()
     const opened = await service.open(CONV_A, 'http://localhost:5173/')

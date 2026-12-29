@@ -343,6 +343,14 @@ const ChatPageLimit = z.number().int().min(1).max(1000)
 // Browser calls from an agent name the conversation they act for, and a tab of that conversation.
 const BrowserConversationRef = z.object({ conversationId: z.string().uuid() })
 const BrowserTabRef = BrowserConversationRef.extend({ tabId: BrowserTabId })
+// What the agent hands to the user: a step only a person can do (login, OTP, a document number),
+// and what ends the handoff. The value itself never travels in it.
+const BrowserHandoffInput = z.object({
+  reason: BrowserHandoffReason,
+  message: z.string().max(2000).nullable().optional(),
+  target: z.object({ description: z.string().max(500), selector: z.string().max(1000).optional() }).nullable().optional(),
+  resumeWhen: BrowserHandoffResume.nullable().optional()
+})
 
 export const rpcMethods = {
   'pets.importLocal': { params: z.object({ path: z.string().min(1).max(4096), conflict: PetConflictStrategy.optional(), source: z.enum(['local', 'codex']).optional() }), result: PetImportResult },
@@ -1291,6 +1299,10 @@ export const rpcMethods = {
   'browser.downloads': { params: z.object({ conversationId: z.string().uuid().optional(), tabId: BrowserTabId.optional() }), result: z.array(BrowserDownload) },
   'browser.downloadAction': { params: z.object({ id: z.string().uuid(), action: BrowserDownloadAction }), result: Ok },
   'browser.close': { params: BrowserTabRef, result: Ok },
+  // The agent gives its conversation's tab to the user for a step only a person can do, pausing
+  // until the resume condition holds or the user presses 完成，继续. Checked by the conversation
+  // that owns the tab: the agent's MCP connection never watches the conversation.
+  'browser.agentRequestHandoff': { params: BrowserTabRef.extend(BrowserHandoffInput.shape), result: BrowserTab },
   // The user's side, from the app. status answers from the app's host, connecting when it is not.
   'browser.status': { params: z.object({}), result: BrowserStatus },
   // The conversation's tabs; this connection then receives browser.tabsChanged for it until it
@@ -1311,17 +1323,9 @@ export const rpcMethods = {
   'browser.handBack': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   'browser.takeControl': { params: z.object({ tabId: BrowserTabId }), result: Ok },
   // The agent gives the tab to the user for a step only a person can do (login, OTP, a document
-  // number), pausing until the resume condition holds or the user presses 完成，继续.
-  'browser.requestHandoff': {
-    params: z.object({
-      tabId: BrowserTabId,
-      reason: BrowserHandoffReason,
-      message: z.string().max(2000).nullable().optional(),
-      target: z.object({ description: z.string().max(500), selector: z.string().max(1000).optional() }).nullable().optional(),
-      resumeWhen: BrowserHandoffResume.nullable().optional()
-    }),
-    result: BrowserTab
-  },
+  // number), pausing until the resume condition holds or the user presses 完成，继续. This one is
+  // for a client watching the conversation; agents use browser.agentRequestHandoff instead.
+  'browser.requestHandoff': { params: z.object({ tabId: BrowserTabId }).extend(BrowserHandoffInput.shape), result: BrowserTab },
   'browser.finishHandoff': { params: z.object({ tabId: BrowserTabId }), result: BrowserTab },
   'browser.userScreenshot': { params: z.object({ tabId: BrowserTabId }), result: AttachmentInfo },
   'browser.shareTab': { params: z.object({ tabId: BrowserTabId, conversationId: z.string().uuid().nullable() }), result: BrowserTab },

@@ -1666,6 +1666,8 @@ export function createRpcHandlers(
       await browser.close(conversationId, tabId)
       return OK
     },
+    'browser.agentRequestHandoff': ({ conversationId, tabId, reason, message, target, resumeWhen }) =>
+      browser.agentRequestHandoff(conversationId, tabId, { reason, message, target, resumeWhen }),
     // The user's side.
     'browser.status': () => browser.status(),
     'browser.watch': ({ conversationId }, connection) => browser.watch(connection, conversationId),

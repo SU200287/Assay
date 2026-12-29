@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useCore } from '../core/core'
 import { Icon } from './Icon'
@@ -26,7 +26,7 @@ export function openFileInFilesTab(file: string, line?: number, col?: number): v
 // A file path the agent printed, absolute or relative to the conversation workspace, optionally
 // with `:line[:col]`. Hovering or focusing it reveals the same actions the desktop shell offers
 // for a file; clicking lands on the line. The menu is portaled so a table's overflow cannot clip it.
-export function FileLink({ path }: { path: string }) {
+export function FileLink({ path, label }: { path: string; label?: ReactNode }) {
   const target = parseFileTarget(path)
   const raw = target?.path ?? path
   const workspacePath = useCore(
@@ -118,7 +118,7 @@ export function FileLink({ path }: { path: string }) {
       onBlur={handleBlur}
     >
       <button type="button" className="file-link-name" title={openTitle} onClick={openInPanel}>
-        <PathText>{path}</PathText>
+        <PathText>{label ?? path}</PathText>
       </button>
       {menu
         ? createPortal(

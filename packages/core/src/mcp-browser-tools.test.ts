@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RpcError, type BrowserConsole, type BrowserTab, type RpcConnection, type RpcMethod, type RpcParams } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
-import { browserToolsOverCore, BROWSER_ARGUMENTS } from './mcp-browser-tools'
+import { browserToolsOverCore, BROWSER_ARGUMENTS, handoffToolOverCore } from './mcp-browser-tools'
 
 const CONV = '8a0b5f7c-5b0e-4e8d-9d1e-0c1c2b3a4d5e'
 const TAB_A = '1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9'
@@ -110,6 +110,22 @@ describe('browser tools over core', () => {
     expect(BROWSER_ARGUMENTS.wait.safeParse({}).success).toBe(false)
     expect(BROWSER_ARGUMENTS.tabs.parse({})).toEqual({ action: 'list' })
   })
+  it('asks core for the handoff under the conversation, not the tool connection', async () => {
+    tabs = [tab(TAB_A, 'http://localhost:5173/#/login')]
+    const handoff = handoffToolOverCore(withCore, CONV)
+    const outcome = await handoff({ reason: 'credentials', message: '请登录', resumeWhen: { urlIncludes: '#/dashboard' } })
+    expect(outcome.text).toContain('已把标签页交给用户填写')
+    expect(calls.map((call) => call.method)).toEqual(['browser.tabs', 'browser.agentRequestHandoff'])
+    expect(calls[1]?.params).toMatchObject({ conversationId: CONV, tabId: TAB_A, reason: 'credentials', message: '请登录', resumeWhen: { urlIncludes: '#/dashboard' } })
+  })
+
+  it('reports a refused handoff as a tool error the model can read', async () => {
+    tabs = [tab(TAB_A, 'http://localhost/')]
+    failWith = new RpcError('标签页不存在，先用 browser_tabs 看一下', -32000, 'browser-tab-not-found')
+    const handoff = handoffToolOverCore(withCore, CONV)
+    expect(await handoff({ reason: 'credentials' })).toMatchObject({ isError: true, text: expect.stringContaining('标签页不存在') })
+  })
+
   it('reports HTTP errors and forwards the request id when inspecting network details', async () => {
     tabs = [tab(TAB_A, 'http://localhost/')]
     diagnostics = {

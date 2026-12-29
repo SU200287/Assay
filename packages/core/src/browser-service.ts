@@ -486,10 +486,21 @@ export class BrowserService {
   }
 
   requestHandoff(connection: Connection, tabId: string, input: HandoffInput): BrowserTab {
-    const tab = this.checkWatching(connection, tabId)
+    return this.beginHandoff(this.checkWatching(connection, tabId), input)
+  }
+
+  // 智能体侧的交接入口：MCP 每次调用都新开 RPC 连接、不会 watch 会话，
+  // 所以按标签页所属会话校验归属，而不是按连接是否在 watch。
+  agentRequestHandoff(conversationId: string, tabId: string, input: HandoffInput): BrowserTab {
+    const tab = this.tabs.get(tabId)
+    if (!tab || tab.conversationId !== conversationId) throw new Rejection('browser-tab-not-found', '标签页不存在，先用 browser_tabs 看一下')
+    return this.beginHandoff(tab, input)
+  }
+
+  private beginHandoff(tab: HostTab, input: HandoffInput): BrowserTab {
     const handoff: BrowserHandoff = {
       id: randomUUID(),
-      tabId,
+      tabId: tab.id,
       state: 'user-driving',
       reason: input.reason,
       message: input.message ?? null,
@@ -498,12 +509,12 @@ export class BrowserService {
       resumeWhen: input.resumeWhen ?? null,
       resumedAt: null
     }
-    this.handoffs.set(tabId, handoff)
-    this.held.add(tabId)
-    this.markDriving(tabId)
-    this.tabChanged(tabId)
+    this.handoffs.set(tab.id, handoff)
+    this.held.add(tab.id)
+    this.markDriving(tab.id)
+    this.tabChanged(tab.id)
     this.emit({ type: 'handoff', conversationId: tab.conversationId, tab: this.describe(tab), handoff })
-    this.startProbe(tabId)
+    this.startProbe(tab.id)
     return this.describe(tab)
   }
 

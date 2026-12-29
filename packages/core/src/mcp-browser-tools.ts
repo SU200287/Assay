@@ -571,26 +571,31 @@ export function handoffToolOverCore(
       return { text: `参数不对：${parsed.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}`, isError: true }
     }
     const args = parsed.data
-    const result = await withCore(async (rpc) => {
-      const tabs = await rpc.call('browser.tabs', { conversationId })
-      const tab =
-        (args.tabId && tabs.find((each) => each.id === args.tabId)) ||
-        (currentTab ? tabs.find((each) => each.id === currentTab) : undefined) ||
-        tabs.find((each) => each.active) ||
-        tabs.at(-1)
-      if (!tab) throw new RpcError('没有打开的标签页，先用 browser_navigate 打开页面', -32000, 'browser-no-tab')
-      currentTab = tab.id
-      await rpc.call('browser.requestHandoff', {
-        tabId: tab.id,
-        reason: args.reason,
-        message: args.message ?? null,
-        target: args.target ?? null,
-        resumeWhen: args.resumeWhen ?? null
+    try {
+      const result = await withCore(async (rpc) => {
+        const tabs = await rpc.call('browser.tabs', { conversationId })
+        const tab =
+          (args.tabId && tabs.find((each) => each.id === args.tabId)) ||
+          (currentTab ? tabs.find((each) => each.id === currentTab) : undefined) ||
+          tabs.find((each) => each.active) ||
+          tabs.at(-1)
+        if (!tab) throw new RpcError('没有打开的标签页，先用 browser_navigate 打开页面', -32000, 'browser-no-tab')
+        currentTab = tab.id
+        await rpc.call('browser.agentRequestHandoff', {
+          conversationId,
+          tabId: tab.id,
+          reason: args.reason,
+          message: args.message ?? null,
+          target: args.target ?? null,
+          resumeWhen: args.resumeWhen ?? null
+        })
+        return tab
       })
-      return tab
-    })
-    return {
-      text: `已把标签页交给用户填写（${result.title || result.url}）。请结束当前回合，不要继续操作这个标签页；用户完成后会自动收到继续消息。`
+      return {
+        text: `已把标签页交给用户填写（${result.title || result.url}）。请结束当前回合，不要继续操作这个标签页；用户完成后会自动收到继续消息。`
+      }
+    } catch (error) {
+      return { text: failureText(error), isError: true }
     }
   }
 }

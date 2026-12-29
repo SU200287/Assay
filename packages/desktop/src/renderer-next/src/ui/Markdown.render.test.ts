@@ -51,6 +51,40 @@ describe('message markdown streaming', () => {
     expect(html.replace(/<[^>]+>/g, '')).toContain('Scripts/2026-12-16/uspChangeSMTMaterial.sql')
   })
 
+  it('turns paths with spaces in a workspace directory into file links', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '- 正向脚本：`net core/06-StaticFiles/sql/20261228_Prod_LinePlan_DictionaryStatus.sql`'
+      })
+    )
+    expect(html).toContain('class="file-link"')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('net core/06-StaticFiles/sql/20261228_Prod_LinePlan_DictionaryStatus.sql')
+  })
+
+  it('turns absolute paths in prose, headings and emphasis into file links', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '见 E:\\repo\\src\\a.ts，以及 **/srv/app/b.ts:12**。\n\n## C:\\repo\\docs\\guide.md'
+      })
+    )
+    expect((html.match(/class="file-link"/g) ?? []).length).toBe(3)
+    expect(html).toContain('E:\\repo\\src\\a.ts')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('/srv/app/b.ts:12')
+    expect(html).toContain('C:\\repo\\docs\\guide.md')
+  })
+
+  it('opens local markdown links in the file panel and keeps web links external', () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: '[脚本](api/prod/linePlan.ts) [编码](file:///C:/repo/a%20b.ts) [官网](https://example.com/a.ts)'
+      })
+    )
+    expect((html.match(/class="file-link"/g) ?? []).length).toBe(2)
+    expect(html).toContain('>脚本<')
+    expect(html).toContain('href="https://example.com/a.ts"')
+    expect(html).not.toContain('href="api/prod/linePlan.ts"')
+  })
+
   it('labels table cells from their headers and keeps long paths wrappable', () => {
     const html = renderToStaticMarkup(
       createElement(Markdown, {

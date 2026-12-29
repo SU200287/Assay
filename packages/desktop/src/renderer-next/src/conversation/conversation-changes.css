@@ -31,6 +31,20 @@
 .conversation-change-row[aria-disabled='true'] { cursor: default; }
 .conversation-change-row[aria-disabled='true']:hover { background: transparent; color: var(--text-2); }
 .conversation-change-row > svg { flex: none; color: var(--text-3); }
+/* 改动标记与 Git 改动列表一致：新增绿、修改蓝、删除红；颜色之外保留 A/M/D 字母。 */
+.conversation-change-kind {
+  flex: none; width: 12px; text-align: center;
+  color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); font-weight: 600;
+}
+.conversation-change-row[data-change='add'] .conversation-change-name,
+.conversation-change-row[data-change='add'] .conversation-change-kind,
+.conversation-change-row[data-change='add'] .conversation-change-type { color: var(--ok); }
+.conversation-change-row[data-change='update'] .conversation-change-name,
+.conversation-change-row[data-change='update'] .conversation-change-kind,
+.conversation-change-row[data-change='update'] .conversation-change-type { color: var(--info); }
+.conversation-change-row[data-change='delete'] .conversation-change-name,
+.conversation-change-row[data-change='delete'] .conversation-change-kind,
+.conversation-change-row[data-change='delete'] .conversation-change-type { color: var(--danger); }
 /* 文件名先占位，相对目录吸收剩余空间并右对齐；空间不足时目录先截断。 */
 .conversation-change-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-small); }
 .conversation-change-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-3); font-family: var(--mono); font-size: var(--fs-caption); }

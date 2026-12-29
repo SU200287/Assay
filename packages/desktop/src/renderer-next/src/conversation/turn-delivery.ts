@@ -39,6 +39,19 @@ function isUnder(root: string, file: string): boolean {
   return child === parent || child.startsWith(`${parent}/`)
 }
 
+// 同一文件在不同工具调用里可能上报正反斜杠或盘符大小写不同的路径，按规范化路径合并。
+function filePathKey(filePath: string): string {
+  return comparablePath(filePath).replace(/\/+/g, '/').replace(/\/\.\//g, '/')
+}
+
+// 文件行按展示路径稳定排序，不依赖工具调用顺序或 git 输出顺序；多仓库同名文件用完整路径兜底。
+function compareTurnFiles(left: TurnFileChange, right: TurnFileChange): number {
+  return (
+    left.displayPath.localeCompare(right.displayPath, undefined, { numeric: true, sensitivity: 'base' }) ||
+    left.path.localeCompare(right.path)
+  )
+}
+
 type RepoMatch = {
   // core 接受的仓库路径。
   project: string
@@ -163,14 +176,15 @@ export function turnFileChanges(
       // 测试文件不进入「本轮交付」；Orca 同类规则按目录与文件名判断。
       if (isTestCodePath(diff.path)) continue
       const counts = patchCounts(diff.patch)
-      const existing = byPath.get(diff.path)
+      const key = filePathKey(diff.path)
+      const existing = byPath.get(key)
       if (existing) {
         existing.additions += counts.additions
         existing.deletions += counts.deletions
         existing.change = diff.change
       } else {
         const route = routeOf(diff.path)
-        byPath.set(diff.path, {
+        byPath.set(key, {
           path: diff.path,
           displayPath: displayPathFor(diff.path, displayRoots),
           project: route.project,
@@ -182,7 +196,7 @@ export function turnFileChanges(
       }
     }
   }
-  return [...byPath.values()]
+  return [...byPath.values()].sort(compareTurnFiles)
 }
 
 function isAbsoluteFilePath(value: string): boolean {
@@ -234,7 +248,7 @@ export function workspaceTurnFileChanges(
       deletions: file.deletions
     })
   }
-  return files
+  return files.sort(compareTurnFiles)
 }
 
 // 浏览器证据只认浏览器工具带回来的截图；同一次调用可能重复列出同一张图，按附件 id 去重。
